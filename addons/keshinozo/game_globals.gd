@@ -241,17 +241,15 @@ func sync_official_events(events: Array, exclude_names: PackedStringArray = Pack
 			by_tag[ev.tag] = []
 		by_tag[ev.tag].append(ev)
 	for tag: String in OFFICIAL_EVENT_CSVS:
-		var f := FileAccess.open(String(OFFICIAL_EVENT_CSVS[tag]), FileAccess.WRITE)
-		if f == null:
-			push_warning("[GameGlobals] 事件分表写入失败: " + str(OFFICIAL_EVENT_CSVS[tag]))
-			continue
-		var lines: Array[String] = [",".join(_DMD.CSV_HEADER)]
+		## 【m129b 收口】事件分表写 content/（ContentFS——发布环境=外置可改；
+		## 编辑器 _set_events 链的写点——豆包改造点①遗漏补齐）
+		var wrel := String(OFFICIAL_EVENT_CSVS[tag]).trim_prefix("res://")
+		var body := ",".join(_DMD.CSV_HEADER)
 		for ev in by_tag.get(tag, []):
-			lines.append(ev.to_csv_row())
-		f.store_string("
-".join(lines) + "
-")
-		f.close()
+			body += "\n" + ev.to_csv_row()
+		if not ContentFS.write_text(wrel, body + "\n"):
+			push_warning("[GameGlobals] 事件分表写入失败: " + wrel)
+			continue
 
 ## 【20261020】时间轴落盘（重命名等引用同步用；官方库存 gameAssetBase/timelines/）
 func save_timeline_gd(tl) -> void:

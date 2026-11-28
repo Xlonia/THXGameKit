@@ -39,10 +39,29 @@ static func content_root() -> String:
 	DirAccess.make_dir_recursive_absolute(_content_root)
 	return _content_root
 
-## —— 三源一序解析：返回第一个命中的全局化路径（"" =四源全无）——
-## 内置命中返回 res:// 相对路径（load()/FileAccess 均可消费）
+## —— 解析序（作者裁定③ 20261129：关卡覆盖最高——同一 danmaku1 在关卡内
+## 有不同表达文本时优先关卡；音乐/片段/剪辑/弹幕材质等一律优先关卡——
+## 防残缺 exe）：
+##   ⓪ chapter_<当前章>/ 关卡覆盖层（content/chapter_<id>/<rel>）
+##   ① content/<rel>
+##   ② res://mods/<rel>
+##   ③ user://mods/<rel>
+##   ④ res://<rel> 内置基线
+static var _chapter_id := "" ## 当前章（ChapterFlow 章启动 set/flow 完结清）
+
+static func set_chapter_scope(id: String) -> void:
+	_chapter_id = id
+
+static func chapter_scope() -> String:
+	return _chapter_id
+
 static func resolve(rel: String) -> String:
 	var rel2 := rel.trim_prefix("res://").trim_prefix("/")
+	## ⓪ 关卡覆盖层
+	if _chapter_id != "":
+		var cp := content_root().path_join("chapter_" + _chapter_id).path_join(rel2)
+		if FileAccess.file_exists(cp):
+			return cp
 	## ① content/（外置——唯一可写来源）
 	var p := content_root().path_join(rel2)
 	if FileAccess.file_exists(p):
@@ -142,6 +161,42 @@ static func list_dir(rel: String, sub: bool = false) -> PackedStringArray:
 		for a in arr:
 			packed.append(a)
 	return packed
+
+## —— 首启模板解压（作者裁定"自动解压模板与空文件夹，方便玩家导入"）——
+## 部署侧统一导出产物 content_default.zip 放 exe 同级；首启检测 content/
+## 为空（无 .keep 标记）且 zip 存在 → 解压为 content/（玩家改动零——只在
+## 空态触发；此后玩家自由改）
+static func ensure_template() -> void:
+	var root := content_root()
+	var keep := root.path_join(".keep")
+	if FileAccess.file_exists(keep):
+		return ## 已初始化（标记文件=部署侧导出产物常含）
+	var exe_dir := OS.get_executable_path().get_base_dir()
+	var tpl := exe_dir.path_join("content_default.zip")
+	if not FileAccess.file_exists(tpl):
+		return ## 无模板（开发环境/未打包）——静默
+	var zr := ZIPReader.new()
+	if zr.open(tpl) != OK:
+		push_warning("[ContentFS] 模板 zip 打开失败：%s" % tpl)
+		return
+	var n := 0
+	for fp in zr.get_files():
+		if fp.ends_with("/"):
+			DirAccess.make_dir_recursive_absolute(root.path_join(fp))
+			continue
+		var dst := root.path_join(fp)
+		DirAccess.make_dir_recursive_absolute(dst.get_base_dir())
+		var f := FileAccess.open(dst, FileAccess.WRITE)
+		if f != null:
+			f.store_buffer(zr.read_file(fp))
+			f.close()
+			n += 1
+	zr.close()
+	var fk := FileAccess.open(keep, FileAccess.WRITE)
+	if fk != null:
+		fk.store_string("initialized")
+		fk.close()
+	print("[ContentFS] 模板解压完成：%d 文件 → %s" % [n, root])
 
 ## —— 外置可写性（编辑器 _is_project_env 新判据——豆包改造点②）——
 ## 语义变化：发布环境 content/ 可写=真（按钮不再隐藏）；开发环境恒真

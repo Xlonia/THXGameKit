@@ -116,6 +116,10 @@ func _ready() -> void:
 	## 需要类型与路径可用）；**重装载（官方表 CSV/mods 扫描）仅运行时**——
 	## 编辑器环境批量 IO 会拖慢编辑器启动且与编辑器工作集冲突
 	_resolve_paths()
+	## 【m129b 首启模板解压（作者裁定"自动解压模板与空文件夹"）】运行时首启
+	## content/ 空态且 exe 同级有 content_default.zip → 解压（编辑器环境跳过）
+	if not Engine.is_editor_hint():
+		ContentFS.ensure_template()
 	## 【max_fps 运行时强设 20261114（作者卡死数据：帧率失控 800-1400fps
 	## =project.godot 设置未生效的双保险）】60fps 上限运行时强制
 	Engine.max_fps = 60

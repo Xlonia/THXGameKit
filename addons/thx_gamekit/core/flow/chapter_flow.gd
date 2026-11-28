@@ -128,6 +128,7 @@ func advance() -> void:
 		if scan_idx + 1 >= rows.size():
 			run = []
 			done = true ## 完结门：tick 不再重入（settle 只发一次）
+			ContentFS.set_chapter_scope("") ## 【m129b】关卡层清（回常规解析序）
 			background_changed.emit("")
 			globe_level("settle") ## 关卡结算触发器（scheme settle）
 			print("[章节] 总剪辑完结（the_fin）")
@@ -205,6 +206,9 @@ func begin(mem: Dictionary) -> void:
 	print("[章节] 进入 %s（%s） starter 触发%s" % [str(mem.get("id")), str(mem.get("name")),
 		"" if int(mem.get("_loops", 0)) == 0 else "（第 %d 次循环重进）" % int(mem["_loops"])])
 	chapter_started.emit(mem)
+	## 【m129b 关卡覆盖层（作者裁定"优先关卡——防残缺 exe"）】章启动=
+	## ContentFS 关卡作用域 set（resolve 首查 chapter_<id>/ 覆盖源）
+	ContentFS.set_chapter_scope(str(mem.get("id", "")))
 	fire(mem, "starter")
 	for key in chars_state.keys():
 		if str(key).begins_with(str(mem.get("id", "")) + "|"):
