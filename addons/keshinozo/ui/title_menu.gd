@@ -17,6 +17,13 @@ const MENU_ITEMS := [
 ]
 
 func _ready() -> void:
+	## 【m129 B2 双入口（作者批复：edit.bat 直达+主程序可召唤）】
+	## edit.bat: TH75.exe -- --thx-editor → 直达编辑器包装场景（跳过标题菜单）
+	for ua in OS.get_cmdline_user_args():
+		if ua == "--thx-editor":
+			print("[标题] --thx-editor 分流：直达弹幕编辑器（双入口批复）")
+			GameGlobals.goto_scene.call_deferred("res://scenes/danmaku_editor.tscn")
+			return
 	if Engine.is_editor_hint():
 		return ## 编辑器态不构建（运行时 UI）
 	## 背景（【m114】GameKit UI 背景槽优先——标题背景已导入则覆盖默认）
@@ -191,6 +198,15 @@ func _open_editor_embedded() -> void:
 	_editor_embedded = w
 
 func _open_editor_process() -> void:
+	## 【m129 B2】分环境：发布环境（无编辑器 feature）=自身 exe -- --thx-editor
+	## （双入口——发布包内可用，免 Godot 编辑器依赖；等价"召唤 edit.bat"批复）；
+	## 开发环境=kit standalone 编辑器进程（现状）
+	if not OS.has_feature("editor"):
+		var self_exe := OS.get_executable_path()
+		var pid2 := OS.create_process(self_exe, PackedStringArray(["--", "--thx-editor"]))
+		if pid2 > 0:
+			print("[标题] 编辑器已启动（发布双入口 pid=%d）" % pid2)
+		return
 	var godot_exe := OS.get_executable_path()
 	var project_dir := ProjectSettings.globalize_path("res://")
 	var args := PackedStringArray(["--path", project_dir, "res://scenes/danmaku_editor.tscn"])

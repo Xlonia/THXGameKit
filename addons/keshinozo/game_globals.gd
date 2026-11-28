@@ -50,7 +50,9 @@ const OFFICIAL_EVENT_CSVS: Dictionary = {
 	"IsDanmakuLaser": "res://gameAssetBase/danmaku_event_laser.csv",
 	"Nodes": "res://gameAssetBase/danmaku_event_nodes.csv",
 }
-const MOD_DIRS: Array[String] = ["res://mods", "user://mods"]
+## 【m129 B4 mod 三源统一（作者批复"可以"）】content/mods 外置优先——
+## ContentFS 一序（外置→res://mods→user://mods→内置基线）的 mod 层对齐
+var MOD_DIRS: Array[String] = [ContentFS.content_root().path_join("mods"), "res://mods", "user://mods"]
 
 ## —— 弹幕事件池 ——
 var official_events: Dictionary = {} ## event_name -> DanmakuEventData
@@ -106,10 +108,10 @@ func _ready() -> void:
 		## （THXGameKit tab）的符卡列表/分配下拉需要部署数据源。
 		## 只读两份小表+并入注册表（幂等；不触数据基址/场景构建）
 		if FileAccess.file_exists("res://gameAssetBase/danmaku_clip.csv"):
-			for cdm in ClipData.parse_csv(FileAccess.get_file_as_string("res://gameAssetBase/danmaku_clip.csv")):
+			for cdm in ClipData.parse_csv(FileAccess.get_file_as_string(ContentFS.rpath("gameAssetBase/danmaku_clip.csv"))):
 				THXKit.clips[cdm.clip_name] = cdm
 		if FileAccess.file_exists("res://gameAssetBase/spell.csv"):
-			for spm in SpellData.parse_csv(FileAccess.get_file_as_string("res://gameAssetBase/spell.csv")):
+			for spm in SpellData.parse_csv(FileAccess.get_file_as_string(ContentFS.rpath("gameAssetBase/spell.csv"))):
 				THXKit.spell_cards[spm.spell_name] = spm
 		return ## 编辑器态不构建/不覆盖（数据基址=运行时推送）
 	## 【0.0.9·宿主数据覆盖 20261111】THXGameKit 内核默认读自己 data/；
@@ -120,12 +122,12 @@ func _ready() -> void:
 	## 【m87】部署片段并入内核注册表（早于战斗与编辑器——角色页绑定显示
 	## 与片段页工作集种子都依赖它；battle_arena._ready 的同并=幂等兜底）
 	if FileAccess.file_exists("res://gameAssetBase/danmaku_clip.csv"):
-		for cdm in ClipData.parse_csv(FileAccess.get_file_as_string("res://gameAssetBase/danmaku_clip.csv")):
+		for cdm in ClipData.parse_csv(FileAccess.get_file_as_string(ContentFS.rpath("gameAssetBase/danmaku_clip.csv"))):
 			THXKit.clips[cdm.clip_name] = cdm
 	## 【m89】部署符卡并入内核注册表（spell_classical 等部署侧符卡——
 	## 角色页分配/纯定义挂载依赖）
 	if FileAccess.file_exists("res://gameAssetBase/spell.csv"):
-		for spm in SpellData.parse_csv(FileAccess.get_file_as_string("res://gameAssetBase/spell.csv")):
+		for spm in SpellData.parse_csv(FileAccess.get_file_as_string(ContentFS.rpath("gameAssetBase/spell.csv"))):
 			THXKit.spell_cards[spm.spell_name] = spm
 	## 【宿主开关 20261113（作者令）】THX 系列特殊判定盒恒关→判定盒像素编辑禁用
 	## （编辑器按钮按不了）；内核裸本体默认开

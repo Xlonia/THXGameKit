@@ -684,13 +684,12 @@ func _build_probe_page() -> Control:
 		cb.text = spec[1]
 		cb.toggled.connect(func(on: bool):
 			THXKit.scenario_cfg[spec[0]] = on
-			var cf := FileAccess.open("res://gameAssetBase/thx_kernel_cfg.json", FileAccess.WRITE)
-			if cf != null:
-				cf.store_string(JSON.stringify(THXKit.scenario_cfg, "  "))
-				cf.close()
-				_set_status("探针 %s=%s 已落盘（下次启动生效）" % [spec[0], "开" if on else "关"])
+			## 【m129 B3 收口①】thx_kernel_cfg.json 写 content/（ContentFS——
+			## 发布环境=exe 同级外置；开发环境=项目根外置——结构开放批复）
+			if ContentFS.write_json("gameAssetBase/thx_kernel_cfg.json", THXKit.scenario_cfg):
+				_set_status("探针 %s=%s 已落盘 content/（下次启动生效）" % [spec[0], "开" if on else "关"])
 			else:
-				_set_status("探针开关写盘失败（res:// 只读环境）"))
+				_set_status("探针开关写盘失败（content/ 不可写）"))
 		pr.add_child(cb)
 	var sep := HSeparator.new()
 	box.add_child(sep)
@@ -1106,15 +1105,11 @@ func _build_danmaku_page() -> HSplitContainer:
 func _refresh_assets() -> void:
 	_assets.clear()
 	var names: Array[String] = []
-	var dir := DirAccess.open("res://gameAssetBase/shooting/danmaku16pxs")
-	if dir != null:
-		dir.list_dir_begin()
-		var f := dir.get_next()
-		while f != "":
-			if f.ends_with(".png") or f.ends_with(".PNG"):
-				names.append(f.get_basename())
-			f = dir.get_next()
-		dir.list_dir_end()
+	## 【m129 B3 收口④】素材列举走 ContentFS（外置+mods+内置合并——玩家
+	## 新加素材进列表——豆包改造点③）
+	for f in ContentFS.list_dir("gameAssetBase/shooting/danmaku16pxs"):
+		if f.ends_with(".png") or f.ends_with(".PNG"):
+			names.append(f.get_basename())
 	for k in GameGlobals.editor_textures:
 		if not names.has(k):
 			names.append(k)
@@ -1249,14 +1244,10 @@ func _on_menu_edit(_id: int, items: Array) -> void:
 		"查找":
 			_open_find()
 
-## 工程环境检测：res://gameAssetBase 可写（导出包内只读）
+## 工程环境检测（【m129 B3 收口②】判据改 content/ 可写——豆包改造点②：
+## 发布环境外置可写=真，"导出为官方数据"按钮不再隐藏；语义="写回 content/"）
 func _is_project_env() -> bool:
-	var f := FileAccess.open("res://gameAssetBase/.write_test", FileAccess.WRITE)
-	if f != null:
-		f.close()
-		DirAccess.remove_absolute("res://gameAssetBase/.write_test")
-		return true
-	return false
+	return ContentFS.content_writable()
 
 func _on_menu_file(item: String) -> void:
 	_collect_form()
@@ -2447,11 +2438,11 @@ func _on_export_official() -> void:
 	## 【m69 作者实测】部署项目=tab 内核配置随导出落盘（此前只写 CSV——
 	## 消弹域勾选等改动重启即丢）→ gameAssetBase/thx_kernel_cfg.json，
 	## kit.gd 启动回读合并（编辑器 tab 与运行时共同生效）
-	var cfg_f := FileAccess.open("res://gameAssetBase/thx_kernel_cfg.json", FileAccess.WRITE)
-	if cfg_f != null:
-		cfg_f.store_string(JSON.stringify(THXKit.scenario_cfg, "  "))
-		cfg_f.close()
-		_set_status("已导出为官方数据 + 内核配置（%d 项）" % THXKit.scenario_cfg.size())
+	## 【m129 B3 收口③】内核配置写 content/（与官方数据同源——发布环境=外置可改）
+	if ContentFS.write_json("gameAssetBase/thx_kernel_cfg.json", THXKit.scenario_cfg):
+		_set_status("已导出为官方数据 + 内核配置 content/（%d 项）" % THXKit.scenario_cfg.size())
+	else:
+		_set_status("内核配置写 content/ 失败（不可写）")
 
 func _texture_cache_path(tex_name: String) -> String:
 	var p := "user://editor_textures/%s.png" % tex_name
