@@ -22,6 +22,10 @@ const MOD_DIRS := ["res://mods", "user://mods"] ## 与 game_globals.MOD_DIRS 对
 static var _content_root := ""       ## 惰性发现缓存（"" =未探测）
 
 ## —— 外置根发现：导出环境=exe 同级 content/；开发环境=项目根 content/ ——
+## —— 双环境语义（作者裁定 20261129"保存官方数据=保存项目原位"）——
+## 开发环境：外置层=项目根本身（基线原位可写——编辑器写 gameAssetBase/
+## 即"保存官方数据"，与运行时读同源=零分裂）；
+## 发布环境：外置层=exe 同级 content/（玩家可改/删=回基线）。
 static func content_root() -> String:
 	if _content_root != "":
 		return _content_root
@@ -29,13 +33,12 @@ static func content_root() -> String:
 	var ep := OS.get_executable_path()
 	if ep != "":
 		exe_dir = ep.get_base_dir()
-	## 导出环境判据：exe 同级放 content/（便携 zip 布局）；开发环境
-	## （编辑器/工程内运行）=res:// 可写，项目根即 res://.. 的真实目录
 	if not OS.has_feature("editor") and exe_dir != "":
 		_content_root = exe_dir.path_join(CONTENT_DIR)
 	else:
+		## 开发环境=项目根本身（res:// 全局化——基线原位=可写外置层）
 		var res_global := ProjectSettings.globalize_path("res://")
-		_content_root = res_global.path_join(CONTENT_DIR) if res_global != "" else exe_dir.path_join(CONTENT_DIR)
+		_content_root = res_global if res_global != "" else exe_dir.path_join(CONTENT_DIR)
 	DirAccess.make_dir_recursive_absolute(_content_root)
 	return _content_root
 
@@ -62,10 +65,16 @@ static func resolve(rel: String) -> String:
 		var cp := content_root().path_join("chapter_" + _chapter_id).path_join(rel2)
 		if FileAccess.file_exists(cp):
 			return cp
-	## ① content/（外置——唯一可写来源）
+	## ① content/（外置——唯一可写来源；开发环境=基线原位）
 	var p := content_root().path_join(rel2)
 	if FileAccess.file_exists(p):
 		return p
+	## ①b thxe 包态（作者裁定：导出 thxe 放游戏 exe 同级直接读取——引用态
+	## （散装）与压缩包态（thxe）都可用；与 content/ 同存冲突时默认序=
+	## 散装 content/ 优先（玩家改可覆盖发行包）——可调）
+	for fp in _thxe_files():
+		if _zip_has(fp, rel2):
+			return _zip_member(fp, rel2)
 	## ② res://mods（包目录）
 	if FileAccess.file_exists("res://mods/" + rel2):
 		return "res://mods/" + rel2
@@ -79,11 +88,60 @@ static func resolve(rel: String) -> String:
 
 ## 强回落路径：外置命中返回实际路径；未命中返回原 res:// 相对路径
 ## （运行时读点收口用——FileAccess/load 均可消费；探针环境缺文件仍走原语义）
+## 【m129c】thxe 命中→解包成员到 user:// 缓存（load()/FileAccess 全兼容——
+## thxe 包态对游戏完全透明）
 static func rpath(rel: String) -> String:
 	var p := resolve(rel)
-	if p != "":
-		return p
-	return rel if rel.begins_with("res://") else "res://" + rel.trim_prefix("/")
+	if p == "":
+		return rel if rel.begins_with("res://") else "res://" + rel.trim_prefix("/")
+	if p.begins_with("thxe://"):
+		var cache := "user://content_cache/" + p.trim_prefix("thxe://")
+		if not FileAccess.file_exists(cache):
+			DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(cache.get_base_dir()))
+			var f := FileAccess.open(cache, FileAccess.WRITE)
+			if f != null:
+				f.store_buffer(_read_thxe_member(p))
+				f.close()
+		return ProjectSettings.globalize_path(cache)
+	return p
+
+## —— thxe 包态（exe 同级 *.thxe——ZIPReader 惰性驻留）——
+static var _thxe_cache: Array = [] ## [{path, zr}]（zr=ZIPReader 已开）
+
+static func _thxe_files() -> Array:
+	if not _thxe_cache.is_empty():
+		return _thxe_cache
+	var exe_dir := OS.get_executable_path().get_base_dir()
+	var d := DirAccess.open(exe_dir)
+	if d == null:
+		return _thxe_cache
+	d.list_dir_begin()
+	var f := d.get_next()
+	while f != "":
+		if f.to_lower().ends_with(".thxe"):
+			var zr := ZIPReader.new()
+			if zr.open(exe_dir.path_join(f)) == OK:
+				_thxe_cache.append({"path": exe_dir.path_join(f), "zr": zr, "name": f})
+		f = d.get_next()
+	return _thxe_cache
+
+static func _zip_has(zp: Dictionary, rel2: String) -> bool:
+	var zr: ZIPReader = zp["zr"]
+	var files := zr.get_files()
+	return files.has(rel2) or files.has(rel2 + "/")
+
+static func _zip_member(zp: Dictionary, rel2: String) -> String:
+	return "thxe://" + zp["name"] + "/" + rel2 ## 虚拟路径标记（read_* 识别）
+
+static func _read_thxe_member(vpath: String) -> PackedByteArray:
+	var rest := vpath.trim_prefix("thxe://")
+	var slash := rest.find("/")
+	var name := rest.substr(0, slash)
+	var member := rest.substr(slash + 1)
+	for zp in _thxe_files():
+		if zp["name"] == name:
+			return (zp["zr"] as ZIPReader).read_file(member)
+	return PackedByteArray()
 
 static func exists(rel: String) -> bool:
 	return resolve(rel) != ""
@@ -92,6 +150,8 @@ static func read_bytes(rel: String) -> PackedByteArray:
 	var p := resolve(rel)
 	if p == "":
 		return PackedByteArray()
+	if p.begins_with("thxe://"):
+		return _read_thxe_member(p)
 	return FileAccess.get_file_as_bytes(p)
 
 static func read_text(rel: String) -> String:

@@ -1176,7 +1176,11 @@ func _build_menubar() -> MenuBar:
 		var save_label2 := "另存项目(.thxp)" if _is_project_env() else "保存(.thxp 工程)"
 		items = ["新建", "打开(.thxp/.thx/.thxe)", "导入材质", save_label2, "另存为(.thxp)", "导出拓展(.thx)", "导出发布包(.thxe)", "返回游戏标题"]
 	if _is_project_env():
-		items.append("导出为官方数据") ## 工程环境=官方表写回入口（原实现从未加入、erase 是无效空操作——敷衍修正 20261114）
+		## 【m129c 两键拆分（作者裁定）】保存官方数据=保存项目原位（写基线/
+		## 发布环境写 content/）；导出官方数据(.thxe)=打包成游戏数据文件——
+		## 整目录树解压在游戏导出 exe 同级被直接读取（引用态+压缩包态都可用）
+		items.append("保存官方数据")
+		items.append("导出官方数据(.thxe 到游戏同级)")
 	for i in items.size():
 		file_menu.add_item(items[i], i)
 	file_menu.id_pressed.connect(func(id): _on_menu_file(items[id]))
@@ -1287,8 +1291,16 @@ func _on_menu_file(item: String) -> void:
 			_file_dialog.filters = PackedStringArray(["*.thxe ; THX发布包(签名·不可修改)"])
 			_file_dialog.current_dir = ProjectSettings.globalize_path(THXKit.PROJECTS_DIR)
 			_file_dialog.popup_centered(Vector2i(900, 600))
-		"导出为官方数据":
-			_on_export_official() ## 【仅游戏工程环境出现在菜单——内核无此目录时自动隐藏】
+		"保存官方数据":
+			_on_export_official() ## 【m129c 改名——写基线原位/content/（双环境）】
+		"导出官方数据(.thxe 到游戏同级)":
+			## 【m129c】thxe 直接落游戏 exe 同级（游戏 exe 启动时 ContentFS
+			## 自动发现装载——引用态与压缩包态都可用）
+			_pending_action = "save_thxe"
+			_file_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+			_file_dialog.filters = PackedStringArray(["*.thxe ; THX游戏数据包（整树）"])
+			_file_dialog.current_dir = OS.get_executable_path().get_base_dir()
+			_file_dialog.popup_centered(Vector2i(900, 600))
 		"关闭编辑器窗口":
 			if _in_window_mode():
 				_confirm_exit("close")
@@ -2402,18 +2414,21 @@ func _on_export_official() -> void:
 			if ev.tag == tag:
 				ev.sanitize_for_tag() ## 分表前清除其它运动方式的专属参数（批复 20261019）
 				rows.append(ev)
-		var f := FileAccess.open(String(GameGlobals.OFFICIAL_EVENT_CSVS[tag]), FileAccess.WRITE)
-		if f == null:
-			_set_status("导出失败：当前环境 res:// 只读（仅工程源码环境可导出官方数据）")
+		## 【m129c 两键拆分（作者裁定"保存官方数据=保存项目原位"）】写点走
+		## ContentFS（双环境语义自动正确：开发=content_root()=项目根=基线
+		## 原位；发布=exe 同级 content/）
+		var wrel := String(GameGlobals.OFFICIAL_EVENT_CSVS[tag]).trim_prefix("res://")
+		if not ContentFS.write_text(wrel, DanmakuEventData.build_csv(rows)):
+			_set_status("导出失败：content/ 不可写（%s）" % ContentFS.content_root())
 			return
-		f.store_string(DanmakuEventData.build_csv(rows))
-		f.close()
 		written += rows.size()
 	## 【m86 片段】【m89 合并语义（作者实测 20261118：未进片段页导出=空工作集
 	## 覆盖部署文件=13 片段被清空）】导出=现有部署行打底+工作集覆盖同名——
 	## 未访问页面/空工作集不再清空部署数据。spell.csv 同法（工作集符卡落盘）。
 	if not GameGlobals.OFFICIAL_EVENT_CSVS.is_empty():
-		var base: String = _deploy_base_dir()
+		## 【m129c】base=content_root()/gameAssetBase（双环境：开发=项目根原位/
+		## 发布=exe 同级 content/——_merge_deploy_flow FileAccess 吃绝对路径）
+		var base: String = ContentFS.content_root().path_join("gameAssetBase")
 		## —— 片段合并导出（m91 助手化）——
 		_merge_deploy_flow(base.path_join("danmaku_clip.csv"),
 			ClipData.parse_csv, ClipData.save_csv, GameGlobals.editor_clips,
