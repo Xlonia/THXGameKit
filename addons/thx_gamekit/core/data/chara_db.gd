@@ -27,18 +27,27 @@ static func _resolve_csv(base: String, fname: String) -> String:
 	var key := base + "|" + fname
 	if _case_cache.has(key):
 		return _case_cache[key]
+	## 【m129d】外置层优先（content//thxe/mods——发布环境玩家数据覆盖基线；
+	## 开发环境 content_root=项目根=基线原位同文件）——命中=真实文件直接用
+	var rel := base.trim_prefix("res://").trim_prefix("/")
+	var rp := ContentFS.rpath(rel.path_join(fname))
+	if rp != "" and not rp.begins_with("res://"):
+		_case_cache[key] = rp
+		return rp
 	var p := base.path_join(fname)
-	if FileAccess.file_exists(p):
-		var da := DirAccess.open(base)
-		if da != null:
-			da.list_dir_begin()
-			var fn := da.get_next()
-			while fn != "":
-				if not da.current_is_dir() and fn.to_lower() == fname.to_lower():
-					p = base.path_join(fn)
-					break
-				fn = da.get_next()
-			da.list_dir_end()
+	## 【m129d 修正】大小写反查不再以 file_exists(小写) 为前提——pck 原始表
+	## 大小写敏感（NTFS 不敏感），开发态小写请求命中大写真名、pck 不能=
+	## 导出后 Characters.csv/Enemy.csv 读不到（11300019/21+pck 探针实锤）
+	var da := DirAccess.open(base)
+	if da != null:
+		da.list_dir_begin()
+		var fn := da.get_next()
+		while fn != "":
+			if not da.current_is_dir() and fn.to_lower() == fname.to_lower():
+				p = base.path_join(fn)
+				break
+			fn = da.get_next()
+		da.list_dir_end()
 	_case_cache[key] = p
 	return p
 

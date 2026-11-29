@@ -269,13 +269,13 @@ func _ready() -> void:
 	is_preview = (GameGlobals.arena_mode == "preview")
 	## 【0.0.9·角色流程 m74（语义 20261117）】部署侧 progess.gd=已有保存的
 	## 逻辑（编辑器 tab 修补产物）并入注册表，覆盖同名原生预设
-	if FileAccess.file_exists("res://gameAssetBase/progess.gd"):
-		for fl in CharFlowData.parse_gd(FileAccess.get_file_as_string(ContentFS.rpath("gameAssetBase/progess.gd"))):
+	if ContentFS.exists("gameAssetBase/progess.gd"):
+		for fl in CharFlowData.parse_gd(ContentFS.read_text("gameAssetBase/progess.gd")):
 			THXKit.char_flows[fl.flow_name] = fl
 	## 【m85 片段化】部署侧 danmaku_clip.csv 并入内核注册表（同 progess 约定：
 	## 部署数据覆盖/补充本体侧——火力点配置已从直引弹幕改为单弹幕片段）
-	if FileAccess.file_exists("res://gameAssetBase/danmaku_clip.csv"):
-		for cdm in ClipData.parse_csv(FileAccess.get_file_as_string(ContentFS.rpath("gameAssetBase/danmaku_clip.csv"))):
+	if ContentFS.exists("gameAssetBase/danmaku_clip.csv"):
+		for cdm in ClipData.parse_csv(ContentFS.read_text("gameAssetBase/danmaku_clip.csv")):
 			THXKit.clips[cdm.clip_name] = cdm
 	var usable := float(DisplayServer.window_get_size().y) - float(HUD_RESERVE)
 	SCALE = maxf(1.0, floor(usable / float(LOGICAL)))
@@ -923,7 +923,7 @@ func _spawn_drop(pos: Vector2, kind: String, amount: int, owner_side := -1) -> v
 	if _drop_tex.is_empty():
 		_drop_tex["pp"] = load(ContentFS.rpath("gameAssetBase/shooting/resource/pp.PNG"))
 		_drop_tex["spell"] = load(ContentFS.rpath("gameAssetBase/shooting/resource/spell.PNG"))
-		_drop_tex["spell_gray"] = load("res://gameAssetBase/shooting/resource/spell_gray.PNG") ## 【m70 灰卡=对比度0符卡副本（独立资源，作者 20261115）】
+		_drop_tex["spell_gray"] = load(ContentFS.rpath("gameAssetBase/shooting/resource/spell_gray.PNG")) ## 【m70 灰卡=对比度0符卡副本（独立资源，作者 20261115）】【m129d rpath】
 	var dir := Vector2.RIGHT.rotated(randf() * TAU)
 	drops.append({
 		"pos": pos,

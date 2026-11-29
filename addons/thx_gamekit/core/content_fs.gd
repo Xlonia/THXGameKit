@@ -180,6 +180,9 @@ static func write_json(rel: String, data: Dictionary) -> bool:
 
 ## —— 目录列举：外置优先合并内置（玩家新加素材进列表——豆包改造点③）——
 ## 返回文件名列表（去重排序）；sub=true 时带相对子路径
+## 【m129d】①b thxe 包态成员纳入列举（整树 thxe 的内容可列举——编辑器
+## 下拉/材质扫描同源）；④ pck v4 重映射语义补正：导出 pck 原始表不含
+## 导入资源本体（只剩 .import 侧车，load() 走重映射可用）——侧车剥壳补名
 static func list_dir(rel: String, sub: bool = false) -> PackedStringArray:
 	var rel2 := rel.trim_prefix("res://").trim_prefix("/")
 	var out := {}
@@ -192,6 +195,14 @@ static func list_dir(rel: String, sub: bool = false) -> PackedStringArray:
 			if not d.current_is_dir() and not f.begins_with("."):
 				out[f] = true
 			f = d.get_next()
+	## ①b thxe 包态成员（前缀命中——直属文件，zip 目录项跳过）
+	for zp in _thxe_files():
+		var prefix := rel2 + "/"
+		for m in (zp["zr"] as ZIPReader).get_files():
+			if m.begins_with(prefix) and not m.ends_with("/"):
+				var nm: String = m.substr(prefix.length())
+				if not nm.contains("/"):
+					out[nm] = true
 	## ②③ mods 目录（文件级直列——zip 包不展开，.thx 由 kit 链处理）
 	for md in MOD_DIRS:
 		var d2 := DirAccess.open(md + "/" + rel2)
@@ -211,6 +222,20 @@ static func list_dir(rel: String, sub: bool = false) -> PackedStringArray:
 			if not d3.current_is_dir() and not f3.begins_with("."):
 				out[f3] = true
 			f3 = d3.get_next()
+	## 【m129d】.import 侧车剥壳补名（pck 原始表只见侧车；真实文件存在的
+	## 环境=同名去重零增量；resolve/load 走重映射消费补名路径）；侧车/.uid
+	## 元数据本体不入结果（内容语义列表——编辑器下拉不出现元数据噪声）
+	var extra := {}
+	var rm := []
+	for nm in out:
+		if nm.ends_with(".import"):
+			extra[nm.trim_suffix(".import")] = true
+			rm.append(nm)
+		elif nm.ends_with(".uid"):
+			rm.append(nm)
+	for r in rm:
+		out.erase(r)
+	out.merge(extra)
 	var arr := out.keys()
 	arr.sort()
 	var packed := PackedStringArray()

@@ -40,40 +40,47 @@ static func resolve(name: String) -> Texture2D:
 	return _fallback()
 
 ## 官方库一次性扫描（大小写不敏感索引；.PNG/.png 均收）
+## 【m129d ContentFS 收口】pck v4 重映射语义下 res:// 原始表不含导入资源
+## 本体（只剩 .import 侧车）——DirAccess 直扫在导出环境漏材质（11300021
+## 实锤 tama0 未找到）。改走 ContentFS.list_dir（content/+thxe/mods/res://
+## 合并+侧车剥壳补名）；resolve→load 走重映射，补名路径在导出环境可用。
 static func _scan_official_once() -> void:
 	if _official_scanned:
 		return
 	_official_scanned = true
-	## 【DATA_BASE 语义=材质根目录本身】+ THXKit 用户追加
-	## 目录（后扫者覆盖同名）；.import 不收
 	## 【扫描分层 20261112】内核默认 → 宿主 DATA_BASE → 硬编码兜底 →
-	## 用户目录（最后=最优先）。旧版宿主在前、content_scan_dirs（含内核
-	## 默认）在后=内核自带文件覆盖宿主（晚汐贴图被内核同名占位图抢注）
-	var dirs: Array = []
+	## 用户目录（最后=最优先）。后扫者覆盖同名。
 	var main_loop := Engine.get_main_loop()
 	var kit_node: Node = null
 	if main_loop != null and main_loop.root.has_node("THXKit"):
 		kit_node = main_loop.root.get_node("THXKit")
+	var rels: Array = []
 	if kit_node != null:
-		dirs.append((kit_node as Node).DATA_DIR.path_join("textures/danmaku16pxs")) ## 内核默认
-	if DATA_BASE != "":
-		dirs.append(DATA_BASE) ## 宿主（游戏本体数据覆盖内核）
-	dirs.append("res://gameAssetBase/shooting/danmaku16pxs") ## 硬编码兜底（th75 官方库）
+		var kd: String = (kit_node as Node).DATA_DIR
+		if kd.begins_with("res://"):
+			rels.append(kd.trim_prefix("res://").path_join("textures/danmaku16pxs")) ## 内核默认
+	if DATA_BASE != "" and DATA_BASE.begins_with("res://"):
+		rels.append(DATA_BASE.trim_prefix("res://")) ## 宿主（游戏本体数据覆盖内核）
+	rels.append("gameAssetBase/shooting/danmaku16pxs") ## 硬编码兜底（th75 官方库）
+	for rel in rels:
+		for f in ContentFS.list_dir(rel):
+			var lower := f.to_lower()
+			if lower.ends_with(".png") or lower.ends_with(".bmp") or lower.ends_with(".cur") or lower.ends_with(".ico"):
+				_official_index[f.get_basename().to_lower()] = ContentFS.rpath(rel.path_join(f))
 	if kit_node != null:
-		dirs.append_array((kit_node as Node).content_user_dirs("danmaku_tex")) ## 用户最优先
-	for scan_dir in dirs:
-		var dir := DirAccess.open(scan_dir)
-		if dir == null:
-			continue
-		dir.list_dir_begin()
-		var f := dir.get_next()
-		while f != "":
-			if not f.ends_with(".import"):
-				var lower := f.to_lower()
-				if lower.ends_with(".png") or lower.ends_with(".bmp") or lower.ends_with(".cur") or lower.ends_with(".ico"):
-					_official_index[f.get_basename().to_lower()] = scan_dir.path_join(f)
-			f = dir.get_next()
-		dir.list_dir_end()
+		for scan_dir in (kit_node as Node).content_user_dirs("danmaku_tex"):
+			var dir := DirAccess.open(scan_dir)
+			if dir == null:
+				continue
+			dir.list_dir_begin()
+			var f2 := dir.get_next()
+			while f2 != "":
+				if not f2.ends_with(".import"):
+					var lower2 := f2.to_lower()
+					if lower2.ends_with(".png") or lower2.ends_with(".bmp") or lower2.ends_with(".cur") or lower2.ends_with(".ico"):
+						_official_index[f2.get_basename().to_lower()] = scan_dir.path_join(f2)
+				f2 = dir.get_next()
+			dir.list_dir_end()
 
 ## 【标题画面-选项 20261112】内容文件夹变更后重扫（下次 resolve 触发）
 static func invalidate_scan() -> void:

@@ -1296,10 +1296,15 @@ func _on_menu_file(item: String) -> void:
 		"导出官方数据(.thxe 到游戏同级)":
 			## 【m129c】thxe 直接落游戏 exe 同级（游戏 exe 启动时 ContentFS
 			## 自动发现装载——引用态与压缩包态都可用）
-			_pending_action = "save_thxe"
+			## 【m129d 全树】成员=ContentFS 相对路径整树（resolve 按相对路径
+			## 命中）；对话框默认：发布=exe 同级，开发=项目根
+			_pending_action = "save_thxe_tree"
 			_file_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
 			_file_dialog.filters = PackedStringArray(["*.thxe ; THX游戏数据包（整树）"])
-			_file_dialog.current_dir = OS.get_executable_path().get_base_dir()
+			if OS.has_feature("editor"):
+				_file_dialog.current_dir = ContentFS.content_root()
+			else:
+				_file_dialog.current_dir = OS.get_executable_path().get_base_dir()
 			_file_dialog.popup_centered(Vector2i(900, 600))
 		"关闭编辑器窗口":
 			if _in_window_mode():
@@ -2064,6 +2069,8 @@ func _on_file_selected(path: String) -> void:
 				_after_exit(m)
 		"save_thxe":
 			_save_package(path, "thxe")
+		"save_thxe_tree":
+			_save_official_thxe(path) ## 【m129d 全树】
 		"load_thx":
 			_load_package(path)
 			if path.ends_with(".thxp"):
@@ -2444,9 +2451,10 @@ func _on_export_official() -> void:
 	var copied := 0
 	for tex_name in GameGlobals.editor_textures:
 		var src := _texture_cache_path(tex_name)
-		## 【m69】kpath 包裹（部署态裸内核路径=拷贝静默失败——m65 漏网点）
-		var dst := THXKit.kpath("res://addons/thx_gamekit/data/textures/danmaku16pxs").path_join("%s.png" % tex_name)
-		if FileAccess.file_exists(src) and DirAccess.copy_absolute(ProjectSettings.globalize_path(src), ProjectSettings.globalize_path(dst)) == OK:
+		## 【m129d】拷贝目标=content_root()（发布=content/ 外置——DanmakuTex
+		## ContentFS 扫描同源；开发=项目根官方库原位=原语义）
+		var dst: String = ContentFS.content_root().path_join("gameAssetBase/shooting/danmaku16pxs").path_join("%s.png" % tex_name)
+		if FileAccess.file_exists(src) and DirAccess.copy_absolute(ProjectSettings.globalize_path(src), dst) == OK:
 			copied += 1
 	GameGlobals.reload_official()
 	_set_status("已导出为官方数据：%d事件 + %d材质（运行时官方池已刷新）" % [events.size(), copied])
@@ -2458,6 +2466,75 @@ func _on_export_official() -> void:
 		_set_status("已导出为官方数据 + 内核配置 content/（%d 项）" % THXKit.scenario_cfg.size())
 	else:
 		_set_status("内核配置写 content/ 失败（不可写）")
+
+## =============================================================
+## 【m129d 全树 thxe（作者 m129c 裁定"导出=把官方数据全部打包成游戏数据
+## 文件，整个目录树解压在游戏导出 exe 同级被 exe 读取"）】
+## 成员=ContentFS 相对路径（gameAssetBase/...、Players/...、music/...）——
+## ContentFS.resolve 的 thxe 层按相对路径命中。采集规则与 Tools/
+## export_content.py 同源（后缀白名单+开发态目录排除）；引用态（content/
+## 散装）与压缩包态（thxe）可并存，散装优先。
+## =============================================================
+const _THXE_TREE_INCLUDE := [
+	["gameAssetBase", ["csv", "gd", "txt", "json", "png", "PNG", "bmp", "BMP", "ico", "cur", "wav", "ogg", "ogv", "mid"]],
+	["Players", ["png", "PNG"]],
+	["addons/thxgamekit/music", ["ogg", "wav", "OGG", "WAV"]],
+	["mods", ["thx", "thxp", "thxe"]],
+]
+
+func _save_official_thxe(path: String) -> void:
+	var root: String = ContentFS.content_root()
+	var exclude_dirs := {".godot": true, "aiTest": true, "调试数据": true, "__pycache__": true}
+	var files: Array[String] = []
+	for item in _THXE_TREE_INCLUDE:
+		var sub: String = root.path_join(item[0])
+		if DirAccess.dir_exists_absolute(sub):
+			_walk_collect(sub, item[1], exclude_dirs, files)
+	if files.is_empty():
+		_set_status("导出取消：content 无可打包数据（%s）" % root)
+		return
+	files.sort()
+	var zp := ZIPPacker.new()
+	## 【4.7 API】ZipAppend.APPEND_CREATE=新建覆盖（旧 store_file 已更名 write_file）
+	if zp.open(path, ZIPPacker.ZipAppend.APPEND_CREATE) != OK:
+		_set_status("thxe 打开失败：" + path)
+		return
+	var n := 0
+	for fp in files:
+		var fb := FileAccess.open(fp, FileAccess.READ)
+		if fb == null:
+			continue
+		var rel: String = fp.substr(root.length()).replace("\\", "/").trim_prefix("/")
+		zp.start_file(rel)
+		zp.write_file(fb.get_buffer(fb.get_length()))
+		zp.close_file()
+		fb.close()
+		n += 1
+	zp.start_file("manifest.txt")
+	zp.store_file(("THX full-tree game data package\nfiles=%d\ncreated=%s\n" % [n, Time.get_datetime_string_from_system()]).to_utf8_buffer())
+	zp.close_file()
+	zp.close()
+	_set_status("已导出游戏数据包：%d 文件 → %s（放 exe 同级即被 ContentFS 装载）" % [n, path])
+
+## 全树采集递归（_save_official_thxe 用——后缀白名单+开发态目录排除）
+func _walk_collect(dir_path: String, exts: Array, exclude_dirs: Dictionary, out: Array[String]) -> void:
+	var da := DirAccess.open(dir_path)
+	if da == null:
+		return
+	da.list_dir_begin()
+	var f := da.get_next()
+	while f != "":
+		var full: String = dir_path.path_join(f)
+		if da.current_is_dir():
+			if not exclude_dirs.has(f) and not f.begins_with("."):
+				_walk_collect(full, exts, exclude_dirs, out)
+		else:
+			for e in exts:
+				if f.ends_with("." + e):
+					out.append(full)
+					break
+		f = da.get_next()
+	da.list_dir_end()
 
 func _texture_cache_path(tex_name: String) -> String:
 	var p := "user://editor_textures/%s.png" % tex_name

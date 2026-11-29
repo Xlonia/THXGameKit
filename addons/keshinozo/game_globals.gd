@@ -107,11 +107,11 @@ func _ready() -> void:
 		## 看不到 xlonia_verses/classical——角色页下拉同盲）】编辑器主屏
 		## （THXGameKit tab）的符卡列表/分配下拉需要部署数据源。
 		## 只读两份小表+并入注册表（幂等；不触数据基址/场景构建）
-		if FileAccess.file_exists("res://gameAssetBase/danmaku_clip.csv"):
-			for cdm in ClipData.parse_csv(FileAccess.get_file_as_string(ContentFS.rpath("gameAssetBase/danmaku_clip.csv"))):
+		if ContentFS.exists("gameAssetBase/danmaku_clip.csv"):
+			for cdm in ClipData.parse_csv(ContentFS.read_text("gameAssetBase/danmaku_clip.csv")):
 				THXKit.clips[cdm.clip_name] = cdm
-		if FileAccess.file_exists("res://gameAssetBase/spell.csv"):
-			for spm in SpellData.parse_csv(FileAccess.get_file_as_string(ContentFS.rpath("gameAssetBase/spell.csv"))):
+		if ContentFS.exists("gameAssetBase/spell.csv"):
+			for spm in SpellData.parse_csv(ContentFS.read_text("gameAssetBase/spell.csv")):
 				THXKit.spell_cards[spm.spell_name] = spm
 		return ## 编辑器态不构建/不覆盖（数据基址=运行时推送）
 	## 【0.0.9·宿主数据覆盖 20261111】THXGameKit 内核默认读自己 data/；
@@ -121,13 +121,13 @@ func _ready() -> void:
 	_CTX.DATA_BASE = "res://Players/Battle/Chars"
 	## 【m87】部署片段并入内核注册表（早于战斗与编辑器——角色页绑定显示
 	## 与片段页工作集种子都依赖它；battle_arena._ready 的同并=幂等兜底）
-	if FileAccess.file_exists("res://gameAssetBase/danmaku_clip.csv"):
-		for cdm in ClipData.parse_csv(FileAccess.get_file_as_string(ContentFS.rpath("gameAssetBase/danmaku_clip.csv"))):
+	if ContentFS.exists("gameAssetBase/danmaku_clip.csv"):
+		for cdm in ClipData.parse_csv(ContentFS.read_text("gameAssetBase/danmaku_clip.csv")):
 			THXKit.clips[cdm.clip_name] = cdm
 	## 【m89】部署符卡并入内核注册表（spell_classical 等部署侧符卡——
 	## 角色页分配/纯定义挂载依赖）
-	if FileAccess.file_exists("res://gameAssetBase/spell.csv"):
-		for spm in SpellData.parse_csv(FileAccess.get_file_as_string(ContentFS.rpath("gameAssetBase/spell.csv"))):
+	if ContentFS.exists("gameAssetBase/spell.csv"):
+		for spm in SpellData.parse_csv(ContentFS.read_text("gameAssetBase/spell.csv")):
 			THXKit.spell_cards[spm.spell_name] = spm
 	## 【宿主开关 20261113（作者令）】THX 系列特殊判定盒恒关→判定盒像素编辑禁用
 	## （编辑器按钮按不了）；内核裸本体默认开
@@ -192,10 +192,12 @@ func _disable_dialogic_input() -> void:
 func _load_official() -> void:
 	var loaded := false
 	for path in OFFICIAL_EVENT_CSVS.values():
-		if not FileAccess.file_exists(path):
+		## 【m129d 收口】读走 ContentFS（content//thxe/mods/pck 全序覆盖）
+		var wrel: String = String(path).trim_prefix("res://")
+		if not ContentFS.exists(wrel):
 			continue
 		loaded = true
-		for ev in _DMD.parse_csv_text(FileAccess.get_file_as_string(path)):
+		for ev in _DMD.parse_csv_text(ContentFS.read_text(wrel)):
 			var cerrs: Array = ev.compile()
 			if not cerrs.is_empty():
 				push_warning("[事件表] %s 编译失败：%s" % [ev.event_name, cerrs[0]]) ## 静默失败是 Youshio1 事故根因
@@ -205,10 +207,9 @@ func _load_official() -> void:
 				official_events[ev.event_name] = ev
 	if loaded:
 		return
-	if not FileAccess.file_exists(OFFICIAL_EVENT_CSV):
+	if not ContentFS.exists("gameAssetBase/danmaku_event.csv"):
 		return
-	var text := FileAccess.get_file_as_string(OFFICIAL_EVENT_CSV)
-	for ev in _DMD.parse_csv_text(text):
+	for ev in _DMD.parse_csv_text(ContentFS.read_text("gameAssetBase/danmaku_event.csv")):
 		ev.compile()
 		official_events[ev.event_name] = ev
 
@@ -221,8 +222,11 @@ func sync_official_events(events: Array, exclude_names: PackedStringArray = Pack
 	## "新建"等会重建工作集的操作不得抹掉盘上其它弹幕（防数据损失）
 	var existing: Array = []
 	for path in OFFICIAL_EVENT_CSVS.values():
-		if FileAccess.file_exists(path):
-			existing.append_array(_DMD.parse_csv_text(FileAccess.get_file_as_string(path)))
+		## 【m129d 收口】既有行读取走 ContentFS（发布环境 content/ 的既有行
+		## 必须先读到——res:// 直读漏外置层=合并语义失真）
+		var wrel: String = String(path).trim_prefix("res://")
+		if ContentFS.exists(wrel):
+			existing.append_array(_DMD.parse_csv_text(ContentFS.read_text(wrel)))
 	var merged := {}
 	for ev in existing:
 		if not exclude_names.has(ev.event_name):
@@ -252,15 +256,11 @@ func sync_official_events(events: Array, exclude_names: PackedStringArray = Pack
 			continue
 
 ## 【20261020】时间轴落盘（重命名等引用同步用；官方库存 gameAssetBase/timelines/）
+## 【m129d 收口】写 content/（发布=外置可改；开发=项目根原位=原语义）
 func save_timeline_gd(tl) -> void:
-	var dir := "res://gameAssetBase/timelines"
-	DirAccess.make_dir_recursive_absolute(dir)
-	var f := FileAccess.open(dir + "/" + tl.tl_name + ".gd", FileAccess.WRITE)
-	if f == null:
+	if not ContentFS.write_text("gameAssetBase/timelines/" + tl.tl_name + ".gd", tl.to_gd()):
 		push_warning("[GameGlobals] 时间轴写入失败: " + tl.tl_name)
 		return
-	f.store_string(tl.to_gd())
-	f.close()
 	for i in editor_timelines.size():
 		if editor_timelines[i] and editor_timelines[i].tl_name == tl.tl_name:
 			editor_timelines[i] = tl

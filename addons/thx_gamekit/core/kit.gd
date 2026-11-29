@@ -194,16 +194,14 @@ func _resolve_clip_ref(ref: String) -> ClipData:
 	return resolve_clip(ref)
 
 func _load_deployed_cfg() -> void:
-	## 【m69】部署项目内核配置回读（res://gameAssetBase/thx_kernel_cfg.json）：
+	## 【m69】部署项目内核配置回读（gameAssetBase/thx_kernel_cfg.json）：
 	## 编辑器"导出为官方数据"时随官方表写入 scenario_cfg——文件键优先合并
-	var p := "res://gameAssetBase/thx_kernel_cfg.json"
-	if not FileAccess.file_exists(p):
+	## 【m129d 收口】走 ContentFS（发布=content/ 外置可改+thxe 覆盖优先；
+	## 开发=项目根原位）
+	var rel := "gameAssetBase/thx_kernel_cfg.json"
+	if not ContentFS.exists(rel):
 		return
-	var f := FileAccess.open(p, FileAccess.READ)
-	if f == null:
-		return
-	var data: Variant = JSON.parse_string(f.get_as_text())
-	f.close()
+	var data: Variant = JSON.parse_string(ContentFS.read_text(rel))
 	if data is Dictionary:
 		for k in data:
 			scenario_cfg[k] = data[k]
