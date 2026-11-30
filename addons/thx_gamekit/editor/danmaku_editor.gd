@@ -400,9 +400,9 @@ func _build_ui() -> void:
 	var menubar := _build_menubar()
 	menubar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	add_child(menubar)
-	## 【③-B 顶栏标签页 20261112（作者：进一步做③）】编辑器｜设置｜探针 三页签：
-	##   编辑器=现有全部；设置=存档与游戏格式（.thxp/draft）+内容文件夹（③-B 归入）；
-	##   探针=编辑模式调试数据（③-C 框架：事件/材质/编译统计，切页即刷新）
+	## 【③-B 顶栏标签页 20261112→m133 菜单化（作者：场景/设置/探针收进
+	## 顶栏菜单，不喧宾夺主）】四页签全撤——"视图"菜单承载（radio 勾选态
+	## =当前页指示）；此行改挂 v2 顶栏件（角色/弹幕切换按钮+版本号）
 	var top_tabs := HBoxContainer.new()
 	top_tabs.anchor_left = 0.0
 	top_tabs.anchor_right = 1.0
@@ -411,7 +411,6 @@ func _build_ui() -> void:
 	top_tabs.offset_top = 30
 	top_tabs.offset_bottom = 56
 	add_child(top_tabs)
-	var tab_group := ButtonGroup.new()
 	_page_holder = VBoxContainer.new()
 	_page_holder.anchor_left = 0.0
 	_page_holder.anchor_right = 1.0
@@ -420,17 +419,7 @@ func _build_ui() -> void:
 	_page_holder.offset_top = 58
 	_page_holder.offset_bottom = -52
 	add_child(_page_holder)
-	for tp in [["editor", "编辑器"], ["scene", "场景"], ["settings", "设置"], ["probe", "探针"]]:
-		var tb := Button.new()
-		tb.text = tp[1]
-		tb.toggle_mode = true
-		tb.button_group = tab_group
-		tb.focus_mode = Control.FOCUS_NONE
-		tb.pressed.connect(_show_top_page.bind(tp[0]))
-		top_tabs.add_child(tb)
-		if tp[0] == "editor":
-			tb.button_pressed = true
-	## 【m131】v2 顶栏件（v1-3/v1-9：角色·弹幕切换按钮+右端版本号）
+	## 【m133】页签按钮撤除（视图菜单承载）——顶栏只留 v2 件
 	var tspacer := Control.new()
 	tspacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_tabs.add_child(tspacer)
@@ -568,6 +557,14 @@ func _show_top_page(key: String) -> void:
 	if key == "probe":
 		_refresh_probe()
 
+
+## 【m133】视图菜单页切换（radio 勾选态同步）
+const _VIEW_KEYS := [["editor", "编辑器"], ["scene", "场景"], ["settings", "设置"], ["probe", "探针"]]
+
+func _on_view_menu(id: int, view_menu: PopupMenu) -> void:
+	for j in _VIEW_KEYS.size():
+		view_menu.set_item_checked(j, j == id)
+	_show_top_page(_VIEW_KEYS[id][0])
 
 ## —— 设置页（③-B：存档与游戏格式 + 内容文件夹配置）——
 func _build_settings_page() -> Control:
@@ -1049,11 +1046,16 @@ func _mount_ws_docks(page_key: String) -> void:
 					"bottom": _build_dock_note("弹幕显示预览——随弹幕工作区批次接入（角色主火力挂载预览）")}
 			"danmaku":
 				## 【m132 板03 对换】底坞=参数配置面板（_tabs 成员重挂——全部
-				## 刷新逻辑引用透明）；右坞=Krita 式色板
+				## 刷新逻辑引用透明）+使用者反查栏（板03 底坞条目）；右坞=色板
 				var tp := _tabs.get_parent()
 				if tp != null:
 					tp.remove_child(_tabs)
-				_ws_dock_cache["danmaku"] = {"right": _build_palette_panel(), "bottom": _tabs}
+				var brow := HBoxContainer.new()
+				brow.add_theme_constant_override("separation", 8)
+				_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				brow.add_child(_tabs)
+				brow.add_child(_build_event_users_panel())
+				_ws_dock_cache["danmaku"] = {"right": _build_palette_panel(), "bottom": brow}
 			_:
 				_ws_dock_cache[ws] = {"right": _build_dock_note("检查器（%s 工作区）——随批次迁移（解答案§4）" % ws),
 					"bottom": _build_dock_note("预览 / 总剪辑时间轴（对换批复）——随批次迁移")}
@@ -1204,6 +1206,36 @@ func _palette_rebuild() -> void:
 		b.pressed.connect(_palette_copy.bind(hex, i))
 		b.gui_input.connect(_palette_block_input.bind(i))
 		_palette_grid.add_child(b)
+
+## —— 使用者反查栏（m133 板03 底坞条目：谁在引用本事件——角色表五槽扫描）——
+var _event_users_list: ItemList = null
+
+func _build_event_users_panel() -> Control:
+	var v := VBoxContainer.new()
+	v.custom_minimum_size = Vector2(260, 0)
+	v.add_theme_constant_override("separation", 4)
+	v.add_child(_shell_cls_v2.make_label("使用者（引用本事件）", false, 11))
+	_event_users_list = ItemList.new()
+	_event_users_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(_event_users_list)
+	return v
+
+func _refresh_event_users(ev: DanmakuEventData) -> void:
+	if _event_users_list == null:
+		return
+	_event_users_list.clear()
+	var slots := [["main_evs", "主机"], ["sub_evs", "僚机"], ["rest_evs", "休止"], ["skill_evs", "能力"], ["spell_evs", "符卡"]]
+	for d in CharaDB.load_all():
+		var hits := []
+		for sl in slots:
+			var lst: PackedStringArray = String(d.get(sl[0], "")).split(";", false)
+			for nm in lst:
+				if nm.strip_edges() == ev.event_name:
+					hits.append(sl[1])
+		if not hits.is_empty():
+			_event_users_list.add_item("▸ %s（%s）" % [d["Name"], "+".join(hits)])
+	if _event_users_list.item_count == 0:
+		_event_users_list.add_item("（无——尚无角色槽位挂载此事件）")
 
 func _palette_copy(hex: String, idx: int) -> void:
 	_palette_sel = idx
@@ -1716,6 +1748,17 @@ func _build_menubar() -> MenuBar:
 	settings_menu.add_item("导入标题背景（PNG）", 3)
 	settings_menu.add_item("导入关卡背景（PNG）", 4)
 	mb.add_child(settings_menu)
+	## 【m133 顶栏菜单化（作者：场景/设置/探针不喧宾夺主）】视图菜单=页面
+	## 切换承载（radio 勾选态=当前页指示；原顶栏四页签按钮全撤）
+	var view_menu := PopupMenu.new()
+	view_menu.name = "视图"
+	var view_keys := [["editor", "编辑器"], ["scene", "场景"], ["settings", "设置"], ["probe", "探针"]]
+	for i in view_keys.size():
+		view_menu.add_radio_check_item(view_keys[i][1], i)
+		if view_keys[i][0] == "editor":
+			view_menu.set_item_checked(i, true)
+	view_menu.id_pressed.connect(_on_view_menu.bind(view_menu))
+	mb.add_child(view_menu)
 	settings_menu.id_pressed.connect(func(id):
 		if id == 1:
 			Bullet.special_hitbox_enabled = not Bullet.special_hitbox_enabled
@@ -1996,6 +2039,7 @@ func _select(i: int) -> void:
 		for c in _dm_preview_wrap.get_children():
 			_dm_preview_wrap.remove_child(c)
 		_append_common_preview(_dm_preview_holder, events[i])
+	_refresh_event_users(events[i]) ## 【m133】使用者反查联动
 
 func _build_tabs(ev: DanmakuEventData) -> void:
 	for c in _tabs.get_children():
