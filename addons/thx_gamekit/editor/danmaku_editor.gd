@@ -159,6 +159,14 @@ var _firemap = null ## 火力点图 canvas 实例
 var _inspector_pick: OptionButton = null
 var _ins_ratio_warn: PanelContainer = null
 var _ws_dock_cache := {} ## workspace -> {right, bottom}（惰性建一次）
+## 【m132 板03 弹幕工作区】中央预览+底坞参数对换+右坞色板
+var _dm_preview_holder: ScrollContainer = null
+var _dm_preview_wrap: VBoxContainer = null
+var _palette: Array = [] ## 色板（"rrggbb" hex 列表——user://thx_gamekit/palette.json）
+var _palette_grid: GridContainer = null
+var _palette_sel := -1
+var _palette_edit_idx := -1 ## -1=新建
+var _palette_popup: PopupPanel = null
 var _status: Label
 var _file_dialog: FileDialog
 var _pending_action := ""
@@ -1039,6 +1047,13 @@ func _mount_ws_docks(page_key: String) -> void:
 			"chara":
 				_ws_dock_cache["chara"] = {"right": _build_chara_inspector(),
 					"bottom": _build_dock_note("弹幕显示预览——随弹幕工作区批次接入（角色主火力挂载预览）")}
+			"danmaku":
+				## 【m132 板03 对换】底坞=参数配置面板（_tabs 成员重挂——全部
+				## 刷新逻辑引用透明）；右坞=Krita 式色板
+				var tp := _tabs.get_parent()
+				if tp != null:
+					tp.remove_child(_tabs)
+				_ws_dock_cache["danmaku"] = {"right": _build_palette_panel(), "bottom": _tabs}
 			_:
 				_ws_dock_cache[ws] = {"right": _build_dock_note("检查器（%s 工作区）——随批次迁移（解答案§4）" % ws),
 					"bottom": _build_dock_note("预览 / 总剪辑时间轴（对换批复）——随批次迁移")}
@@ -1118,6 +1133,151 @@ func _close_switch_popup() -> void:
 	if _switch_popup != null:
 		_switch_popup.queue_free()
 		_switch_popup = null
+
+## =============================================================
+## 【m132 板03 右坞色板（Krita 式——批复 v2-1/v2-2）】密集网格+创建/修改/
+## 删除工具条；修改=画图式调色窗（Godot ColorPicker=SV 大区+色相条+RGB+
+## hex——成熟范式直接用）。点色块=复制 HEX；双击=修改。
+## =============================================================
+const PALETTE_PATH := "user://thx_gamekit/palette.json"
+const PALETTE_DEFAULT := ["b50321", "eeb30b", "3bc5ff", "3bff40", "c887ff", "e8e8e8", "9a9aa5", "ffffff", "141419", "ff5555", "ffd700", "7fffd4", "ff8dc5", "9d7bff", "5ac8fa", "ffb26b", "2e4a35", "3d1420", "33291a", "1e2c3d"]
+
+func _build_palette_panel() -> Control:
+	var v := VBoxContainer.new()
+	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 4)
+	v.add_child(_shell_cls_v2.make_label("色板", false, 12))
+	_palette_grid = GridContainer.new()
+	_palette_grid.columns = 6
+	_palette_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(_palette_grid)
+	var tools := HBoxContainer.new()
+	tools.add_theme_constant_override("separation", 2)
+	v.add_child(tools)
+	for t in [["＋ 新建", _palette_new], ["✎ 修改", _palette_edit_sel], ["🗑 删除", _palette_del_sel]]:
+		var b := Button.new()
+		b.text = t[0]
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(t[1])
+		tools.add_child(b)
+	v.add_child(_shell_cls_v2.make_label("点色块=复制 HEX｜双击=修改（调色窗）", true, 10))
+	_palette_load()
+	return v
+
+func _palette_load() -> void:
+	_palette.clear()
+	var f := FileAccess.open(PALETTE_PATH, FileAccess.READ)
+	if f != null:
+		var d: Variant = JSON.parse_string(f.get_as_text())
+		if d is Array:
+			for x in d:
+				_palette.append(str(x))
+	if _palette.is_empty():
+		for h in PALETTE_DEFAULT:
+			_palette.append(h)
+	_palette_rebuild()
+
+func _palette_save() -> void:
+	var f := FileAccess.open(PALETTE_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(_palette))
+
+func _palette_rebuild() -> void:
+	if _palette_grid == null:
+		return
+	for c in _palette_grid.get_children():
+		_palette_grid.remove_child(c)
+	_palette_sel = -1
+	for i in _palette.size():
+		var hex: String = _palette[i]
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(26, 26)
+		b.tooltip_text = "#" + hex
+		b.focus_mode = Control.FOCUS_NONE
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(hex)
+		sb.set_corner_radius_all(3)
+		sb.set_border_width_all(1)
+		sb.border_color = Color("33333d")
+		for st in ["normal", "hover", "pressed", "focus"]:
+			b.add_theme_stylebox_override(st, sb)
+		b.pressed.connect(_palette_copy.bind(hex, i))
+		b.gui_input.connect(_palette_block_input.bind(i))
+		_palette_grid.add_child(b)
+
+func _palette_copy(hex: String, idx: int) -> void:
+	_palette_sel = idx
+	DisplayServer.clipboard_set("#" + hex)
+	_set_status("已复制 #%s（粘进颜色字段即可）" % hex)
+
+func _palette_block_input(ev: InputEvent, idx: int) -> void:
+	if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).double_click:
+		_palette_sel = idx
+		_palette_edit_idx = idx
+		_open_color_picker(Color(str(_palette[idx])))
+
+func _palette_new() -> void:
+	_palette_edit_idx = -1
+	_open_color_picker(Color(_palette[_palette_sel] if _palette_sel >= 0 and _palette_sel < _palette.size() else "b50321"))
+
+func _palette_edit_sel() -> void:
+	if _palette_sel < 0 or _palette_sel >= _palette.size():
+		_set_status("先点选一个色块（✎ 修改作用于选中块）")
+		return
+	_palette_edit_idx = _palette_sel
+	_open_color_picker(Color(str(_palette[_palette_sel])))
+
+func _palette_del_sel() -> void:
+	if _palette_sel < 0 or _palette_sel >= _palette.size():
+		_set_status("先点选一个色块")
+		return
+	_palette.remove_at(_palette_sel)
+	_palette_save()
+	_palette_rebuild()
+	_set_status("已删除色块")
+
+## 调色窗（画图式——ColorPicker：SV 大区+色相条+RGB/HSV 输入+hex）
+func _open_color_picker(col: Color) -> void:
+	_close_palette_popup()
+	var pp := PopupPanel.new()
+	var v := VBoxContainer.new()
+	pp.add_child(v)
+	var cp := ColorPicker.new()
+	cp.color = col
+	cp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(cp)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_END
+	v.add_child(row)
+	var ok := Button.new()
+	ok.text = "确定"
+	ok.pressed.connect(_palette_commit.bind(cp))
+	row.add_child(ok)
+	var cancel := Button.new()
+	cancel.text = "取消"
+	cancel.pressed.connect(_close_palette_popup)
+	row.add_child(cancel)
+	add_child(pp)
+	pp.popup_centered(Vector2i(440, 500))
+	_palette_popup = pp
+
+func _palette_commit(cp: ColorPicker) -> void:
+	var hex: String = cp.color.to_html(false)
+	if _palette_edit_idx >= 0 and _palette_edit_idx < _palette.size():
+		_palette[_palette_edit_idx] = hex
+		_set_status("已修改色块 #%s" % hex)
+	else:
+		_palette.append(hex)
+		_set_status("已新建色块 #%s" % hex)
+	_palette_edit_idx = -1
+	_palette_save()
+	_palette_rebuild()
+	_close_palette_popup()
+
+func _close_palette_popup() -> void:
+	if _palette_popup != null:
+		_palette_popup.queue_free()
+		_palette_popup = null
 
 ## —— 场地规则页（m109：scheme 弹幕编辑器新二"场地规则"节——
 ## 规则头 tag/ID+处理对象+规则范围（缺省段=条带）+sattle 特许+mutual/require+
@@ -1451,6 +1611,17 @@ func _build_danmaku_page() -> HSplitContainer:
 		lbtns.add_child(b)
 	_tabs = TabContainer.new()
 	split.add_child(_tabs)
+	## 【m132 板03 预览对换】中央=弹幕显示预览（_tabs 参数面板由坞装载迁底坞
+	## ——_select 经 _append_common_preview 刷新中央预览，零逻辑重复）
+	var mid := VBoxContainer.new()
+	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	split.add_child(mid)
+	_dm_preview_holder = ScrollContainer.new()
+	_dm_preview_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dm_preview_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mid.add_child(_dm_preview_holder)
+	_dm_preview_wrap = VBoxContainer.new()
+	_dm_preview_holder.add_child(_dm_preview_wrap)
 	return split
 
 ## —— 素材栏（媒体库式：官方库 + 导入材质）——
@@ -1819,6 +1990,12 @@ func _select(i: int) -> void:
 	_snapshot() ## R3：切换选择前留底（撤销/重做可回到切换前状态）
 	selected_idx = i
 	_build_tabs(events[i])
+	## 【m132 板03 预览对换】中央预览联动刷新（复用 _append_common_preview——
+	## 每次选择清空重挂，零逻辑重复）
+	if _dm_preview_holder != null:
+		for c in _dm_preview_wrap.get_children():
+			_dm_preview_wrap.remove_child(c)
+		_append_common_preview(_dm_preview_holder, events[i])
 
 func _build_tabs(ev: DanmakuEventData) -> void:
 	for c in _tabs.get_children():

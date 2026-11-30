@@ -161,6 +161,11 @@ func _ready() -> void:
 	_check_export_smoke.call_deferred()
 
 func _check_export_smoke() -> void:
+	## 【m132】仅导出环境自检（专抓导出 pck 漏 CSV 打包过滤）——开发环境/
+	## 工程本部空表=正常新建态，弹框属误报（作者 1130 复批"正常情况忽略"
+	## 的正解=限定环境，而非忽略）
+	if OS.has_feature("editor"):
+		return
 	var missing: Array = []
 	if official_events.is_empty():
 		missing.append("弹幕事件表")
