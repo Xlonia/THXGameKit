@@ -82,9 +82,15 @@ func _ready() -> void:
 	_right = _dock_panel(270.0, false)
 	inner_split.add_child(_right)
 	## 底坞（预览/时间轴——竖分割下半，用户可拖；最小 150）
+	## 【m138 修正】底坞不吃 EXPAND（曾与中部对半分多余高度=左坞被裁成 240
+	## 高"一下子没了"）——默认吃最小值 150，多余全归中部行；拖柄仍可放大
 	_bottom = _dock_panel(0.0, false)
 	_bottom.custom_minimum_size = Vector2(0, 150)
+	_bottom.size_flags_vertical = Control.SIZE_FILL
 	vsplit.add_child(_bottom)
+	## 【m138 确定性初始分割】split_offset 负值=从末端计——底坞初始固定吃
+	## 150（曾靠 EXPAND 旗标=VSplit 仍 50/50 对半分=左坞被裁成 240 高"没了"）
+	vsplit.split_offset = -150.0
 	## 切换条 32（VBox 最后一行=永远不被分割挤占）
 	_switchbar = HBoxContainer.new()
 	_switchbar.custom_minimum_size = Vector2(0, 32)

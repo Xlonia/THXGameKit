@@ -146,6 +146,7 @@ var _list: ItemList
 var _tabs: TabContainer
 var _assets: ItemList
 var _asset_users: ItemList ## 材质引用反查列表（批复#6）
+var _asset_cap: Label = null ## 素材库空态反馈标签（m138）
 var _tool_pinned: Dictionary = {} ## 工具条目置顶（批复#9：name/sig -> true）
 var _pages: Dictionary = {}
 var _shell_v2 = null ## v2 五区壳实例（m130——load 自定位免类缓存）
@@ -467,7 +468,8 @@ func _build_ui() -> void:
 		cb.custom_minimum_size = Vector2(0, 20)
 		cb.add_theme_font_size_override("font_size", 11)
 		cat_row.add_child(cb)
-	left.add_child(shell_cls.make_label("材质（纹理）", true, 10))
+	_asset_cap = shell_cls.make_label("材质（纹理）", true, 10)
+	left.add_child(_asset_cap)
 	_assets = ItemList.new()
 	_assets.custom_minimum_size = Vector2(0, 130)
 	_assets.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2128,10 +2130,16 @@ func _refresh_assets() -> void:
 		_assets.add_item(n)
 
 func _on_asset_selected(i: int) -> void:
+	## 【m138 空态反馈】素材库不再默默空白
+	if _asset_cap != null:
+		_asset_cap.text = "材质（纹理）— %d 项%s" % [_assets.item_count, "（空——内容库缺或未导入）" if _assets.item_count == 0 else ""]
 	_refresh_asset_users()
 
 func _on_asset_double(i: int) -> void:
 	## 双击=详情浮窗（尺寸/规格）+ 引用反查刷新（批复#6）
+	## 【m138 空态反馈】素材库不再默默空白
+	if _asset_cap != null:
+		_asset_cap.text = "材质（纹理）— %d 项%s" % [_assets.item_count, "（空——内容库缺或未导入）" if _assets.item_count == 0 else ""]
 	_refresh_asset_users()
 	var tex := DanmakuTex.resolve(_assets.get_item_text(i))
 	var sz := tex.get_size() if tex != null else Vector2.ZERO
