@@ -148,6 +148,9 @@ var _assets: ItemList
 var _asset_users: ItemList ## 材质引用反查列表（批复#6）
 var _tool_pinned: Dictionary = {} ## 工具条目置顶（批复#9：name/sig -> true）
 var _pages: Dictionary = {}
+var _shell_v2 = null ## v2 五区壳实例（m130——load 自定位免类缓存）
+var _shell_cls_v2: GDScript = null
+var _ws_current := "chara"
 var _status: Label
 var _file_dialog: FileDialog
 var _pending_action := ""
@@ -411,53 +414,65 @@ func _build_ui() -> void:
 		top_tabs.add_child(tb)
 		if tp[0] == "editor":
 			tb.button_pressed = true
-	## 编辑器页=原有 body（挂 _page_holder 内；设置/探针页懒建）
-	var body := HSplitContainer.new()
+	## 编辑器页=v2 五区壳（m130 UI 翻新第一步——解答案§2：左素材库 220｜中央｜
+	## 右检查器 330＋底坞 232＋切换条 32 六工作区 Ctrl+1..6；load 自定位免类
+	## 缓存。现有八页整体挂中央，右坞/底坞占位——随工作区批次逐页迁移）
+	var shell_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/editor_shell.gd")
+	var body: Control = shell_cls.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_page_holder.add_child(body)
 	_top_pages = {"editor": body}
-	## 左：主页面签 + 素材栏
-	var left := VBoxContainer.new()
-	left.custom_minimum_size = Vector2(240, 0)
-	body.add_child(left)
-	var pagerow := HBoxContainer.new()
-	left.add_child(pagerow)
-	var group := ButtonGroup.new()
-	for pg in [["danmaku", "弹幕"], ["chara", "角色"], ["privates", "杂兵"], ["spell", "符卡"], ["clip", "片段"], ["formation", "排布"], ["field", "场地"], ["chapter", "章节"]]:
-		var b := Button.new()
-		b.text = pg[1]
-		b.toggle_mode = true
-		b.button_group = group
-		b.pressed.connect(_show_main_page.bind(pg[0]))
-		if pg[0] == "danmaku":
-			b.button_pressed = true
-		pagerow.add_child(b)
-	var asset_l := Label.new()
-	asset_l.text = "素材（材质库）"
-	left.add_child(asset_l)
+	_shell_v2 = body
+	_shell_cls_v2 = shell_cls
+	## 左坞=素材库（v2 类别标签页骨架——批复④六标签；现有材质列表暂挂
+	## "纹理"，搜索/树形随弹幕工作区批次补全）
+	var left: VBoxContainer = body.left_dock()
+	left.add_child(shell_cls.make_label("素材库", false, 12))
+	var cat_row := HBoxContainer.new()
+	cat_row.add_theme_constant_override("separation", 2)
+	left.add_child(cat_row)
+	for cat in ["纹理", "音效", "弹幕", "片段", "符卡", "角色"]:
+		var cb := Button.new()
+		cb.text = cat
+		cb.toggle_mode = true
+		cb.focus_mode = Control.FOCUS_NONE
+		cb.custom_minimum_size = Vector2(0, 20)
+		cb.add_theme_font_size_override("font_size", 11)
+		cat_row.add_child(cb)
+	left.add_child(shell_cls.make_label("材质（纹理）", true, 10))
 	_assets = ItemList.new()
 	_assets.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_assets.item_selected.connect(_on_asset_selected)
 	_assets.item_activated.connect(_on_asset_double) ## 双击=材质详情+引用反查（批复#6）
 	left.add_child(_assets)
-	var _use_l := Label.new()
-	_use_l.text = "引用反查（选中材质→哪些角色/事件在用）"
-	left.add_child(_use_l)
+	left.add_child(shell_cls.make_label("引用反查（选中材质→使用者）", true, 10))
 	_asset_users = ItemList.new()
-	_asset_users.custom_minimum_size = Vector2(0, 110)
+	_asset_users.custom_minimum_size = Vector2(0, 90)
 	left.add_child(_asset_users)
 	_refresh_assets()
-	## 右：三个主页面
-	_pages = { "danmaku": _build_danmaku_page(), "chara": ScrollContainer.new(), "privates": ScrollContainer.new(), "spell": ScrollContainer.new(), "clip": ScrollContainer.new(), "formation": _build_formation_page(), "field": ScrollContainer.new(), "chapter": ScrollContainer.new() }
+	## 中央=工作区次级页签行 + 现有页（v2 六工作区映射：角色=chara+privates/
+	## 弹幕=danmaku+spell/剪辑=clip/逻辑=logic 占位/场地=field+formation/
+	## 关卡=chapter——零功能丢失，全部可达）
+	_pages = { "danmaku": _build_danmaku_page(), "chara": ScrollContainer.new(), "privates": ScrollContainer.new(), "spell": ScrollContainer.new(), "clip": ScrollContainer.new(), "formation": _build_formation_page(), "field": ScrollContainer.new(), "chapter": ScrollContainer.new(), "logic": _build_logic_placeholder() }
 	for k in _pages:
 		_pages[k].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_pages[k].size_flags_vertical = Control.SIZE_EXPAND_FILL
-		body.add_child(_pages[k])
+		body.center_dock().add_child(_pages[k])
 	_pages["chara"].name = "CharaPage"
 	_pages["privates"].name = "PrivatesPage"
 	_pages["formation"].name = "FormationPage"
-	_show_main_page("danmaku")
+	## 右坞检查器/底坞预览=占位（解答案§4 随工作区批次迁移）
+	var rph: Control = shell_cls.make_field_placeholder("检查器\n\n随各工作区批次迁移至此\n（角色四标签/剪辑三标签/弹幕色板…）")
+	rph.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.right_dock().add_child(rph)
+	var bph: Control = shell_cls.make_field_placeholder("预览 / 总剪辑时间轴（对换批复——剪辑/弹幕工作区批次实装）")
+	bph.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.bottom_dock().add_child(bph)
+	## 切换条（六工作区 Ctrl+1..6）
+	body.build_switchbar([["chara", "角色"], ["danmaku", "弹幕"], ["clip", "剪辑"], ["logic", "逻辑"], ["field", "场地"], ["chapter", "关卡"]])
+	body.workspace_selected.connect(_on_ws_selected)
+	_on_ws_selected("chara")
 	## 底栏（锚定底部）
 	var bottom := HBoxContainer.new()
 	bottom.anchor_left = 0.0
@@ -766,6 +781,41 @@ func _show_main_page(key: String) -> void:
 		_pages["field"].add_child(_build_field_page()) ## 【m109 场地规则页】
 	if key == "chapter" and _pages["chapter"].get_child_count() == 0:
 		_pages["chapter"].add_child(_build_chapter_page()) ## 【m116 章节页（0.2.0 第一批）】
+
+## —— v2 工作区（m130 解答案§4：切换条→次级页签→现有页零丢失映射）——
+const _WS_TABS := {
+	"chara": [["chara", "角色"], ["privates", "杂兵"]],
+	"danmaku": [["danmaku", "弹幕事件"], ["spell", "符卡"]],
+	"clip": [["clip", "片段"]],
+	"logic": [["logic", "节点图"]],
+	"field": [["field", "场地规则"], ["formation", "排布"]],
+	"chapter": [["chapter", "关卡"]],
+}
+
+func _on_ws_selected(key: String) -> void:
+	_ws_current = key
+	var tabs: Array = _WS_TABS.get(key, [[key, key]])
+	if _shell_v2 != null:
+		_shell_v2.set_header_tabs(tabs, _ws_pick, tabs[0][0])
+	_show_main_page(tabs[0][0])
+
+func _ws_pick(page_key: String) -> void:
+	_show_main_page(page_key)
+	if _shell_v2 != null:
+		for k in _WS_TABS:
+			for t in _WS_TABS[k]:
+				if t[0] == page_key:
+					_shell_v2.set_header_tabs(_WS_TABS[k], _ws_pick, page_key)
+					return
+
+func _build_logic_placeholder() -> Control:
+	var cc := CenterContainer.new()
+	var l := Label.new()
+	l.text = "逻辑工作区（节点图）——v2 板05 后续批次实装\n触发器的信号 → 命题嵌套 → 目标选择器 → 流程"
+	l.add_theme_color_override("font_color", Color("9a9aa5"))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cc.add_child(l)
+	return cc
 
 ## —— 场地规则页（m109：scheme 弹幕编辑器新二"场地规则"节——
 ## 规则头 tag/ID+处理对象+规则范围（缺省段=条带）+sattle 特许+mutual/require+
