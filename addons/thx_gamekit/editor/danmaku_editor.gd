@@ -471,14 +471,14 @@ func _build_ui() -> void:
 	_asset_cap = shell_cls.make_label("材质（纹理）", true, 10)
 	left.add_child(_asset_cap)
 	_assets = ItemList.new()
-	_assets.custom_minimum_size = Vector2(0, 130)
+	_assets.custom_minimum_size = Vector2(0, 96)
 	_assets.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_assets.item_selected.connect(_on_asset_selected)
 	_assets.item_activated.connect(_on_asset_double) ## 双击=材质详情+引用反查（批复#6）
 	left.add_child(_assets)
 	left.add_child(shell_cls.make_label("引用反查（选中材质→使用者）", true, 10))
 	_asset_users = ItemList.new()
-	_asset_users.custom_minimum_size = Vector2(0, 90)
+	_asset_users.custom_minimum_size = Vector2(0, 64)
 	left.add_child(_asset_users)
 	_refresh_assets()
 	## 中央=工作区次级页签行 + 现有页（v2 六工作区映射：角色=chara+privates/
@@ -722,6 +722,9 @@ func _tl_on_pick_chapter(idx: int) -> void:
 	if _trig_pick != null and idx < _trig_pick.item_count:
 		_trig_pick.select(idx)
 	_refresh_trigger_list()
+	if _chap_insp_pick != null and idx < _chap_insp_pick.item_count:
+		_chap_insp_pick.select(idx)
+		_refresh_chap_fields()
 
 ## —— 右坞三标签（片段属性｜运动走向｜触发器——批复③各自独立标签页）——
 func _build_clip_right_dock() -> Control:
@@ -898,6 +901,92 @@ func _trig_del() -> void:
 	if _tl_canvas != null:
 		_tl_canvas.set_rows(_ch_rows)
 	_set_status("已删末条触发器——章节页「保存」后落盘")
+
+## =============================================================
+## 【m142 关卡工作区批（解答案 §4.4 板04）】右坞=章节属性检查器：
+## 选中章+全字段行（回车/失焦写章节副本——章节页「保存」后落盘）；
+## 底坞=总剪辑时间轴（与剪辑 ws 同源同构件）；中央=章节页块链/表单维持。
+## =============================================================
+const _CH_INSP_FIELDS := ["name", "order", "loop", "goto", "skip", "select", "fix",
+	"midboss", "music_plan", "music_track", "music_start", "background",
+	"enemypcs", "boss_data", "chars", "entrance_clips", "moves",
+	"local_triggers", "globe_triggers"]
+var _chap_insp_pick: OptionButton = null
+
+func _build_chapter_inspector() -> Control:
+	var v := VBoxContainer.new()
+	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 4)
+	_chap_insp_pick = OptionButton.new()
+	for i in _ch_rows.size():
+		_chap_insp_pick.add_item("%s（%s）" % [_ch_rows[i].get("name", ""), _ch_rows[i].get("id", "")])
+	_chap_insp_pick.item_selected.connect(_chap_insp_changed)
+	v.add_child(_chap_insp_pick)
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(sc)
+	var g := GridContainer.new()
+	g.name = "Fields"
+	g.columns = 2
+	g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.add_theme_constant_override("h_separation", 10)
+	sc.add_child(g)
+	if _chap_insp_pick.item_count > 0:
+		_chap_insp_pick.select(0)
+		_refresh_chap_fields()
+	var mg := Button.new()
+	mg.text = "打开章节管理（块链/保存落盘）"
+	mg.focus_mode = Control.FOCUS_NONE
+	mg.pressed.connect(func(): _ws_pick("chapter"))
+	v.add_child(mg)
+	v.add_child(_shell_cls_v2.make_label("字段回车/失焦写章节副本——章节页「保存」后落盘", true, 10))
+	return v
+
+func _chap_insp_changed(i: int) -> void:
+	_refresh_chap_fields()
+
+func _refresh_chap_fields() -> void:
+	if _chap_insp_pick == null or _chap_insp_pick.item_count == 0:
+		return
+	var g: GridContainer = _chap_insp_pick.get_parent().get_node_or_null("ScrollContainer/Fields")
+	if g == null:
+		for c in _chap_insp_pick.get_parent().get_children():
+			if c is GridContainer:
+				g = c
+				break
+	if g == null:
+		return
+	for c in g.get_children():
+		g.remove_child(c)
+	var idx: int = _chap_insp_pick.selected
+	if idx < 0 or idx >= _ch_rows.size():
+		return
+	var row: Dictionary = _ch_rows[idx]
+	for k in _CH_INSP_FIELDS:
+		var l: Label = _shell_cls_v2.make_label(k, true, 11)
+		g.add_child(l)
+		var e := LineEdit.new()
+		e.text = str(row.get(k, ""))
+		e.custom_minimum_size = Vector2(150, 0)
+		var col: String = k
+		e.text_submitted.connect(func(t: String): _chap_field_save(col, t))
+		e.focus_exited.connect(func(): _chap_field_save(col, e.text))
+		g.add_child(e)
+
+func _chap_field_save(col: String, t: String) -> void:
+	if _chap_insp_pick == null or _chap_insp_pick.item_count == 0:
+		return
+	var idx: int = _chap_insp_pick.selected
+	if idx < 0 or idx >= _ch_rows.size():
+		return
+	var val := t.replace("#", "")
+	if str(_ch_rows[idx].get(col, "")) == val:
+		return
+	_ch_rows[idx][col] = val
+	if _tl_canvas != null:
+		_tl_canvas.set_rows(_ch_rows)
+	_set_status("已写章节副本 %s.%s——章节页「保存」后落盘" % [_ch_rows[idx].get("id", idx), col])
 
 ## —— 设置页（③-B：存档与游戏格式 + 内容文件夹配置）——
 func _build_settings_page() -> Control:
@@ -1396,6 +1485,11 @@ func _mount_ws_docks(page_key: String) -> void:
 				if _ch_rows.is_empty():
 					_build_chapter_page() ## 补载章节副本（数据同源）
 				_ws_dock_cache["clip"] = {"right": _build_clip_right_dock(), "bottom": _build_timeline_panel()}
+			"chapter":
+				## 【m142 关卡批】右坞=章节属性检查器（板04）；底坞=总剪辑时间轴（与剪辑 ws 同源同构件）
+				if _ch_rows.is_empty():
+					_build_chapter_page()
+				_ws_dock_cache["chapter"] = {"right": _build_chapter_inspector(), "bottom": _build_timeline_panel()}
 			_:
 				_ws_dock_cache[ws] = {"right": _build_dock_note("检查器（%s 工作区）——随批次迁移（解答案§4）" % ws),
 					"bottom": _build_dock_note("预览 / 总剪辑时间轴（对换批复）——随批次迁移")}
