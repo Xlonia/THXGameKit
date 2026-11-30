@@ -484,7 +484,7 @@ func _build_ui() -> void:
 	## 中央=工作区次级页签行 + 现有页（v2 六工作区映射：角色=chara+privates/
 	## 弹幕=danmaku+spell/剪辑=clip/逻辑=logic 占位/场地=field+formation/
 	## 关卡=chapter——零功能丢失，全部可达）
-	_pages = { "danmaku": _build_danmaku_page(), "chara": ScrollContainer.new(), "privates": ScrollContainer.new(), "spell": ScrollContainer.new(), "clip": ScrollContainer.new(), "formation": _build_formation_page(), "field": ScrollContainer.new(), "chapter": ScrollContainer.new(), "logic": _build_logic_placeholder(), "firemap": Control.new(), "clipview": Control.new() }
+	_pages = { "danmaku": _build_danmaku_page(), "chara": ScrollContainer.new(), "privates": ScrollContainer.new(), "spell": ScrollContainer.new(), "clip": ScrollContainer.new(), "formation": _build_formation_page(), "field": ScrollContainer.new(), "chapter": ScrollContainer.new(), "logic": Control.new(), "firemap": Control.new(), "clipview": Control.new() }
 	for k in _pages:
 		_pages[k].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_pages[k].size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1238,6 +1238,8 @@ func _show_main_page(key: String) -> void:
 		_pages["firemap"].add_child(_build_firemap_page()) ## 【m131 火力点配置图】
 	if key == "clipview" and _pages["clipview"].get_child_count() == 0:
 		_pages["clipview"].add_child(_build_clipview_page()) ## 【m136 剪辑预览】
+	if key == "logic" and _pages["logic"].get_child_count() == 0:
+		_pages["logic"].add_child(_build_logic_page()) ## 【m144 节点图】
 
 ## —— v2 工作区（m130 解答案§4：切换条→次级页签→现有页零丢失映射）——
 const _WS_TABS := {
@@ -1266,14 +1268,173 @@ func _ws_pick(page_key: String) -> void:
 					_shell_v2.set_header_tabs(_WS_TABS[k], _ws_pick, page_key)
 					return
 
-func _build_logic_placeholder() -> Control:
-	var cc := CenterContainer.new()
-	var l := Label.new()
-	l.text = "逻辑工作区（节点图）——v2 板05 后续批次实装\n触发器的信号 → 命题嵌套 → 目标选择器 → 流程"
-	l.add_theme_color_override("font_color", Color("9a9aa5"))
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cc.add_child(l)
-	return cc
+## =============================================================
+## 【m144 逻辑工作区批（解答案 §4.5 板05）】节点图=可视化编程层面配置流程
+## （非剧情设计）。持久化=gameAssetBase/chapters_flow/<章id>.flow.json
+## （ContentFS 双环境）；编译回章节触发器/流程语言=逻辑批二段（待 spec 确认）。
+## =============================================================
+var _ng = null ## node_graph 实例
+var _ng_flow_pick: OptionButton = null
+var _ng_insp_title: LineEdit = null
+var _ng_insp_box: VBoxContainer = null
+
+func _build_logic_page() -> Control:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 4)
+	var tools := HBoxContainer.new()
+	tools.add_theme_constant_override("separation", 2)
+	v.add_child(tools)
+	_ng_flow_pick = OptionButton.new()
+	_ng_flow_pick.custom_minimum_size = Vector2(180, 0)
+	_refresh_ng_chaps()
+	_ng_flow_pick.item_selected.connect(func(_i: int): _ng_flow_load())
+	tools.add_child(_ng_flow_pick)
+	for tn in [["+ 触发器信号", "trig"], ["+ 命题嵌套", "prop"], ["+ 目标选择器", "tsel"], ["+ 流程", "flow"]]:
+		var b := Button.new()
+		b.text = tn[0]
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(_ng_add.bind(tn[1]))
+		tools.add_child(b)
+	var delb := Button.new()
+	delb.text = "🗑 删除选中"
+	delb.focus_mode = Control.FOCUS_NONE
+	delb.pressed.connect(_ng_del_sel)
+	tools.add_child(delb)
+	var saveb := Button.new()
+	saveb.text = "💾 保存流程"
+	saveb.focus_mode = Control.FOCUS_NONE
+	saveb.pressed.connect(_ng_flow_save)
+	tools.add_child(saveb)
+	var demob := Button.new()
+	demob.text = "↺ 示例链"
+	demob.focus_mode = Control.FOCUS_NONE
+	demob.pressed.connect(_ng_demo)
+	tools.add_child(demob)
+	var ng_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/node_graph.gd")
+	_ng = ng_cls.new()
+	_ng.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ng.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_ng.selection_changed.connect(_ng_sel_changed)
+	v.add_child(_ng)
+	_ng_flow_load()
+	return v
+
+func _ng_chap_id() -> String:
+	if _ng_flow_pick == null or _ng_flow_pick.item_count == 0 or _ch_rows.is_empty():
+		return "default"
+	return str(_ch_rows[mini(_ng_flow_pick.selected, _ch_rows.size() - 1)].get("id", "default"))
+
+func _ng_flow_path() -> String:
+	return "gameAssetBase/chapters_flow/" + _ng_chap_id() + ".flow.json"
+
+func _refresh_ng_chaps() -> void:
+	if _ch_rows.is_empty():
+		_build_chapter_page()
+	if _ng_flow_pick == null:
+		return
+	_ng_flow_pick.clear()
+	for r in _ch_rows:
+		_ng_flow_pick.add_item("%s（%s）" % [r.get("name", ""), r.get("id", "")])
+	if _ng_flow_pick.item_count > 0:
+		_ng_flow_pick.select(0)
+
+func _ng_flow_load() -> void:
+	if _ng == null:
+		return
+	var rel := _ng_flow_path()
+	if ContentFS.exists(rel):
+		if _ng.deserialize(ContentFS.read_text(rel)):
+			_set_status("已载入流程（%s）" % _ng_chap_id())
+			return
+	_ng_demo()
+
+func _ng_flow_save() -> void:
+	if _ng == null:
+		return
+	if ContentFS.write_text(_ng_flow_path(), _ng.serialize()):
+		_set_status("流程已保存（%s）" % _ng_flow_path())
+	else:
+		_set_status("流程保存失败（content 不可写）")
+
+func _ng_add(type: String) -> void:
+	if _ng != null:
+		var base: Vector2 = _ng.size / 2.0 - Vector2(130, 40)
+		_ng.add_node(type, base + Vector2(randf_range(-40, 40), randf_range(-30, 30)))
+
+func _ng_del_sel() -> void:
+	if _ng != null:
+		_ng.delete_selected()
+
+func _ng_demo() -> void:
+	if _ng == null:
+		return
+	_ng.nodes.clear()
+	var t0: String = _ng.add_node("trig", Vector2(40, 80))
+	var p1: String = _ng.add_node("prop", Vector2(360, 80))
+	var t1: String = _ng.add_node("tsel", Vector2(680, 80))
+	var f1: String = _ng.add_node("flow", Vector2(960, 60))
+	_ng.get_node_by_id(p1)["params"][0]["kind"] = "conn"
+	_ng.get_node_by_id(p1)["params"][0]["from"] = t0
+	_ng.get_node_by_id(t1)["params"][0]["kind"] = "conn"
+	_ng.get_node_by_id(t1)["params"][0]["from"] = p1
+	_ng.get_node_by_id(f1)["params"][0]["from"] = t1
+	_ng.sel_id = ""
+	_ng.queue_redraw()
+	_set_status("已载入示例链：触发器信号→命题嵌套→目标选择器→流程（板05）")
+
+func _ng_sel_changed(n: Dictionary) -> void:
+	if _ng_insp_title == null or _ng_insp_box == null:
+		return
+	for c in _ng_insp_box.get_children():
+		_ng_insp_box.remove_child(c)
+	if n.is_empty():
+		_ng_insp_title.text = ""
+		_ng_insp_box.add_child(_shell_cls_v2.make_label("（未选中节点——点选节点后编辑）", true, 11))
+		return
+	_ng_insp_title.text = str(n["title"])
+	for pi in n["params"].size():
+		var p: Dictionary = n["params"][pi]
+		_ng_insp_box.add_child(_shell_cls_v2.make_label("%s（%s）" % [p["name"], p["kind"]], true, 10))
+		var e := LineEdit.new()
+		e.text = str(p.get("value", ""))
+		e.custom_minimum_size = Vector2(120, 0)
+		var nid: String = str(n["id"])
+		e.text_submitted.connect(_ng_param_edit.bind(nid, pi))
+		_ng_insp_box.add_child(e)
+		if p["kind"] == "conn" and str(p.get("from", "")) != "":
+			var unl := Button.new()
+			unl.text = "断开连线"
+			unl.focus_mode = Control.FOCUS_NONE
+			unl.pressed.connect(_ng_param_unlink.bind(nid, pi))
+			_ng_insp_box.add_child(unl)
+
+func _ng_param_edit(t: String, nid: String, pi: int) -> void:
+	var nd: Dictionary = _ng.get_node_by_id(nid)
+	if not nd.is_empty() and pi < nd["params"].size():
+		nd["params"][pi]["value"] = t
+		_ng.queue_redraw()
+
+func _ng_param_unlink(nid: String, pi: int) -> void:
+	var nd: Dictionary = _ng.get_node_by_id(nid)
+	if not nd.is_empty() and pi < nd["params"].size():
+		nd["params"][pi]["from"] = ""
+		_ng.queue_redraw()
+
+func _build_ng_inspector() -> Control:
+	var v := VBoxContainer.new()
+	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 4)
+	v.add_child(_shell_cls_v2.make_label("节点检查器", false, 12))
+	v.add_child(_shell_cls_v2.make_label("标题", true, 10))
+	_ng_insp_title = LineEdit.new()
+	v.add_child(_ng_insp_title)
+	v.add_child(_shell_cls_v2.make_label("参数槽（空缺安放参数元件）", true, 10))
+	_ng_insp_box = VBoxContainer.new()
+	_ng_insp_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(_ng_insp_box)
+	v.add_child(_shell_cls_v2.make_label("参数形参内嵌输入框；外部形参向左拉曲线；分支=顶部开口（板05）", true, 10))
+	return v
+
 
 ## =============================================================
 ## 【m131 角色工作区（解答案 §4.1 板01）】
@@ -1485,6 +1646,9 @@ func _mount_ws_docks(page_key: String) -> void:
 				if _ch_rows.is_empty():
 					_build_chapter_page() ## 补载章节副本（数据同源）
 				_ws_dock_cache["clip"] = {"right": _build_clip_right_dock(), "bottom": _build_timeline_panel()}
+			"logic":
+				## 【m144 逻辑批】右坞=选中节点检查器；底坞=流程 JSON 预览位
+				_ws_dock_cache["logic"] = {"right": _build_ng_inspector(), "bottom": _build_dock_note("流程数据预览（flow JSON）——随逻辑批二段：编译回 chapter 触发器/流程语言")}
 			"chapter":
 				## 【m142 关卡批】右坞=章节属性检查器（板04）；底坞=总剪辑时间轴（与剪辑 ws 同源同构件）
 				if _ch_rows.is_empty():
