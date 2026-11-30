@@ -96,6 +96,36 @@ func _ready() -> void:
 	_switchbar.custom_minimum_size = Vector2(0, 32)
 	_switchbar.add_theme_constant_override("separation", 2)
 	add_child(_switchbar)
+	## 【m141 UIDIAG】真实 GUI 几何取证（THX_UIDIAG=1 触发——headless 探针
+	## 两次假绿后的实证通道：整树位置/尺寸/可见性写盘）
+	if OS.get_environment("THX_UIDIAG") != "":
+		_uidiag_run()
+
+func _uidiag_walk(n: Node, lines: Array, depth: int) -> void:
+	var pad := ""
+	for i in depth:
+		pad += "  "
+	if n is Control:
+		var c := n as Control
+		lines.append("%s%s [%s] vis=%s size=%s gpos=%s min=%s" % [pad, n.get_class(), n.name,
+			str(c.is_visible_in_tree()), str(c.size), str(c.global_position), str(c.get_combined_minimum_size())])
+	else:
+		lines.append("%s%s [%s]" % [pad, n.get_class(), n.name])
+	if depth < 7:
+		for c in n.get_children():
+			_uidiag_walk(c, lines, depth + 1)
+
+func _uidiag_run() -> void:
+	for i in 6:
+		await get_tree().process_frame
+	var lines: Array = []
+	_uidiag_walk(self, lines, 0)
+	var f := FileAccess.open("res://Tests/uidiag_last.txt", FileAccess.WRITE)
+	if f != null:
+		f.store_string("\n".join(lines))
+		f.close()
+	if OS.get_environment("THX_UIDIAG_QUIT") != "":
+		get_tree().quit()
 
 func _dock_panel(min_w: float, scroll: bool) -> VBoxContainer:
 	var d := VBoxContainer.new()
@@ -110,6 +140,11 @@ func _dock_panel(min_w: float, scroll: bool) -> VBoxContainer:
 	sb.set_content_margin_all(4)
 	var wrap := PanelContainer.new()
 	wrap.add_theme_stylebox_override("panel", sb)
+	## 【m141 根因修】wrap 无 EXPAND=VBox 主轴只拿最小高（8px 边距线）→
+	## 面板压扁内容全裁（UIDIAG 实锤：左坞 8px/右坞 74px/底坞 40px——
+	## m130 起就病着，此前探针只量外层 d 未量到内层面板=假绿根源）
+	wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	d.add_child(wrap)
 	var content: Control = wrap
 	if scroll:
