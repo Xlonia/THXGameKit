@@ -477,7 +477,7 @@ func _build_ui() -> void:
 	## 中央=工作区次级页签行 + 现有页（v2 六工作区映射：角色=chara+privates/
 	## 弹幕=danmaku+spell/剪辑=clip/逻辑=logic 占位/场地=field+formation/
 	## 关卡=chapter——零功能丢失，全部可达）
-	_pages = { "danmaku": _build_danmaku_page(), "chara": ScrollContainer.new(), "privates": ScrollContainer.new(), "spell": ScrollContainer.new(), "clip": ScrollContainer.new(), "formation": _build_formation_page(), "field": ScrollContainer.new(), "chapter": ScrollContainer.new(), "logic": _build_logic_placeholder(), "firemap": Control.new() }
+	_pages = { "danmaku": _build_danmaku_page(), "chara": ScrollContainer.new(), "privates": ScrollContainer.new(), "spell": ScrollContainer.new(), "clip": ScrollContainer.new(), "formation": _build_formation_page(), "field": ScrollContainer.new(), "chapter": ScrollContainer.new(), "logic": _build_logic_placeholder(), "firemap": Control.new(), "clipview": Control.new() }
 	for k in _pages:
 		_pages[k].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_pages[k].size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -599,6 +599,298 @@ func _open_project_settings(_id: int = 0) -> void:
 func _proj_win_hide() -> void:
 	if _proj_win != null:
 		_proj_win.hide()
+
+## =============================================================
+## 【m136 剪辑工作区批（解答案 §4.2 板02）】
+##   中央=剪辑预览骨架（画布+缩放控件+播放操作组）
+##   底坞=总剪辑时间轴（工具条+TimelineCanvas——章节链五泳道+楔形旗+播放头）
+##   右坞=三标签（片段属性｜运动走向｜触发器可折叠两段式）
+## =============================================================
+var _tl_canvas = null ## TimelineCanvas 实例
+var _tl_zoom := 0.35
+var _clip_rsel := -1 ## 右坞选片段 idx（editor_clips）
+var _trig_sel := -1 ## 触发器标签选章节 idx（_ch_rows）
+var _clip_prop_pick: OptionButton = null
+var _kf_box: VBoxContainer = null
+var _trig_pick: OptionButton = null
+var _trig_list: VBoxContainer = null
+
+## —— 中央：剪辑预览骨架（章节演练画面位——播放接线随二段）——
+func _build_clipview_page() -> Control:
+	var cc := CenterContainer.new()
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	cc.add_child(v)
+	var canvas := PanelContainer.new()
+	canvas.custom_minimum_size = Vector2(420, 380)
+	var csb := StyleBoxFlat.new()
+	csb.bg_color = _shell_cls_v2.C_CANVAS
+	csb.border_color = _shell_cls_v2.C_BORDER
+	csb.set_border_width_all(1)
+	csb.set_corner_radius_all(4)
+	canvas.add_theme_stylebox_override("panel", csb)
+	var cl := Label.new()
+	cl.text = "章节演练预览\n（章节画面运行位——▶ 接线随剪辑批二段）"
+	cl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cl.add_theme_color_override("font_color", _shell_cls_v2.C_TEXT_DIM)
+	canvas.add_child(cl)
+	v.add_child(canvas)
+	var zoom := HBoxContainer.new()
+	zoom.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_child(zoom)
+	for z in [["－", 0.7], ["100%", 0.0], ["＋", 1.4]]:
+		var zb := Button.new()
+		zb.text = z[0]
+		zb.focus_mode = Control.FOCUS_NONE
+		if z[1] == 0.0:
+			zb.pressed.connect(_tl_set_zoom.bind(_tl_zoom))
+		else:
+			zb.pressed.connect(_tl_zoom_by.bind(z[1]))
+		zoom.add_child(zb)
+	var fitb := Button.new()
+	fitb.text = "适应"
+	fitb.focus_mode = Control.FOCUS_NONE
+	fitb.pressed.connect(_tl_set_zoom.bind(0.35))
+	zoom.add_child(fitb)
+	var play := HBoxContainer.new()
+	play.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_child(play)
+	for pb in [["‹", -10], ["▶", 0], ["›", 10]]:
+		var bb := Button.new()
+		bb.text = pb[0]
+		bb.focus_mode = Control.FOCUS_NONE
+		bb.pressed.connect(_tl_step.bind(pb[1]))
+		play.add_child(bb)
+	var zloop := Button.new()
+	zloop.text = "Z 循环"
+	zloop.toggle_mode = true
+	zloop.focus_mode = Control.FOCUS_NONE
+	play.add_child(zloop)
+	var note: Label = _shell_cls_v2.make_label("播放/循环=章节演练运行接线随剪辑批二段；‹›=播放头帧步进（联动底坞时间轴）", true, 10)
+	v.add_child(note)
+	return cc
+
+func _tl_zoom_by(k: float) -> void:
+	_tl_set_zoom(_tl_zoom * k)
+
+func _tl_set_zoom(ppf: float) -> void:
+	_tl_zoom = ppf
+	if _tl_canvas != null:
+		_tl_canvas.set_zoom(ppf)
+
+func _tl_step(d: int) -> void:
+	if _tl_canvas != null:
+		_tl_canvas.set_playhead(_tl_canvas.playhead_frame + d)
+
+## —— 底坞：工具条+总剪辑时间轴 ——
+func _build_timeline_panel() -> Control:
+	var v := VBoxContainer.new()
+	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 4)
+	var tools := HBoxContainer.new()
+	tools.add_theme_constant_override("separation", 2)
+	v.add_child(tools)
+	for tname in ["✂ 切片", "⧉ 复制", "🗑 删除", "🧲 吸附", "＋ 轨道"]:
+		var b := Button.new()
+		b.text = tname
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(_tl_tool_stub.bind(tname))
+		tools.add_child(b)
+	tools.add_child(_shell_cls_v2.make_label("（片段块拖动/切片/吸附=剪辑批二段——选中与播放头已活）", true, 10))
+	var tl_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/timeline_canvas.gd")
+	_tl_canvas = tl_cls.new()
+	_tl_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tl_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_tl_canvas.custom_minimum_size = Vector2(0, 200)
+	_tl_canvas.chapter_picked.connect(_tl_on_pick_chapter)
+	_tl_canvas.set_rows(_ch_rows)
+	v.add_child(_tl_canvas)
+	return v
+
+func _tl_tool_stub(tname: String) -> void:
+	_set_status("【%s】随剪辑批二段接线（当前选中与播放头已可用）" % tname)
+
+func _tl_on_pick_chapter(idx: int) -> void:
+	_trig_sel = idx
+	if _trig_pick != null and idx < _trig_pick.item_count:
+		_trig_pick.select(idx)
+	_refresh_trigger_list()
+
+## —— 右坞三标签（片段属性｜运动走向｜触发器——批复③各自独立标签页）——
+func _build_clip_right_dock() -> Control:
+	var tabs := TabContainer.new()
+	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	## —— 片段属性 ——
+	var pa := VBoxContainer.new()
+	pa.name = "片段属性"
+	pa.add_theme_constant_override("separation", 4)
+	_clip_prop_pick = OptionButton.new()
+	for i in GameGlobals.editor_clips.size():
+		_clip_prop_pick.add_item(str(GameGlobals.editor_clips[i].clip_name))
+	_clip_prop_pick.item_selected.connect(_clip_prop_pick_changed)
+	pa.add_child(_clip_prop_pick)
+	var pinfo := VBoxContainer.new()
+	pinfo.name = "Info"
+	pa.add_child(pinfo)
+	var mg := Button.new()
+	mg.text = "打开片段管理（完整编辑）"
+	mg.pressed.connect(_clip_prop_manage)
+	pa.add_child(mg)
+	tabs.add_child(pa)
+	## —— 运动走向 ——
+	var kf := VBoxContainer.new()
+	kf.name = "运动走向"
+	kf.add_theme_constant_override("separation", 4)
+	_kf_box = VBoxContainer.new()
+	_kf_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	kf.add_child(_shell_cls_v2.make_label("关键帧序列（◆=tick 事件位——金菱形手柄可拖随二段）", true, 10))
+	kf.add_child(_kf_box)
+	tabs.add_child(kf)
+	## —— 触发器（可折叠两段式列表）——
+	var tr := VBoxContainer.new()
+	tr.name = "触发器"
+	tr.add_theme_constant_override("separation", 4)
+	_trig_pick = OptionButton.new()
+	for i in _ch_rows.size():
+		_trig_pick.add_item("%s（%s）" % [_ch_rows[i].get("name", ""), _ch_rows[i].get("id", "")])
+	_trig_pick.item_selected.connect(_trig_pick_changed)
+	tr.add_child(_trig_pick)
+	var tbtns := HBoxContainer.new()
+	tbtns.add_theme_constant_override("separation", 2)
+	tr.add_child(tbtns)
+	var addt := Button.new()
+	addt.text = "＋添加"
+	addt.focus_mode = Control.FOCUS_NONE
+	addt.pressed.connect(_trig_add)
+	tbtns.add_child(addt)
+	var delt := Button.new()
+	delt.text = "−删除选中"
+	delt.focus_mode = Control.FOCUS_NONE
+	delt.pressed.connect(_trig_del)
+	tbtns.add_child(delt)
+	_trig_list = VBoxContainer.new()
+	_trig_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tr.add_child(_trig_list)
+	tr.add_child(_shell_cls_v2.make_label("编辑落章节副本——章节页「保存」后落盘（数据同源提示）", true, 10))
+	tabs.add_child(tr)
+	_refresh_clip_prop()
+	_refresh_trigger_list()
+	return tabs
+
+func _clip_prop_manage() -> void:
+	_ws_pick("clip")
+
+## —— 片段属性（选中片段字段展示）——
+func _clip_prop_pick_changed(i: int) -> void:
+	_clip_rsel = i
+	_refresh_clip_prop()
+	_refresh_kf()
+
+func _refresh_clip_prop() -> void:
+	if _clip_prop_pick == null:
+		return
+	var info: VBoxContainer = _clip_prop_pick.get_parent().get_node("Info")
+	for c in info.get_children():
+		info.remove_child(c)
+	if _clip_rsel < 0 or _clip_rsel >= GameGlobals.editor_clips.size():
+		return
+	var cd = GameGlobals.editor_clips[_clip_rsel]
+	for pair in [["clip_name", cd.clip_name], ["length_ticks", str(cd.length_ticks)], ["group", cd.group], ["事件位", "%d 处" % cd.ticks.size()]]:
+		info.add_child(_shell_cls_v2.make_label("%s = %s" % [pair[0], pair[1]], false, 11))
+
+## —— 运动走向（选中片段关键帧 ◆ 序列）——
+func _refresh_kf() -> void:
+	if _kf_box == null:
+		return
+	for c in _kf_box.get_children():
+		_kf_box.remove_child(c)
+	if _clip_rsel < 0 or _clip_rsel >= GameGlobals.editor_clips.size():
+		return
+	var cd = GameGlobals.editor_clips[_clip_rsel]
+	var keys: Array = cd.ticks.keys()
+	keys.sort()
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	for k in keys:
+		var l := Label.new()
+		l.text = "◆ %d" % int(k)
+		l.add_theme_color_override("font_color", _shell_cls_v2.C_ACCENT2)
+		row.add_child(l)
+	_kf_box.add_child(row)
+
+## —— 触发器（可折叠两段式：条件紫框+执行绿框——裸等号分段）——
+func _trig_pick_changed(i: int) -> void:
+	_trig_sel = i
+	_refresh_trigger_list()
+
+func _split_trigger(s: String) -> Array:
+	## 两段式=条件[裸等号]行为（前邻 <,>,=,! 的=属比较——m118 解析口径的轻量版）
+	for i in s.length():
+		if s[i] == "=" and i > 0 and not (s[i - 1] in ["<", ">", "=", "!"]):
+			return [s.substr(0, i), s.substr(i + 1)]
+	return [s, ""]
+
+func _refresh_trigger_list() -> void:
+	if _trig_list == null:
+		return
+	for c in _trig_list.get_children():
+		_trig_list.remove_child(c)
+	if _trig_sel < 0 or _trig_sel >= _ch_rows.size():
+		return
+	var entries: PackedStringArray = String(_ch_rows[_trig_sel].get("local_triggers", "")).split(";", false)
+	for i in entries.size():
+		var e := entries[i].strip_edges()
+		var two := _split_trigger(e)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		var fold := Button.new()
+		fold.text = "▾"
+		fold.custom_minimum_size = Vector2(26, 0)
+		fold.focus_mode = Control.FOCUS_NONE
+		row.add_child(fold)
+		var body := VBoxContainer.new()
+		body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(body)
+		var cond := Label.new()
+		cond.text = "条件: " + two[0]
+		cond.add_theme_color_override("font_color", _shell_cls_v2.C_TRIG)
+		cond.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		body.add_child(cond)
+		var act := Label.new()
+		act.text = "执行: " + two[1]
+		act.add_theme_color_override("font_color", _shell_cls_v2.C_OK)
+		act.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		body.add_child(act)
+		fold.pressed.connect(_trig_toggle.bind(fold, body))
+		_trig_list.add_child(row)
+
+func _trig_toggle(fold: Button, body: VBoxContainer) -> void:
+	var show := body.visible
+	body.visible = not show
+	fold.text = "▸" if show else "▾"
+
+func _trig_add() -> void:
+	if _trig_sel < 0 or _trig_sel >= _ch_rows.size():
+		return
+	var cur := String(_ch_rows[_trig_sel].get("local_triggers", ""))
+	_ch_rows[_trig_sel]["local_triggers"] = (cur + (";" if cur != "" else "") + "chaptertime>=0>>toast()").strip_edges()
+	_refresh_trigger_list()
+	if _tl_canvas != null:
+		_tl_canvas.set_rows(_ch_rows)
+	_set_status("已加触发器（模板）——章节页「保存」后落盘")
+
+func _trig_del() -> void:
+	if _trig_sel < 0 or _trig_sel >= _ch_rows.size():
+		return
+	var cur: PackedStringArray = String(_ch_rows[_trig_sel].get("local_triggers", "")).split(";", false)
+	if cur.is_empty():
+		return
+	cur.remove_at(cur.size() - 1)
+	_ch_rows[_trig_sel]["local_triggers"] = ";".join(cur)
+	_refresh_trigger_list()
+	if _tl_canvas != null:
+		_tl_canvas.set_rows(_ch_rows)
+	_set_status("已删末条触发器——章节页「保存」后落盘")
 
 ## —— 设置页（③-B：存档与游戏格式 + 内容文件夹配置）——
 func _build_settings_page() -> Control:
@@ -848,12 +1140,14 @@ func _show_main_page(key: String) -> void:
 		_pages["chapter"].add_child(_build_chapter_page()) ## 【m116 章节页（0.2.0 第一批）】
 	if key == "firemap" and _pages["firemap"].get_child_count() == 0:
 		_pages["firemap"].add_child(_build_firemap_page()) ## 【m131 火力点配置图】
+	if key == "clipview" and _pages["clipview"].get_child_count() == 0:
+		_pages["clipview"].add_child(_build_clipview_page()) ## 【m136 剪辑预览】
 
 ## —— v2 工作区（m130 解答案§4：切换条→次级页签→现有页零丢失映射）——
 const _WS_TABS := {
 	"chara": [["firemap", "火力点图"], ["chara", "数据表单"], ["privates", "杂兵"]],
 	"danmaku": [["danmaku", "弹幕事件"], ["spell", "符卡"]],
-	"clip": [["clip", "片段"]],
+	"clip": [["clipview", "剪辑预览"], ["clip", "片段管理"]],
 	"logic": [["logic", "节点图"]],
 	"field": [["field", "场地规则"], ["formation", "排布"]],
 	"chapter": [["chapter", "关卡"]],
@@ -1090,6 +1384,11 @@ func _mount_ws_docks(page_key: String) -> void:
 				brow.add_child(_tabs)
 				brow.add_child(_build_event_users_panel())
 				_ws_dock_cache["danmaku"] = {"right": _build_palette_panel(), "bottom": brow}
+			"clip":
+				## 【m136 剪辑批】底坊=总剪辑时间轴（工具条+TimelineCanvas）；右坊=三标签
+				if _ch_rows.is_empty():
+					_build_chapter_page() ## 补载章节副本（数据同源）
+				_ws_dock_cache["clip"] = {"right": _build_clip_right_dock(), "bottom": _build_timeline_panel()}
 			_:
 				_ws_dock_cache[ws] = {"right": _build_dock_note("检查器（%s 工作区）——随批次迁移（解答案§4）" % ws),
 					"bottom": _build_dock_note("预览 / 总剪辑时间轴（对换批复）——随批次迁移")}
@@ -4489,7 +4788,7 @@ func _on_clip_btn(t: String) -> void:
 func _refresh_clip_detail() -> void:
 	for c in _clip_detail.get_children():
 		c.queue_free()
-	if _clip_sel < 0 or _clip_sel >= GameGlobals.editor_clips.size():
+	if _clip_rsel < 0 or _clip_rsel >= GameGlobals.editor_clips.size():
 		return
 	var cd: ClipData = GameGlobals.editor_clips[_clip_sel]
 	## 元数据行：名 + 最低长度

@@ -1,0 +1,205 @@
+extends Control
+## =============================================================
+## timeline_canvas —— v2 剪辑工作区·总剪辑时间轴（m136，解答案 §4.2 板02）
+## 章节链横排（每章一块）×泳道（角色/附属弹幕片段/音乐/背景/触发器）；
+## 时间刻度事件帧=10（px_per_frame 缩放）；片段块语义色；**标签旗楔形**
+## （触发器=竖杆+45°三角旗+底横杠，紫系）；播放头=红竖线+倒三角可拖。
+## 数据=章节编辑副本 rows（danmaku_editor._ch_rows 同源）；解析为可视化
+## 近似（精确编辑在章节页——本画布=编排总览+选中联动）。
+## 无 class_name（编辑器 load 自定位挂接）。
+## =============================================================
+const C_CANVAS := Color("141419")
+const C_BORDER := Color("33333d")
+const C_TEXT_DIM := Color("9a9aa5")
+const C_ACCENT := Color("b50321")      ## 播放头红
+const C_TRIG := Color("c887ff")        ## 触发器紫（楔形旗）
+const C_ACCENT2 := Color("eeb30b")     ## 音乐金/关键帧菱形
+## 片段语义色（解答案§1）：角色=青底/弹幕=红底/音乐=金底/背景=青蓝底
+const C_CHAR_BG := Color("1e2c3d")
+const C_DM_BG := Color("3d1420")
+const C_MUS_BG := Color("33291a")
+const C_BG_BG := Color("1e2c3d")
+
+signal chapter_picked(idx: int)
+signal playhead_moved(frame: int)
+
+var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
+var px_per_frame := 0.35
+var playhead_frame := 0
+var sel_row := -1
+var _lane_h := 26.0
+var _head_drag := false
+var _row_offsets: Array = [] ## [{x0, x1, dur}]（每章横段——点击命中用）
+
+func set_rows(r: Array) -> void:
+	rows = r
+	_relayout()
+	queue_redraw()
+
+func set_zoom(ppf: float) -> void:
+	px_per_frame = clampf(ppf, 0.08, 2.0)
+	_relayout()
+	queue_redraw()
+
+func set_playhead(f: int) -> void:
+	playhead_frame = maxi(f, 0)
+	queue_redraw()
+
+## —— 章节时长估计（moves 最大 tick/片段长/触发器 chaptertime/缺省 600）——
+func _est_dur(row: Dictionary) -> int:
+	var dur := 600
+	var mv: String = str(row.get("moves", ""))
+	for seg in mv.split(";", false):
+		var at := seg.find("@")
+		var co := seg.find(":", at + 1)
+		if at >= 0 and co > at:
+			var t := seg.substr(at + 1, co - at - 1).to_int()
+			dur = maxi(dur, t + 120)
+	var ec: String = str(row.get("entrance_clips", ""))
+	for seg in ec.split(";", false):
+		var at2 := seg.find("@")
+		if at2 >= 0:
+			dur = maxi(dur, seg.substr(at2 + 1).to_int() + 60)
+	var lt: String = str(row.get("local_triggers", "")) + ";" + str(row.get("globe_triggers", ""))
+	var re := RegEx.new()
+	re.compile("\\d{2,}") ## 两位以上数字≈帧位（chaptertime 值）
+	for seg in lt.split(";", false):
+		for m in re.search_all(seg):
+			dur = maxi(dur, m.get_string().to_int() + 60)
+	return dur
+
+func _relayout() -> void:
+	_row_offsets.clear()
+	var x := 0.0
+	for row in rows:
+		var dur := _est_dur(row)
+		var w := dur * px_per_frame
+		_row_offsets.append({"x0": x, "x1": x + w, "dur": dur})
+		x += w + 8.0
+
+func _total_w() -> float:
+	if _row_offsets.is_empty():
+		return 800.0
+	var last: Dictionary = _row_offsets[_row_offsets.size() - 1]
+	return last["x1"] + 40.0
+
+## —— 泳道 y 布局（顶=刻度带）——
+func _lane_y(i: int) -> float:
+	return 20.0 + i * (_lane_h + 4.0)
+const LANES := ["角色", "片段", "音乐", "背景", "触发器"]
+
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), C_CANVAS)
+	if rows.is_empty():
+		draw_string(ThemeDB.fallback_font, Vector2(12, 30), "（无章节——在关卡工作区新建章节后回到此时间轴）", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, C_TEXT_DIM)
+		return
+	var w := _total_w()
+	## 泳道底+标签
+	for i in LANES.size():
+		var ly := _lane_y(i)
+		draw_rect(Rect2(0, ly, w, _lane_h), Color(1, 1, 1, 0.02))
+		draw_string(ThemeDB.fallback_font, Vector2(4, ly + _lane_h - 7), LANES[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TEXT_DIM)
+	## 时间刻度（事件帧=10 → 主刻度每 100 帧）
+	var total_frames := int(w / px_per_frame)
+	var f := 0
+	while f * px_per_frame < w:
+		var x := f * px_per_frame
+		draw_line(Vector2(x, 14), Vector2(x, _lane_y(LANES.size())), C_BORDER, 1.0)
+		draw_string(ThemeDB.fallback_font, Vector2(x + 2, 11), str(f), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_TEXT_DIM)
+		f += 100
+	## 章块
+	for ri in rows.size():
+		var ro: Dictionary = _row_offsets[ri]
+		var x0: float = ro["x0"]
+		var x1: float = ro["x1"]
+		var row: Dictionary = rows[ri]
+		var selc := C_ACCENT if ri == sel_row else C_BORDER
+		draw_rect(Rect2(x0, 16, x1 - x0, _lane_y(LANES.size()) - 16), Color(1, 1, 1, 0.03), false, 1.0)
+		draw_line(Vector2(x1, 14), Vector2(x1, _lane_y(LANES.size())), selc, 2.0)
+		draw_string(ThemeDB.fallback_font, Vector2(x0 + 4, 26), str(row.get("name", row.get("id", "?"))), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_ACCENT if ri == sel_row else C_TEXT_DIM)
+		## 角色轨条目（名:进:出）
+		var ly0 := _lane_y(0)
+		for seg in str(row.get("chars", "")).split(";", false):
+			var parts := seg.split(":")
+			if parts.size() >= 3:
+				var fin := parts[1].to_int()
+				var fout := parts[2].to_int() if parts.size() > 2 else fin + 300
+				var bx0 := x0 + fin * px_per_frame
+				var bw := maxf((fout - fin) * px_per_frame, 14.0)
+				draw_rect(Rect2(bx0, ly0 + 3, bw, _lane_h - 6), C_CHAR_BG)
+				draw_rect(Rect2(bx0, ly0 + 3, bw, _lane_h - 6), C_BORDER, false, 1.0)
+				draw_string(ThemeDB.fallback_font, Vector2(bx0 + 3, ly0 + _lane_h - 8), parts[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("e8e8e8"))
+		## 附属弹幕片段子条（entrance_clips）
+		var ly1 := _lane_y(1)
+		for seg in str(row.get("entrance_clips", "")).split(";", false):
+			var at := seg.find("@")
+			var nm := seg.substr(0, at) if at >= 0 else seg
+			var tk := seg.substr(at + 1).to_int() if at >= 0 else 0
+			var bx := x0 + tk * px_per_frame
+			draw_rect(Rect2(bx, ly1 + 5, 26, _lane_h - 10), C_DM_BG)
+			draw_string(ThemeDB.fallback_font, Vector2(bx + 2, ly1 + _lane_h - 8), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("e8b0b8"))
+		## 音乐轨（金条全章+A,B 拖柄竖线）
+		var ly2 := _lane_y(2)
+		var mtrack := str(row.get("music_track", ""))
+		if mtrack != "":
+			draw_rect(Rect2(x0, ly2 + 3, x1 - x0, _lane_h - 6), C_MUS_BG)
+			draw_string(ThemeDB.fallback_font, Vector2(x0 + 3, ly2 + _lane_h - 8), "♪ " + mtrack, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_ACCENT2)
+			var loop := str(row.get("music_loop", row.get("music_start", "")))
+			for p in loop.split(","):
+				var pv := p.to_float()
+				if pv > 0:
+					var lx := x0 + pv * px_per_frame
+					draw_line(Vector2(lx, ly2 + 2), Vector2(lx, ly2 + _lane_h - 2), C_ACCENT2, 1.5)
+		## 背景轨（ogv/png 章内整条）
+		var ly3 := _lane_y(3)
+		var bg := str(row.get("background", ""))
+		if bg != "":
+			draw_rect(Rect2(x0, ly3 + 3, x1 - x0, _lane_h - 6), C_BG_BG)
+			draw_string(ThemeDB.fallback_font, Vector2(x0 + 3, ly3 + _lane_h - 8), "▣ " + bg, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("9dc8e8"))
+		## 触发器楔形图章（竖杆+45°三角旗+底横杠——紫系）
+		var ly4 := _lane_y(4)
+		var re := RegEx.new()
+		re.compile("\\d{2,}")
+		var tcount := 0
+		for src in [str(row.get("local_triggers", "")), str(row.get("globe_triggers", ""))]:
+			for seg in src.split(";", false):
+				var nums := re.search_all(seg)
+				var tk := nums[0].get_string().to_int() if nums.size() > 0 else tcount * 120
+				var tx := x0 + tk * px_per_frame
+				_draw_pennant(Vector2(tx, ly4 + _lane_h - 4))
+				tcount += 1
+	## 播放头（红竖线+倒三角——可拖）
+	var hx := playhead_frame * px_per_frame
+	draw_line(Vector2(hx, 4), Vector2(hx, size.y), C_ACCENT, 1.5)
+	draw_colored_polygon(PackedVector2Array([Vector2(hx - 6, 4), Vector2(hx + 6, 4), Vector2(hx, 14)]), C_ACCENT)
+	draw_string(ThemeDB.fallback_font, Vector2(hx + 8, 24), str(playhead_frame), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_ACCENT)
+
+## 标签旗楔形图章（竖杆 10px+45°三角旗 7px+底横杠）
+func _draw_pennant(p: Vector2) -> void:
+	draw_line(Vector2(p.x, p.y), Vector2(p.x, p.y - _lane_h + 6), C_TRIG, 1.4)
+	draw_line(Vector2(p.x, p.y), Vector2(p.x + 8, p.y), C_TRIG, 1.2)
+	draw_colored_polygon(PackedVector2Array([Vector2(p.x, p.y - _lane_h + 6), Vector2(p.x + 7, p.y - _lane_h + 9), Vector2(p.x, p.y - _lane_h + 12)]), C_TRIG)
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		var mb := event as InputEventMouseButton
+		if mb.pressed:
+			## 播放头抓取（顶部 14px 带）
+			if mb.position.y <= 14 and absf(mb.position.x - playhead_frame * px_per_frame) <= 8.0:
+				_head_drag = true
+			else:
+				## 章块命中→选中联动
+				for ri in _row_offsets.size():
+					var ro: Dictionary = _row_offsets[ri]
+					if mb.position.x >= ro["x0"] and mb.position.x <= ro["x1"]:
+						sel_row = ri
+						chapter_picked.emit(ri)
+						queue_redraw()
+						break
+		else:
+			_head_drag = false
+	elif event is InputEventMouseMotion and _head_drag:
+		var nf := int((event as InputEventMouseMotion).position.x / px_per_frame)
+		if nf != playhead_frame:
+			set_playhead(nf)
+			playhead_moved.emit(playhead_frame)
