@@ -559,7 +559,7 @@ func _show_top_page(key: String) -> void:
 
 
 ## 【m133】视图菜单页切换（radio 勾选态同步）
-const _VIEW_KEYS := [["editor", "编辑器"], ["scene", "场景"], ["settings", "设置"], ["probe", "探针"]]
+const _VIEW_KEYS := [["editor", "编辑器（返回）"], ["scene", "场景"], ["settings", "设置"], ["probe", "探针"]]
 
 func _on_view_menu(id: int, view_menu: PopupMenu) -> void:
 	for j in _VIEW_KEYS.size():
@@ -1748,11 +1748,12 @@ func _build_menubar() -> MenuBar:
 	settings_menu.add_item("导入标题背景（PNG）", 3)
 	settings_menu.add_item("导入关卡背景（PNG）", 4)
 	mb.add_child(settings_menu)
-	## 【m133 顶栏菜单化（作者：场景/设置/探针不喧宾夺主）】视图菜单=页面
-	## 切换承载（radio 勾选态=当前页指示；原顶栏四页签按钮全撤）
+	## 【m133 顶栏菜单化→m134 作者裁定：场景/设置/探针=**项目设置**的子分区】
+	## （它们是项目特有配置面，复杂度不高但很重要——非"视图"切换；编辑器=
+	## 返回主编辑区入口，同列首项；radio 勾选态=当前面指示）
 	var view_menu := PopupMenu.new()
-	view_menu.name = "视图"
-	var view_keys := [["editor", "编辑器"], ["scene", "场景"], ["settings", "设置"], ["probe", "探针"]]
+	view_menu.name = "项目设置"
+	var view_keys := [["editor", "编辑器（返回）"], ["scene", "场景"], ["settings", "设置"], ["probe", "探针"]]
 	for i in view_keys.size():
 		view_menu.add_radio_check_item(view_keys[i][1], i)
 		if view_keys[i][0] == "editor":
