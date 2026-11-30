@@ -558,13 +558,47 @@ func _show_top_page(key: String) -> void:
 		_refresh_probe()
 
 
-## 【m133】视图菜单页切换（radio 勾选态同步）
-const _VIEW_KEYS := [["editor", "编辑器（返回）"], ["scene", "场景"], ["settings", "设置"], ["probe", "探针"]]
+## =============================================================
+## 【m135 项目设置子窗口】“项目”菜单→“项目设置…”弹出配置窗（三子分区=
+## 场景/设置/探针 TabContainer——编辑器恒为主面，窗口关闭=隐藏保态）。
+## =============================================================
+var _proj_win: Window = null
+var _proj_tabs: TabContainer = null
 
-func _on_view_menu(id: int, view_menu: PopupMenu) -> void:
-	for j in _VIEW_KEYS.size():
-		view_menu.set_item_checked(j, j == id)
-	_show_top_page(_VIEW_KEYS[id][0])
+func _open_project_settings(_id: int = 0) -> void:
+	if _proj_win == null:
+		_proj_win = Window.new()
+		_proj_win.title = "项目设置"
+		var mc := MarginContainer.new()
+		for m in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+			mc.add_theme_constant_override(m, 8)
+		_proj_win.add_child(mc)
+		_proj_tabs = TabContainer.new()
+		_proj_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_proj_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_proj_tabs.custom_minimum_size = Vector2(940, 620)
+		mc.add_child(_proj_tabs)
+		var se := Control.new()
+		se.name = "场景"
+		se.set_script(load(THXKit.kpath("res://addons/thx_gamekit/editor/scenario_editor.gd")))
+		se.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		se.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_proj_tabs.add_child(se)
+		var st := _build_settings_page()
+		st.name = "设置"
+		_proj_tabs.add_child(st)
+		var pb := _build_probe_page()
+		pb.name = "探针"
+		_proj_tabs.add_child(pb)
+		_proj_win.close_requested.connect(_proj_win_hide)
+		add_child(_proj_win) ## 嵌入式子窗口挂编辑器（随场景释放——空转教训范式）
+	else:
+		_refresh_probe() ## 探针=切面即刷新（③-C 原语义）
+	_proj_win.popup_centered(Vector2i(980, 680))
+
+func _proj_win_hide() -> void:
+	if _proj_win != null:
+		_proj_win.hide()
 
 ## —— 设置页（③-B：存档与游戏格式 + 内容文件夹配置）——
 func _build_settings_page() -> Control:
@@ -1162,9 +1196,126 @@ func _build_palette_panel() -> Control:
 		b.focus_mode = Control.FOCUS_NONE
 		b.pressed.connect(t[1])
 		tools.add_child(b)
+	## 【m135 联运（批复：色板选色=A 面）+B 面浮窗入口】
+	var link := HBoxContainer.new()
+	link.add_theme_constant_override("separation", 2)
+	v.add_child(link)
+	var apply_a := Button.new()
+	apply_a.text = "应用到 A 面"
+	apply_a.focus_mode = Control.FOCUS_NONE
+	apply_a.pressed.connect(_palette_apply_a)
+	link.add_child(apply_a)
+	var open_b := Button.new()
+	open_b.text = "B 面浮窗"
+	open_b.focus_mode = Control.FOCUS_NONE
+	open_b.pressed.connect(_open_bface_popup)
+	link.add_child(open_b)
 	v.add_child(_shell_cls_v2.make_label("点色块=复制 HEX｜双击=修改（调色窗）", true, 10))
 	_palette_load()
 	return v
+
+## 色板选色→A 面（events[selected_idx].color=HEX；表单重挂同步）
+func _palette_apply_a() -> void:
+	if selected_idx < 0 or selected_idx >= events.size():
+		_set_status("先选择一个弹幕事件")
+		return
+	if _palette_sel < 0 or _palette_sel >= _palette.size():
+		_set_status("先点选一个色块")
+		return
+	var hex: String = _palette[_palette_sel]
+	var ev := events[selected_idx]
+	ev.set("color", "#" + hex)
+	_build_tabs(ev)
+	_set_status("已应用 A 面 color=#%s（%s）" % [hex, ev.event_name])
+
+## —— B 面浮窗（批复 v2-3 原批复复刻：RGB 三渐变条+color_ab 表达式框）——
+var _bface_popup: PopupPanel = null
+var _bf_sliders: Array = []
+var _bf_vals: Array = []
+const _BF_COLS := ["color_r", "color_g", "color_b"]
+
+func _open_bface_popup() -> void:
+	_close_bface_popup()
+	var pp := PopupPanel.new()
+	var v := VBoxContainer.new()
+	v.custom_minimum_size = Vector2(380, 0)
+	v.add_theme_constant_override("separation", 6)
+	pp.add_child(v)
+	v.add_child(_shell_cls_v2.make_label("B 面颜色（color_r/g/b——经 color_ab 命题启用）", true, 11))
+	_bf_sliders.clear()
+	_bf_vals.clear()
+	var ev: DanmakuEventData = events[selected_idx] if selected_idx >= 0 and selected_idx < events.size() else null
+	for ci in 3:
+		var col: String = _BF_COLS[ci]
+		var rawv = ev.get(col) if ev != null else null
+		var cur := str(rawv) if rawv != null else "0"
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		v.add_child(row)
+		var lb: Label = _shell_cls_v2.make_label(col.replace("color_", "").to_upper(), false, 12)
+		lb.custom_minimum_size = Vector2(16, 0)
+		lb.add_theme_color_override("font_color", [Color("ff5555"), Color("55ff55"), Color("5599ff")][ci])
+		row.add_child(lb)
+		var sl := HSlider.new()
+		sl.min_value = 0
+		sl.max_value = 255
+		sl.step = 1
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sl.custom_minimum_size = Vector2(0, 22)
+		sl.value = cur.to_float() if cur.is_valid_float() else 0.0
+		row.add_child(sl)
+		var le := LineEdit.new()
+		le.text = cur
+		le.custom_minimum_size = Vector2(64, 0)
+		row.add_child(le)
+		_bf_sliders.append(sl)
+		_bf_vals.append(le)
+		sl.value_changed.connect(_bf_on_slide.bind(ci))
+		le.text_submitted.connect(_bf_on_text.bind(ci))
+	var abrow := VBoxContainer.new()
+	abrow.add_theme_constant_override("separation", 2)
+	v.add_child(abrow)
+	abrow.add_child(_shell_cls_v2.make_label("color_ab（命题式——未开高级=假用 color）", true, 10))
+	var ab := LineEdit.new()
+	var abraw = ev.get("color_ab") if ev != null else null
+	ab.text = str(abraw) if abraw != null else ""
+	ab.text_submitted.connect(_bf_on_ab)
+	abrow.add_child(ab)
+	var close_b := Button.new()
+	close_b.text = "应用并关闭"
+	close_b.pressed.connect(_bface_apply)
+	v.add_child(close_b)
+	add_child(pp)
+	pp.popup_centered(Vector2i(410, 320))
+	_bface_popup = pp
+
+func _bf_write(col: String, val: String) -> void:
+	if selected_idx < 0 or selected_idx >= events.size():
+		return
+	events[selected_idx].set(col, val)
+
+func _bf_on_slide(val: float, ci: int) -> void:
+	var txt := str(int(val))
+	(_bf_vals[ci] as LineEdit).text = txt
+	_bf_write(_BF_COLS[ci], txt)
+
+func _bf_on_text(t: String, ci: int) -> void:
+	(_bf_sliders[ci] as HSlider).value = t.to_float() if t.is_valid_float() else 0.0
+	_bf_write(_BF_COLS[ci], t.replace("#", ""))
+
+func _bf_on_ab(t: String) -> void:
+	_bf_write("color_ab", t)
+
+func _bface_apply() -> void:
+	if selected_idx >= 0 and selected_idx < events.size():
+		_build_tabs(events[selected_idx])
+		_set_status("B 面已应用（%s）" % events[selected_idx].event_name)
+	_close_bface_popup()
+
+func _close_bface_popup() -> void:
+	if _bface_popup != null:
+		_bface_popup.queue_free()
+		_bface_popup = null
 
 func _palette_load() -> void:
 	_palette.clear()
@@ -1748,18 +1899,13 @@ func _build_menubar() -> MenuBar:
 	settings_menu.add_item("导入标题背景（PNG）", 3)
 	settings_menu.add_item("导入关卡背景（PNG）", 4)
 	mb.add_child(settings_menu)
-	## 【m133 顶栏菜单化→m134 作者裁定：场景/设置/探针=**项目设置**的子分区】
-	## （它们是项目特有配置面，复杂度不高但很重要——非"视图"切换；编辑器=
-	## 返回主编辑区入口，同列首项；radio 勾选态=当前面指示）
-	var view_menu := PopupMenu.new()
-	view_menu.name = "项目设置"
-	var view_keys := [["editor", "编辑器（返回）"], ["scene", "场景"], ["settings", "设置"], ["probe", "探针"]]
-	for i in view_keys.size():
-		view_menu.add_radio_check_item(view_keys[i][1], i)
-		if view_keys[i][0] == "editor":
-			view_menu.set_item_checked(i, true)
-	view_menu.id_pressed.connect(_on_view_menu.bind(view_menu))
-	mb.add_child(view_menu)
+	## 【m134→m135 作者终裁：场景/设置/探针=“项目”菜单→“项目设置…”项弹出的
+	## **配置子窗口**三子分区（不再切换主编辑面——编辑器恒为主面）】
+	var proj_menu := PopupMenu.new()
+	proj_menu.name = "项目"
+	proj_menu.add_item("项目设置…", 0)
+	proj_menu.id_pressed.connect(_open_project_settings)
+	mb.add_child(proj_menu)
 	settings_menu.id_pressed.connect(func(id):
 		if id == 1:
 			Bullet.special_hitbox_enabled = not Bullet.special_hitbox_enabled
