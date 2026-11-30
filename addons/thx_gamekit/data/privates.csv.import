@@ -1,19 +1,3 @@
 [remap]
 
-importer="csv_translation"
-type="Translation"
-uid="uid://co20shjjauqjb"
-
-[deps]
-
-files=["res://addons/thxgamekit/kit/addons/thx_gamekit/data/privates.Normal.translation", "res://addons/thxgamekit/kit/addons/thx_gamekit/data/privates.Determine.translation", "res://addons/thxgamekit/kit/addons/thx_gamekit/data/privates.Defend.translation", "res://addons/thxgamekit/kit/addons/thx_gamekit/data/privates.NameZH.translation", "res://addons/thxgamekit/kit/addons/thx_gamekit/data/privates.NameJP.translation", "res://addons/thxgamekit/kit/addons/thx_gamekit/data/privates.NameEN.translation"]
-
-source_file="res://addons/thxgamekit/kit/addons/thx_gamekit/data/privates.csv"
-dest_files=["res://addons/thxgamekit/kit/addons/thx_gamekit/data/privates.Normal.translation", "res://addons/thxgamekit/kit/addons/thx_gamekit/data/privates.Determine.translation", "res://addons/thxgamekit/kit/addons/thx_gamekit/data/privates.Defend.translation", "res://addons/thxgamekit/kit/addons/thx_gamekit/data/privates.NameZH.translation", "res://addons/thxgamekit/kit/addons/thx_gamekit/data/privates.NameJP.translation", "res://addons/thxgamekit/kit/addons/thx_gamekit/data/privates.NameEN.translation"]
-
-[params]
-
-compress=1
-delimiter=0
-unescape_keys=false
-unescape_translations=true
+importer="keep"

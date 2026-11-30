@@ -5394,7 +5394,9 @@ func spawn_event_by_name(event_name: String, at: Vector2, side: int, depth: int)
 	bullets.append(b)
 
 ## —— Bullet 依赖的世界接口 ——
-func bullet_field(_side: int) -> DdmField:
+## 【m132】返回类型去宿主类标注（DdmField=th75 宿主调试域——工程本部
+## 无此类=解析炸 battle_arena 整脚本；m128e 容错化漏网第 6 类）
+func bullet_field(_side: int):
 	return null ## ①期哈希架构下无 CPU DDM；保留接口兼容
 
 func bullet_hit_query(cx: float, cy: float, r: float, hit_side: int, _skip: BattleEntity) -> Dictionary:

@@ -116,9 +116,16 @@ func _ready() -> void:
 		return ## 编辑器态不构建/不覆盖（数据基址=运行时推送）
 	## 【0.0.9·宿主数据覆盖 20261111】THXGameKit 内核默认读自己 data/；
 	## THX75 的数据在 gameAssetBase——宿主 _ready 覆盖三个数据基址
-	_CDB.DATA_BASE = "res://gameAssetBase"
-	_DTX.DATA_BASE = "res://gameAssetBase/shooting/danmaku16pxs" ## 材质根目录本身
-	_CTX.DATA_BASE = "res://Players/Battle/Chars"
+	## 【m132 文件级守卫】按域数据实存才覆盖——工程本部可能只有编辑器同步
+	## 写出的分表（content 写点建目录）而无角色表/贴图：目录级守卫不够
+	## （11301646 运行输出=目录在但 characters.csv 缺→CharaDB 读空）。
+	## 三个域独立判定：副本=全保持内核默认 data/；th75=全覆盖。
+	if FileAccess.file_exists("res://gameAssetBase/characters.csv"):
+		_CDB.DATA_BASE = "res://gameAssetBase"
+	if DirAccess.dir_exists_absolute("res://gameAssetBase/shooting/danmaku16pxs"):
+		_DTX.DATA_BASE = "res://gameAssetBase/shooting/danmaku16pxs" ## 材质根目录本身
+	if DirAccess.dir_exists_absolute("res://Players"):
+		_CTX.DATA_BASE = "res://Players/Battle/Chars"
 	## 【m87】部署片段并入内核注册表（早于战斗与编辑器——角色页绑定显示
 	## 与片段页工作集种子都依赖它；battle_arena._ready 的同并=幂等兜底）
 	if ContentFS.exists("gameAssetBase/danmaku_clip.csv"):
