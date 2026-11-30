@@ -151,6 +151,14 @@ var _pages: Dictionary = {}
 var _shell_v2 = null ## v2 五区壳实例（m130——load 自定位免类缓存）
 var _shell_cls_v2: GDScript = null
 var _ws_current := "chara"
+## 【m131 角色工作区】顶栏切换按钮+中央火力点图+右坞四标签检查器
+var _top_switch_chara: Button = null
+var _switch_popup: PopupPanel = null
+var _chara_current := "" ## 角色选择状态（火图/检查器/顶栏联动）
+var _firemap = null ## 火力点图 canvas 实例
+var _inspector_pick: OptionButton = null
+var _ins_ratio_warn: PanelContainer = null
+var _ws_dock_cache := {} ## workspace -> {right, bottom}（惰性建一次）
 var _status: Label
 var _file_dialog: FileDialog
 var _pending_action := ""
@@ -414,6 +422,24 @@ func _build_ui() -> void:
 		top_tabs.add_child(tb)
 		if tp[0] == "editor":
 			tb.button_pressed = true
+	## 【m131】v2 顶栏件（v1-3/v1-9：角色·弹幕切换按钮+右端版本号）
+	var tspacer := Control.new()
+	tspacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_tabs.add_child(tspacer)
+	_top_switch_chara = Button.new()
+	_top_switch_chara.text = "角色: — ▾"
+	_top_switch_chara.focus_mode = Control.FOCUS_NONE
+	_top_switch_chara.pressed.connect(_open_chara_switcher)
+	top_tabs.add_child(_top_switch_chara)
+	var dm_btn := Button.new()
+	dm_btn.text = "弹幕 ▾"
+	dm_btn.focus_mode = Control.FOCUS_NONE
+	dm_btn.pressed.connect(_open_danmaku_switcher)
+	top_tabs.add_child(dm_btn)
+	var ver := Label.new()
+	ver.text = "v0.2.0"
+	ver.add_theme_color_override("font_color", Color("9a9aa5"))
+	top_tabs.add_child(ver)
 	## 编辑器页=v2 五区壳（m130 UI 翻新第一步——解答案§2：左素材库 220｜中央｜
 	## 右检查器 330＋底坞 232＋切换条 32 六工作区 Ctrl+1..6；load 自定位免类
 	## 缓存。现有八页整体挂中央，右坞/底坞占位——随工作区批次逐页迁移）
@@ -454,7 +480,7 @@ func _build_ui() -> void:
 	## 中央=工作区次级页签行 + 现有页（v2 六工作区映射：角色=chara+privates/
 	## 弹幕=danmaku+spell/剪辑=clip/逻辑=logic 占位/场地=field+formation/
 	## 关卡=chapter——零功能丢失，全部可达）
-	_pages = { "danmaku": _build_danmaku_page(), "chara": ScrollContainer.new(), "privates": ScrollContainer.new(), "spell": ScrollContainer.new(), "clip": ScrollContainer.new(), "formation": _build_formation_page(), "field": ScrollContainer.new(), "chapter": ScrollContainer.new(), "logic": _build_logic_placeholder() }
+	_pages = { "danmaku": _build_danmaku_page(), "chara": ScrollContainer.new(), "privates": ScrollContainer.new(), "spell": ScrollContainer.new(), "clip": ScrollContainer.new(), "formation": _build_formation_page(), "field": ScrollContainer.new(), "chapter": ScrollContainer.new(), "logic": _build_logic_placeholder(), "firemap": Control.new() }
 	for k in _pages:
 		_pages[k].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_pages[k].size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -781,10 +807,12 @@ func _show_main_page(key: String) -> void:
 		_pages["field"].add_child(_build_field_page()) ## 【m109 场地规则页】
 	if key == "chapter" and _pages["chapter"].get_child_count() == 0:
 		_pages["chapter"].add_child(_build_chapter_page()) ## 【m116 章节页（0.2.0 第一批）】
+	if key == "firemap" and _pages["firemap"].get_child_count() == 0:
+		_pages["firemap"].add_child(_build_firemap_page()) ## 【m131 火力点配置图】
 
 ## —— v2 工作区（m130 解答案§4：切换条→次级页签→现有页零丢失映射）——
 const _WS_TABS := {
-	"chara": [["chara", "角色"], ["privates", "杂兵"]],
+	"chara": [["firemap", "火力点图"], ["chara", "数据表单"], ["privates", "杂兵"]],
 	"danmaku": [["danmaku", "弹幕事件"], ["spell", "符卡"]],
 	"clip": [["clip", "片段"]],
 	"logic": [["logic", "节点图"]],
@@ -798,6 +826,7 @@ func _on_ws_selected(key: String) -> void:
 	if _shell_v2 != null:
 		_shell_v2.set_header_tabs(tabs, _ws_pick, tabs[0][0])
 	_show_main_page(tabs[0][0])
+	_mount_ws_docks(tabs[0][0])
 
 func _ws_pick(page_key: String) -> void:
 	_show_main_page(page_key)
@@ -816,6 +845,279 @@ func _build_logic_placeholder() -> Control:
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	cc.add_child(l)
 	return cc
+
+## =============================================================
+## 【m131 角色工作区（解答案 §4.1 板01）】
+##   中央=火力点配置图（firemap_canvas：剪影+结界圈+判定点+火力点拖拽写回）
+##   右坞=四标签检查器（元数据/表现/性格/弹幕——回车·失焦落盘+占比警示）
+##   顶栏=角色切换按钮（呼出列表卡+新建）+弹幕切换按钮（显引用材质）+版本号
+## =============================================================
+const _RATIO_COLS := ["main_para_rat", "main_seco_rat", "sub_para_rat"]
+
+func _build_firemap_page() -> Control:
+	var cc := CenterContainer.new()
+	var fm_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/firemap_canvas.gd")
+	var fm: Control = fm_cls.new()
+	fm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fm.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	fm.custom_minimum_size = Vector2(420, 420)
+	fm.on_saved = func(): _set_status("火力点排布已写回 %s" % _chara_current)
+	cc.add_child(fm)
+	_firemap = fm
+	if _chara_current != "":
+		fm.set_chara(_chara_current)
+	return cc
+
+## —— 右坞四标签检查器（字段行回车/失焦写回——旧表单页保留为"数据表单"次级页签）——
+func _build_chara_inspector() -> Control:
+	var v := VBoxContainer.new()
+	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 4)
+	var pick := OptionButton.new()
+	_inspector_pick = pick
+	var chars := CharaDB.load_all()
+	for d in chars:
+		pick.add_item("%s %s" % [d["Name"], d["NameZH"]])
+		pick.set_item_metadata(pick.item_count - 1, d["Name"])
+	if _chara_current == "" and pick.item_count > 0:
+		_chara_current = str(pick.get_item_metadata(0))
+	for i in pick.item_count:
+		if str(pick.get_item_metadata(i)) == _chara_current:
+			pick.select(i)
+			break
+	pick.item_selected.connect(func(i: int): _select_chara(str(pick.get_item_metadata(i))))
+	v.add_child(pick)
+	var tabs := TabContainer.new()
+	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(tabs)
+	var rat_boxes: Array = []
+	var ratio_check := func(_t: String = ""):
+		if _ins_ratio_warn == null:
+			return
+		var sum := 0.0
+		for rb in rat_boxes:
+			sum += rb.text.to_float()
+		if sum > 1.0:
+			_ins_ratio_warn.visible = true
+			_ins_ratio_warn.get_child(0).text = "⚠ 火力占比合计 %.2f > 1——像输错密码一样提示：请改正后再应用（写回已被本检查器拒绝）" % sum
+		else:
+			_ins_ratio_warn.visible = false
+	for grp in [["元数据", CHARA_EDIT_META], ["角色表现", CHARA_EDIT_PERF], ["角色性格", CHARA_EDIT_CHAR]]:
+		var sv := ScrollContainer.new()
+		sv.name = grp[0]
+		sv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sv.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		tabs.add_child(sv)
+		var g := GridContainer.new()
+		g.columns = 2
+		g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		g.add_theme_constant_override("h_separation", 10)
+		sv.add_child(g)
+		var note: Label = _shell_cls_v2.make_label(
+			"ID/队伍=只读结构数据" if grp[1] == CHARA_EDIT_META else
+			("快/慢机=像素每帧；冷却=0.1秒；poi 支持 wpcs/to_c" if grp[1] == CHARA_EDIT_PERF else "战术卡偏好（非负；1 内为宜）"), true, 10)
+		note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		g.add_child(note)
+		var blank := Label.new()
+		g.add_child(blank)
+		for k in grp[1]:
+			var l := Label.new()
+			l.text = k
+			l.add_theme_color_override("font_color", _shell_cls_v2.C_TEXT_DIM)
+			g.add_child(l)
+			var e := LineEdit.new()
+			e.text = str(CharaDB.get_by_name(_chara_current).get(k, ""))
+			e.custom_minimum_size = Vector2(130, 0)
+			var col: String = k
+			var is_ratio := col in _RATIO_COLS
+			e.text_changed.connect(_on_insp_field_changed.bind(e, is_ratio, ratio_check))
+			e.text_submitted.connect(func(t: String): _chara_field_save(col, t))
+			e.focus_exited.connect(func(): _chara_field_save(col, e.text))
+			if is_ratio:
+				rat_boxes.append(e)
+			g.add_child(e)
+		if grp[1] == CHARA_EDIT_PERF:
+			var wp := PanelContainer.new()
+			var wsb := StyleBoxFlat.new()
+			wsb.bg_color = Color("eeb30b", 0.12)
+			wsb.border_color = _shell_cls_v2.C_ACCENT2
+			wsb.set_border_width_all(1)
+			wsb.set_corner_radius_all(4)
+			wsb.set_content_margin_all(6)
+			wp.add_theme_stylebox_override("panel", wsb)
+			var wl := Label.new()
+			wl.add_theme_color_override("font_color", _shell_cls_v2.C_ACCENT2)
+			wl.add_theme_font_size_override("font_size", 11)
+			wl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			wp.add_child(wl)
+			wp.visible = false
+			_ins_ratio_warn = wp
+			g.add_child(wp)
+	## 角色弹幕标签（三槽直编辑；精细分配在"数据表单"页——此处给快捷直改）
+	var evp := VBoxContainer.new()
+	evp.name = "角色弹幕"
+	evp.add_theme_constant_override("separation", 4)
+	var evh: Label = _shell_cls_v2.make_label("各槽挂载列表（分号分隔；事件名/片段名）——精细分配见「数据表单」页", true, 10)
+	evh.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	evh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	evp.add_child(evh)
+	for slot in [["主机 main_evs", "main_evs"], ["僚机 sub_evs", "sub_evs"], ["休止 rest_evs", "rest_evs"]]:
+		evp.add_child(_shell_cls_v2.make_label(slot[0], false, 11))
+		var se := LineEdit.new()
+		se.text = str(CharaDB.get_by_name(_chara_current).get(slot[1], ""))
+		var scol: String = slot[1]
+		se.text_submitted.connect(func(t: String): _chara_field_save(scol, t))
+		se.focus_exited.connect(func(): _chara_field_save(scol, se.text))
+		evp.add_child(se)
+	var gob := Button.new()
+	gob.text = "打开数据表单（精细分配）"
+	gob.pressed.connect(func(): _ws_pick("chara"))
+	evp.add_child(gob)
+	tabs.add_child(evp)
+	return v
+
+## 字段写回（检查器统一出口——回车/失焦；占比>1 拒绝写回=警示语义）
+func _on_insp_field_changed(new_text: String, e: LineEdit, is_ratio: bool, ratio_check: Callable) -> void:
+	if is_ratio:
+		ratio_check.call("")
+	if e.text.contains("#"):
+		e.text = e.text.replace("#", "")
+
+func _chara_field_save(col: String, t: String) -> void:
+	if _chara_current == "":
+		return
+	var d := CharaDB.get_by_name(_chara_current)
+	if d.is_empty():
+		return
+	var val := t.replace("#", "")
+	if String(d.get(col, "")) == val:
+		return
+	if col in _RATIO_COLS:
+		var sum := 0.0
+		for rc in _RATIO_COLS:
+			sum += val.to_float() if rc == col else String(d.get(rc, "0")).to_float()
+		if sum > 1.0:
+			_set_status("⚠ 占比合计 %.2f > 1——禁止应用（像输错密码一样：请改正）" % sum)
+			return
+	d[col] = val
+	if CharaDB.save_row(_chara_current, d):
+		_set_status("已写回 %s.%s = %s" % [_chara_current, col, val])
+	else:
+		_set_status("写盘失败：%s" % _chara_current)
+
+## —— 角色选择状态（火图/检查器/顶栏三处联动）——
+func _select_chara(nm: String) -> void:
+	_chara_current = nm
+	if _firemap != null:
+		_firemap.set_chara(nm)
+	if _inspector_pick != null:
+		for i in _inspector_pick.item_count:
+			if str(_inspector_pick.get_item_metadata(i)) == nm:
+				_inspector_pick.select(i)
+				break
+	if _top_switch_chara != null:
+		_top_switch_chara.text = "角色: %s ▾" % nm
+
+## —— 坞装载（workspace 切换时右坞/底坞换内容——惰性建一次缓存复用）——
+func _mount_ws_docks(page_key: String) -> void:
+	if _shell_v2 == null:
+		return
+	var ws := page_key
+	for k in _WS_TABS:
+		for t in _WS_TABS[k]:
+			if t[0] == page_key:
+				ws = k
+				break
+	var rd: VBoxContainer = _shell_v2.right_dock()
+	var bc: VBoxContainer = _shell_v2.bottom_dock()
+	for c in rd.get_children():
+		rd.remove_child(c)
+	for c in bc.get_children():
+		bc.remove_child(c)
+	if not _ws_dock_cache.has(ws):
+		match ws:
+			"chara":
+				_ws_dock_cache["chara"] = {"right": _build_chara_inspector(),
+					"bottom": _build_dock_note("弹幕显示预览——随弹幕工作区批次接入（角色主火力挂载预览）")}
+			_:
+				_ws_dock_cache[ws] = {"right": _build_dock_note("检查器（%s 工作区）——随批次迁移（解答案§4）" % ws),
+					"bottom": _build_dock_note("预览 / 总剪辑时间轴（对换批复）——随批次迁移")}
+	rd.add_child(_ws_dock_cache[ws]["right"])
+	bc.add_child(_ws_dock_cache[ws]["bottom"])
+
+func _build_dock_note(text: String) -> Control:
+	var p: Control = _shell_cls_v2.make_field_placeholder(text)
+	p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	return p
+
+## —— 顶栏切换弹窗（v1-3 角色列表卡+新建；v1-9 弹幕列表显引用材质）——
+func _open_chara_switcher() -> void:
+	_close_switch_popup()
+	var pp := PopupPanel.new()
+	var v := VBoxContainer.new()
+	v.custom_minimum_size = Vector2(360, 420)
+	pp.add_child(v)
+	v.add_child(_shell_cls_v2.make_label("角色列表（双击=调整原版角色）", true, 10))
+	var lst := ItemList.new()
+	lst.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	for d in CharaDB.load_all():
+		lst.add_item("%s  %s" % [d["Name"], d["NameZH"]])
+		lst.set_item_metadata(lst.item_count - 1, d["Name"])
+	lst.item_activated.connect(func(i: int):
+		_select_chara(str(lst.get_item_metadata(i)))
+		_on_ws_selected("chara")
+		_close_switch_popup())
+	v.add_child(lst)
+	var nrow := HBoxContainer.new()
+	var ne := LineEdit.new()
+	ne.placeholder_text = "新角色键名（如 MyChara）"
+	nrow.add_child(ne)
+	var nb := Button.new()
+	nb.text = "＋新建角色"
+	nb.pressed.connect(func():
+		var nm: String = ne.text.strip_edges()
+		if nm == "" or not CharaDB.get_by_name(nm).is_empty():
+			_set_status("新建失败：键名空或已存在")
+			return
+		if CharaDB.new_character(nm):
+			_set_status("已新建角色 %s（必填列默认值）" % nm)
+			lst.add_item(nm)
+			lst.set_item_metadata(lst.item_count - 1, nm)
+			ne.text = "")
+	nrow.add_child(nb)
+	v.add_child(nrow)
+	add_child(pp)
+	pp.popup_centered(Vector2i(380, 460))
+	_switch_popup = pp
+
+func _open_danmaku_switcher() -> void:
+	_close_switch_popup()
+	var pp := PopupPanel.new()
+	var v := VBoxContainer.new()
+	v.custom_minimum_size = Vector2(420, 440)
+	pp.add_child(v)
+	v.add_child(_shell_cls_v2.make_label("弹幕事件列表（下拉显引用材质——双击=切换）", true, 10))
+	var lst := ItemList.new()
+	lst.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var idx_map := {}
+	for i in events.size():
+		var ev: DanmakuEventData = events[i]
+		var tex := str(ev.get("texture")) if ev.get("texture") != null else "—"
+		lst.add_item("%s [%s] 材质:%s" % [ev.event_name, ev.tag, tex])
+		idx_map[lst.item_count - 1] = i
+	lst.item_activated.connect(func(i: int):
+		_on_ws_selected("danmaku")
+		_select(idx_map[i])
+		_close_switch_popup())
+	v.add_child(lst)
+	add_child(pp)
+	pp.popup_centered(Vector2i(440, 480))
+	_switch_popup = pp
+
+func _close_switch_popup() -> void:
+	if _switch_popup != null:
+		_switch_popup.queue_free()
+		_switch_popup = null
 
 ## —— 场地规则页（m109：scheme 弹幕编辑器新二"场地规则"节——
 ## 规则头 tag/ID+处理对象+规则范围（缺省段=条带）+sattle 特许+mutual/require+
