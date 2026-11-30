@@ -484,7 +484,7 @@ func _build_ui() -> void:
 	## 中央=工作区次级页签行 + 现有页（v2 六工作区映射：角色=chara+privates/
 	## 弹幕=danmaku+spell/剪辑=clip/逻辑=logic 占位/场地=field+formation/
 	## 关卡=chapter——零功能丢失，全部可达）
-	_pages = { "danmaku": _build_danmaku_page(), "chara": ScrollContainer.new(), "privates": ScrollContainer.new(), "spell": ScrollContainer.new(), "clip": ScrollContainer.new(), "formation": _build_formation_page(), "field": ScrollContainer.new(), "chapter": ScrollContainer.new(), "logic": Control.new(), "firemap": Control.new(), "clipview": Control.new() }
+	_pages = { "danmaku": _build_danmaku_page(), "chara": ScrollContainer.new(), "privates": ScrollContainer.new(), "spell": ScrollContainer.new(), "clip": ScrollContainer.new(), "formation": _build_formation_page(), "field": ScrollContainer.new(), "chapter": ScrollContainer.new(), "logic": Control.new(), "firemap": Control.new(), "clipview": Control.new(), "fieldcv": Control.new() }
 	for k in _pages:
 		_pages[k].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_pages[k].size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -710,9 +710,39 @@ func _build_timeline_panel() -> Control:
 	_tl_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_tl_canvas.custom_minimum_size = Vector2(0, 200)
 	_tl_canvas.chapter_picked.connect(_tl_on_pick_chapter)
+	_tl_canvas.clip_moved.connect(_tl_on_clip_moved)
+	_tl_canvas.clip_lengths = _clip_lengths_map()
 	_tl_canvas.set_rows(_ch_rows)
 	v.add_child(_tl_canvas)
 	return v
+
+## 片段名→长度映射（块宽+拖动锚定用）
+func _clip_lengths_map() -> Dictionary:
+	var out := {}
+	for cd2 in GameGlobals.editor_clips:
+		out[cd2.clip_name] = cd2.length_ticks
+	for k in THXKit.clips:
+		if not out.has(str(k)):
+			out[str(k)] = THXKit.clips[k].length_ticks
+	return out
+
+## 【m146 片段拖动落地】写回 _ch_rows 的 entrance_clips@tick（刚需=锚定起止时间）
+func _tl_on_clip_moved(chapter_idx: int, clip_name: String, old_tick: int, new_tick: int) -> void:
+	if chapter_idx < 0 or chapter_idx >= _ch_rows.size():
+		return
+	var cur := String(_ch_rows[chapter_idx].get("entrance_clips", ""))
+	var parts: PackedStringArray = cur.split(";", false)
+	for i in parts.size():
+		var seg := parts[i].strip_edges()
+		var at := seg.find("@")
+		var nm := seg.substr(0, at) if at >= 0 else seg
+		if nm == clip_name and ((at >= 0 and seg.substr(at + 1).to_int() == old_tick) or at < 0):
+			parts[i] = "%s@%d" % [nm, new_tick]
+			_ch_rows[chapter_idx]["entrance_clips"] = ";".join(parts)
+			_tl_canvas.clip_lengths = _clip_lengths_map()
+			_tl_canvas.set_rows(_ch_rows)
+			_set_status("片段 %s 已锚定至 tick %d（章节页「保存」后落盘）" % [clip_name, new_tick])
+			return
 
 func _tl_tool_stub(tname: String) -> void:
 	_set_status("【%s】随剪辑批二段接线（当前选中与播放头已可用）" % tname)
@@ -988,6 +1018,93 @@ func _chap_field_save(col: String, t: String) -> void:
 		_tl_canvas.set_rows(_ch_rows)
 	_set_status("已写章节副本 %s.%s——章节页「保存」后落盘" % [_ch_rows[idx].get("id", idx), col])
 
+## =============================================================
+## 【m146 场地工作区批（解答案 §4.6/H1）】中央=规则范围画布（框线拖拽+
+## smooth 渐变高亮+特许虚线+mutual/require 关系连线）；右坞=选中规则
+## 检查器（10 字段回车/失焦写副本——规则表单页「保存」后落盘）。
+## =============================================================
+var _fc = null ## field_canvas 实例
+var _fc_sel := -1
+var _fc_grid: GridContainer = null
+const _FC_FIELDS := [["id", "ID"], ["tag", "本地化键名"], ["chara", "处理角色(1/0)"],
+	["danmaku", "处理弹幕(1/0)"], ["box", "主范围 x0,y0,x1,y1"],
+	["sattle", "特许范围 x0,y0,x1,y1"], ["mutual", "互斥(分号)"], ["require", "需要(分号)"],
+	["multi", "倍乘值"], ["overwrite", "覆盖(1=数值先者)"]]
+
+func _build_fieldcv_page() -> Control:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 4)
+	if _fr_rows.is_empty():
+		_build_field_page()
+	var fc_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/field_canvas.gd")
+	_fc = fc_cls.new()
+	_fc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_fc.set_rows(_fr_rows)
+	_fc.rule_picked.connect(_fc_on_pick)
+	_fc.box_written.connect(_fc_on_box)
+	v.add_child(_fc)
+	v.add_child(_shell_cls_v2.make_label("场地 400×400（与战场同坐标）——框线拖拽编辑范围，保存走规则表单页", true, 10))
+	return v
+
+func _fc_on_pick(idx: int) -> void:
+	_fc_sel = idx
+	_refresh_fc_fields()
+
+func _fc_on_box(idx: int, box: String) -> void:
+	_fc_sel = idx
+	_refresh_fc_fields()
+
+func _build_field_inspector() -> Control:
+	var v := VBoxContainer.new()
+	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 4)
+	v.add_child(_shell_cls_v2.make_label("规则检查器", false, 12))
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(sc)
+	var g := GridContainer.new()
+	g.name = "FCFields"
+	g.columns = 2
+	g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.add_theme_constant_override("h_separation", 10)
+	sc.add_child(g)
+	_fc_grid = g
+	v.add_child(_shell_cls_v2.make_label("回车/失焦写规则副本——规则表单页「保存」后落盘", true, 10))
+	_refresh_fc_fields()
+	return v
+
+func _refresh_fc_fields() -> void:
+	if _fc_grid == null:
+		return
+	_fc_sel = clampi(_fc_sel, -1, _fr_rows.size() - 1)
+	for c in _fc_grid.get_children():
+		_fc_grid.remove_child(c)
+	if _fc_sel < 0 or _fc_sel >= _fr_rows.size():
+		_fc_grid.add_child(_shell_cls_v2.make_label("（点选场地画布中的规则框）", true, 11))
+		return
+	var row: Dictionary = _fr_rows[_fc_sel]
+	for cf in _FC_FIELDS:
+		_fc_grid.add_child(_shell_cls_v2.make_label(cf[1], true, 11))
+		var e := LineEdit.new()
+		e.text = str(row.get(cf[0], ""))
+		e.custom_minimum_size = Vector2(150, 0)
+		var col: String = cf[0]
+		e.text_submitted.connect(func(t: String): _fc_field_save(col, t))
+		e.focus_exited.connect(func(): _fc_field_save(col, e.text))
+		_fc_grid.add_child(e)
+
+func _fc_field_save(col: String, t2: String) -> void:
+	if _fc_sel < 0 or _fc_sel >= _fr_rows.size():
+		return
+	if str(_fr_rows[_fc_sel].get(col, "")) == t2:
+		return
+	_fr_rows[_fc_sel][col] = t2
+	if _fc != null:
+		_fc.queue_redraw()
+	_set_status("已写规则副本 %s.%s——规则表单页「保存」后落盘" % [_fr_rows[_fc_sel].get("id", _fc_sel), col])
+
 ## —— 设置页（③-B：存档与游戏格式 + 内容文件夹配置）——
 func _build_settings_page() -> Control:
 	var sc := ScrollContainer.new()
@@ -1240,6 +1357,8 @@ func _show_main_page(key: String) -> void:
 		_pages["clipview"].add_child(_build_clipview_page()) ## 【m136 剪辑预览】
 	if key == "logic" and _pages["logic"].get_child_count() == 0:
 		_pages["logic"].add_child(_build_logic_page()) ## 【m144 节点图】
+	if key == "fieldcv" and _pages["fieldcv"].get_child_count() == 0:
+		_pages["fieldcv"].add_child(_build_fieldcv_page()) ## 【m146 场地画布】
 
 ## —— v2 工作区（m130 解答案§4：切换条→次级页签→现有页零丢失映射）——
 const _WS_TABS := {
@@ -1247,7 +1366,7 @@ const _WS_TABS := {
 	"danmaku": [["danmaku", "弹幕事件"], ["spell", "符卡"]],
 	"clip": [["clipview", "剪辑预览"], ["clip", "片段管理"]],
 	"logic": [["logic", "节点图"]],
-	"field": [["field", "场地规则"], ["formation", "排布"]],
+	"field": [["fieldcv", "场地画布"], ["field", "规则表单"], ["formation", "排布"]],
 	"chapter": [["chapter", "关卡"]],
 }
 
@@ -1373,11 +1492,9 @@ func _ng_demo() -> void:
 	var p1: String = _ng.add_node("prop", Vector2(360, 80))
 	var t1: String = _ng.add_node("tsel", Vector2(680, 80))
 	var f1: String = _ng.add_node("flow", Vector2(960, 60))
-	_ng.get_node_by_id(p1)["params"][0]["kind"] = "conn"
-	_ng.get_node_by_id(p1)["params"][0]["from"] = t0
-	_ng.get_node_by_id(t1)["params"][0]["kind"] = "conn"
-	_ng.get_node_by_id(t1)["params"][0]["from"] = p1
-	_ng.get_node_by_id(f1)["params"][0]["from"] = t1
+	_ng.try_connect(t0, p1, 0) ## 流→流（圆）
+	_ng.try_connect(p1, t1, 0) ## 命题三角→选择器输入（三角）
+	_ng.try_connect(t1, f1, 0) ## 流→流（圆）
 	_ng.sel_id = ""
 	_ng.queue_redraw()
 	_set_status("已载入示例链：触发器信号→命题嵌套→目标选择器→流程（板05）")
@@ -1649,6 +1766,11 @@ func _mount_ws_docks(page_key: String) -> void:
 			"logic":
 				## 【m144 逻辑批】右坞=选中节点检查器；底坞=流程 JSON 预览位
 				_ws_dock_cache["logic"] = {"right": _build_ng_inspector(), "bottom": _build_dock_note("流程数据预览（flow JSON）——随逻辑批二段：编译回 chapter 触发器/流程语言")}
+			"field":
+				## 【m146 场地批】右坞=选中规则检查器（拖画布写回 box）
+				if _fr_rows.is_empty():
+					_build_field_page()
+				_ws_dock_cache["field"] = {"right": _build_field_inspector(), "bottom": _build_dock_note("场地规则作用于对战（field_rules.csv 装载）——范围编辑=场地画布拖拽")}
 			"chapter":
 				## 【m142 关卡批】右坞=章节属性检查器（板04）；底坞=总剪辑时间轴（与剪辑 ws 同源同构件）
 				if _ch_rows.is_empty():

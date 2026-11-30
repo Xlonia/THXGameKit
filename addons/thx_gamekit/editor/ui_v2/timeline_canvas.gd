@@ -22,6 +22,7 @@ const C_BG_BG := Color("1e2c3d")
 
 signal chapter_picked(idx: int)
 signal playhead_moved(frame: int)
+signal clip_moved(chapter_idx: int, clip_name: String, old_tick: int, new_tick: int) ## 【m146 片段拖动=刚需：锚定起止时间】
 
 var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
 var px_per_frame := 0.35
@@ -29,6 +30,11 @@ var playhead_frame := 0
 var sel_row := -1
 var _lane_h := 26.0
 var _head_drag := false
+var _clip_drag_off := 0.0
+var clip_lengths := {} ## 片段名→ticks（编辑器注入——块宽与拖动锚定用）
+var _clip_rects: Array = [] ## 每帧重建 [{ri,name,tick,rect}]
+var _clip_drag := -1
+var _clip_drag_name := ""
 var _row_offsets: Array = [] ## [{x0, x1, dur}]（每章横段——点击命中用）
 
 func set_rows(r: Array) -> void:
@@ -70,6 +76,7 @@ func _est_dur(row: Dictionary) -> int:
 
 func _relayout() -> void:
 	_row_offsets.clear()
+	_clip_rects.clear()
 	var x := 0.0
 	for row in rows:
 		var dur := _est_dur(row)
@@ -129,14 +136,19 @@ func _draw() -> void:
 				draw_rect(Rect2(bx0, ly0 + 3, bw, _lane_h - 6), C_CHAR_BG)
 				draw_rect(Rect2(bx0, ly0 + 3, bw, _lane_h - 6), C_BORDER, false, 1.0)
 				draw_string(ThemeDB.fallback_font, Vector2(bx0 + 3, ly0 + _lane_h - 8), parts[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("e8e8e8"))
-		## 附属弹幕片段子条（entrance_clips）
+		## 附属弹幕片段子条（entrance_clips——块宽=片段长；拖动=锚定起始 tick）
 		var ly1 := _lane_y(1)
 		for seg in str(row.get("entrance_clips", "")).split(";", false):
 			var at := seg.find("@")
 			var nm := seg.substr(0, at) if at >= 0 else seg
 			var tk := seg.substr(at + 1).to_int() if at >= 0 else 0
+			var blen: float = float(clip_lengths.get(nm, 16)) * px_per_frame
 			var bx := x0 + tk * px_per_frame
-			draw_rect(Rect2(bx, ly1 + 5, 26, _lane_h - 10), C_DM_BG)
+			var crect := Rect2(bx, ly1 + 5, maxf(blen, 18.0), _lane_h - 10)
+			_clip_rects.append({"ri": ri, "name": nm, "tick": tk, "rect": crect})
+			var ccol := C_ACCENT if (_clip_drag == ri and _clip_drag_name == nm) else C_DM_BG
+			draw_rect(crect, ccol)
+			draw_rect(crect, C_BORDER, false, 1.0)
 			draw_string(ThemeDB.fallback_font, Vector2(bx + 2, ly1 + _lane_h - 8), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("e8b0b8"))
 		## 音乐轨（金条全章+A,B 拖柄竖线）
 		var ly2 := _lane_y(2)
@@ -184,6 +196,13 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
 		if mb.pressed:
+			## 片段块命中（刚需：拖动=锚定起始 tick）
+			for cr in _clip_rects:
+				if (cr["rect"] as Rect2).has_point(mb.position):
+					_clip_drag = cr["ri"]
+					_clip_drag_name = str(cr["name"])
+					_clip_drag_off = mb.position.x - (cr["rect"] as Rect2).position.x
+					return
 			## 播放头抓取（顶部 14px 带）
 			if mb.position.y <= 14 and absf(mb.position.x - playhead_frame * px_per_frame) <= 8.0:
 				_head_drag = true
@@ -197,7 +216,27 @@ func _gui_input(event: InputEvent) -> void:
 						queue_redraw()
 						break
 		else:
+			if _clip_drag >= 0:
+				for cr in _clip_rects:
+					if cr["ri"] == _clip_drag and cr["name"] == _clip_drag_name:
+						var nt := int(round(((cr["rect"] as Rect2).position.x + _clip_drag_off) / px_per_frame))
+						var x0r: float = _row_offsets[_clip_drag]["x0"]
+						var tick_rel := int(round(((cr["rect"] as Rect2).position.x - x0r) / px_per_frame))
+						clip_moved.emit(_clip_drag, _clip_drag_name, int(cr["tick"]), maxi(tick_rel, 0))
+						break
+			_clip_drag = -1
+			_clip_drag_name = ""
 			_head_drag = false
+	elif event is InputEventMouseMotion and _clip_drag >= 0:
+		## 拖动预览：直接平移该片段矩形（松开时落定 tick）
+		for cr in _clip_rects:
+			if cr["ri"] == _clip_drag and cr["name"] == _clip_drag_name:
+				var r: Rect2 = cr["rect"]
+				var dx := (event as InputEventMouseMotion).position.x - _clip_drag_off - r.position.x
+				r.position.x += dx
+				cr["rect"] = r
+				queue_redraw()
+				break
 	elif event is InputEventMouseMotion and _head_drag:
 		var nf := int((event as InputEventMouseMotion).position.x / px_per_frame)
 		if nf != playhead_frame:
