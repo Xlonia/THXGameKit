@@ -123,16 +123,13 @@ func _dock_panel(min_w: float, scroll: bool) -> VBoxContainer:
 	inner.name = "Inner"
 	inner.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	content.add_child(inner)
-	## 【m139 硬保证】坞最小高 ≥ 内容最小高——分割/缩窗永远裁不到坞内容
-	## （左坞坍缩类问题的根治面：布局任何回流都同步下限）
-	inner.resized.connect(_dock_min_sync.bind(d, inner))
+	## 【m140 撤销 m139 min-sync】"坞最小高≥内容最小高"与滚动对策**相克**：
+	## 下限上抬后 左坞347+底坞150=497 > 默认窗(1152×648)可用≈494 → 几像素
+	## 溢出=SplitContainer 挤压失效=左坞整个消失（作者实锤"编辑器模式下都
+	## 无法弹出"；探针 1280×800 面积 650 碰不到该边界=假绿）。滚动才是超
+	## 尺寸对策本体；防重叠由 split 尊重 min（min 保持小）+窗口 min_size 承担。
 	d.set_meta("inner", inner)
 	return d
-
-func _dock_min_sync(d: VBoxContainer, inner: VBoxContainer) -> void:
-	var cm := inner.get_combined_minimum_size().y + 12.0
-	if d.custom_minimum_size.y < cm:
-		d.custom_minimum_size.y = cm
 
 ## —— 槽访问（编辑器挂接点；返回各坞实际内容容器）——
 func left_dock() -> VBoxContainer:
