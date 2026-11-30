@@ -44,18 +44,33 @@ func _ready() -> void:
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.show_behind_parent = true
 	add_child(bg)
-	## 主行：左坞 220 ｜ 中央 ｜ 右坞 330
-	var row := HBoxContainer.new()
+	## 【m137 遮挡对策（作者令：坞=被动适配大小，不能遮挡别的 UI 而毫无对策）】
+	## 布局从固定像素改**两级分割条**：竖分割（中部 ⇅ 底坞）+两级横分割
+	## （左坞 ⇔ 中央 ⇔ 右坞）——用户可拖调比例；左坞内容加纵向滚动（超尺寸
+	## 对策）；固定像素值全部降级为最小值（split 尊重 min 不重叠）。
+	var vsplit := VSplitContainer.new()
+	vsplit.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vsplit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_child(vsplit)
+	## 中部行：左坞 ⇔ (中央 ⇔ 右坞)
+	var row := HSplitContainer.new()
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_theme_constant_override("separation", 4)
-	add_child(row)
-	_left = _dock_panel(220.0)
+	vsplit.add_child(row)
+	_left = _dock_panel(180.0, true) ## 左坞=可拖调+内容滚动
 	row.add_child(_left)
+	var inner_split := HSplitContainer.new()
+	inner_split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inner_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	inner_split.add_theme_constant_override("separation", 4)
+	row.add_child(inner_split)
 	var mid := VBoxContainer.new()
 	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mid.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	mid.add_theme_constant_override("separation", 4)
-	row.add_child(mid)
+	mid.custom_minimum_size = Vector2(360, 240) ## 中央最小工作面（split 硬尊重=不被挤压重叠）
+	inner_split.add_child(mid)
 	_center_header = HBoxContainer.new()
 	_center_header.add_theme_constant_override("separation", 2)
 	_center_header.custom_minimum_size = Vector2(0, 26)
@@ -64,22 +79,22 @@ func _ready() -> void:
 	_center_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	mid.add_child(_center_body)
 	_center = mid ## 中央槽=含头部行+主体的容器（编辑器往 _center_body 塞页）
-	_right = _dock_panel(330.0)
-	row.add_child(_right)
-	## 底坞 232（预览/时间轴——剪辑/弹幕批次启用）
-	_bottom = _dock_panel(0.0)
-	_bottom.custom_minimum_size = Vector2(0, 232)
-	add_child(_bottom)
-	## 切换条 32（锚底语义=VBox 最后一行）
+	_right = _dock_panel(270.0, false)
+	inner_split.add_child(_right)
+	## 底坞（预览/时间轴——竖分割下半，用户可拖；最小 150）
+	_bottom = _dock_panel(0.0, false)
+	_bottom.custom_minimum_size = Vector2(0, 150)
+	vsplit.add_child(_bottom)
+	## 切换条 32（VBox 最后一行=永远不被分割挤占）
 	_switchbar = HBoxContainer.new()
 	_switchbar.custom_minimum_size = Vector2(0, 32)
 	_switchbar.add_theme_constant_override("separation", 2)
 	add_child(_switchbar)
 
-func _dock_panel(width: float) -> VBoxContainer:
+func _dock_panel(min_w: float, scroll: bool) -> VBoxContainer:
 	var d := VBoxContainer.new()
-	if width > 0.0:
-		d.custom_minimum_size = Vector2(width, 0)
+	if min_w > 0.0:
+		d.custom_minimum_size = Vector2(min_w, 0)
 	d.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = C_PANEL
@@ -90,10 +105,18 @@ func _dock_panel(width: float) -> VBoxContainer:
 	var wrap := PanelContainer.new()
 	wrap.add_theme_stylebox_override("panel", sb)
 	d.add_child(wrap)
+	var content: Control = wrap
+	if scroll:
+		## 【m137】内容超尺寸对策=纵向滚动（左坞素材树等——永不重叠裁切）
+		var sc := ScrollContainer.new()
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		wrap.add_child(sc)
+		content = sc
 	var inner := VBoxContainer.new()
 	inner.name = "Inner"
 	inner.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	wrap.add_child(inner)
+	content.add_child(inner)
 	d.set_meta("inner", inner)
 	return d
 

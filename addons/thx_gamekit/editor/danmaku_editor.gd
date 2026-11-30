@@ -356,6 +356,9 @@ func _input(event: InputEvent) -> void:
 		_save_flow(event.shift_pressed)
 
 func _ready() -> void:
+	## 【m137 遮挡硬底】窗口模式最小尺寸（分割条被动适配的下限保护）
+	if _in_window_mode() and get_window() != null:
+		get_window().min_size = Vector2i(1024, 600)
 	_build_ui()
 	if GameGlobals.editor_events.is_empty():
 		_load_official_csv()
@@ -452,8 +455,9 @@ func _build_ui() -> void:
 	## "纹理"，搜索/树形随弹幕工作区批次补全）
 	var left: VBoxContainer = body.left_dock()
 	left.add_child(shell_cls.make_label("素材库", false, 12))
-	var cat_row := HBoxContainer.new()
-	cat_row.add_theme_constant_override("separation", 2)
+	var cat_row := HFlowContainer.new()
+	cat_row.add_theme_constant_override("h_separation", 2)
+	cat_row.add_theme_constant_override("v_separation", 2)
 	left.add_child(cat_row)
 	for cat in ["纹理", "音效", "弹幕", "片段", "符卡", "角色"]:
 		var cb := Button.new()
@@ -465,6 +469,7 @@ func _build_ui() -> void:
 		cat_row.add_child(cb)
 	left.add_child(shell_cls.make_label("材质（纹理）", true, 10))
 	_assets = ItemList.new()
+	_assets.custom_minimum_size = Vector2(0, 130)
 	_assets.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_assets.item_selected.connect(_on_asset_selected)
 	_assets.item_activated.connect(_on_asset_double) ## 双击=材质详情+引用反查（批复#6）
