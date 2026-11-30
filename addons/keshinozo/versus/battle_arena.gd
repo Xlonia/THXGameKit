@@ -360,9 +360,11 @@ func _init_gpu() -> void:
 			hv_side.append(null)
 		push_warning("[Arena] 宿主调试域不可用（副本环境）——热力图/期望系/等高线降级关闭")
 	if ClassDB.class_exists("Th75BulletHashCpp"):
-		bullet_hash_cpp = Th75BulletHashCpp.new() ## 【审计 Top2】C++ 空间哈希
+		## 【m129e】字符串构造（danmaku_expr 同范式）——裸标识符在扩展缺席
+		## 环境（副本/导出 dll 缺失）编译期即炸，ClassDB 守卫只护运行时
+		bullet_hash_cpp = ClassDB.instantiate("Th75BulletHashCpp") ## 【审计 Top2】C++ 空间哈希
 	if ClassDB.class_exists("Th75MotionHot"):
-		motion_hot = Th75MotionHot.new()
+		motion_hot = ClassDB.instantiate("Th75MotionHot")
 	if not gpu_ok:
 		push_warning("[Arena] GPU DDM 不可用（headless/兼容），弹幕图降级关闭；被弹走哈希（逻辑不受影响）")
 
@@ -921,9 +923,9 @@ func _on_entity_destroyed(ent: BattleEntity) -> void:
 ## 既有杂兵掉落维持"双方可拾"批复（owner=-1）
 func _spawn_drop(pos: Vector2, kind: String, amount: int, owner_side := -1) -> void:
 	if _drop_tex.is_empty():
-		_drop_tex["pp"] = load(ContentFS.rpath("gameAssetBase/shooting/resource/pp.PNG"))
-		_drop_tex["spell"] = load(ContentFS.rpath("gameAssetBase/shooting/resource/spell.PNG"))
-		_drop_tex["spell_gray"] = load(ContentFS.rpath("gameAssetBase/shooting/resource/spell_gray.PNG")) ## 【m70 灰卡=对比度0符卡副本（独立资源，作者 20261115）】【m129d rpath】
+		_drop_tex["pp"] = ContentFS.load_texture(ContentFS.rpath("gameAssetBase/shooting/resource/pp.PNG"))
+		_drop_tex["spell"] = ContentFS.load_texture(ContentFS.rpath("gameAssetBase/shooting/resource/spell.PNG"))
+		_drop_tex["spell_gray"] = ContentFS.load_texture(ContentFS.rpath("gameAssetBase/shooting/resource/spell_gray.PNG")) ## 【m70 灰卡=对比度0符卡副本（独立资源，作者 20261115）】【m129e load_texture】
 	var dir := Vector2.RIGHT.rotated(randf() * TAU)
 	drops.append({
 		"pos": pos,
@@ -1854,6 +1856,16 @@ func _ch_bg_load(bg: String) -> Texture2D:
 	var t := bg.strip_edges()
 	if t == "":
 		return null
+	## 【m129e】content/ 外置优先（部署 content/关卡覆盖层/thxe 包态——
+	## pck 原始表无裸 png，导出环境必须走这条；load_texture 双形态）
+	for rel2 in [t, "gameAssetBase/bg/" + t, "addons/thx_gamekit/data/bg/" + t,
+			"gameAssetBase/bg/" + t + ".png", "gameAssetBase/bg/" + t + ".bmp",
+			"addons/thx_gamekit/data/bg/" + t + ".png"]:
+		var rp := ContentFS.rpath(rel2)
+		if rp != "" and not rp.begins_with("res://"):
+			var tx := ContentFS.load_texture(rp)
+			if tx != null:
+				return tx
 	for p in [t, THXKit.kpath("res://addons/thx_gamekit/data/bg/") + t]:
 		if ResourceLoader.exists(p):
 			return load(p)
@@ -1914,7 +1926,17 @@ func _ch_bg_video_apply(path: String) -> void:
 			st = load(p)
 			break
 	if st == null:
-		_toast("【章节背景】视频未找到/未导入：%s（仅 .ogv——放项目内走导入）" % path)
+		## 【m129e】content/ 外置 .ogv（部署 content//关卡覆盖层/thxe 包态——
+		## 裸 ogv 无导入管线，VideoStreamTheora.file 全局路径直读）
+		for rel2 in [path, "addons/thx_gamekit/data/bg/" + path, "gameAssetBase/bg/" + path]:
+			var rp := ContentFS.rpath(rel2)
+			if rp != "" and not rp.begins_with("res://") and rp.to_lower().ends_with(".ogv"):
+				var vs := VideoStreamTheora.new()
+				vs.file = rp
+				st = vs
+				break
+	if st == null:
+		_toast("【章节背景】视频未找到/未导入：%s（仅 .ogv——放项目内走导入或 content/ 部署）" % path)
 		return
 	if _ch_bg_video == null:
 		_ch_bg_video = VideoStreamPlayer.new()

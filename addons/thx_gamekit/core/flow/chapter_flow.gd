@@ -486,6 +486,16 @@ func music_resolve(track: String) -> AudioStream:
 	var t := track.strip_edges()
 	if t == "":
 		return null
+	## 【m129e】content/ 外置音乐优先（发布=content/addons/thxgamekit/music 与
+	## 关卡覆盖层/thxe 包态；开发=项目根本身同文件——rpath 全局路径直读，
+	## pck 原始表无裸 ogg 所以导出环境必须走这条）
+	for rel_d in ["addons/thxgamekit/music", "addons/thx_gamekit/data/music"]:
+		for ext2 in ["", ".ogg", ".wav", ".OGG", ".WAV"]:
+			var rp := ContentFS.rpath(rel_d.path_join(t + ext2))
+			if rp != "" and not rp.begins_with("res://") and FileAccess.file_exists(rp):
+				var s2: AudioStream = AudioStreamWAV.load_from_file(rp) if rp.to_lower().ends_with(".wav") else AudioStreamOggVorbis.load_from_file(rp)
+				if s2 != null:
+					return s2
 	var dirs := ["res://addons/thx_gamekit/data/music/"]
 	if music_search != "":
 		dirs.append(music_search)

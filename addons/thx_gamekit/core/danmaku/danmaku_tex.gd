@@ -29,7 +29,8 @@ static func resolve(name: String) -> Texture2D:
 		return runtime_cache[key]
 	_scan_official_once()
 	if _official_index.has(key.to_lower()):
-		var tex := load(_official_index[key.to_lower()])
+		## 【m129e】load_texture（content//thxe 全局路径导出环境可装载）
+		var tex := ContentFS.load_texture(_official_index[key.to_lower()])
 		if tex is Texture2D:
 			return tex
 	## 走到兜底=材质缺失：一次性告警（作者批复 2026-10-01：测试中弹幕显示为

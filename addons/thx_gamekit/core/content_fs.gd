@@ -160,6 +160,24 @@ static func read_text(rel: String) -> String:
 		return ""
 	return FileAccess.get_file_as_string(p)
 
+## —— 纹理装载：res://（pck 重映射/编辑器导入管线）先 load()；外置全局路径
+## （content//thxe 缓存/user 目录的裸 png/bmp）导出模板无导入管线 load() 返回
+## null → Image.load_from_file 兜底（rpath/thxe 缓存全局路径全兼容）【m129e】
+static func load_texture(p: String) -> Texture2D:
+	if p == "":
+		return null
+	var tex: Texture2D = null
+	if p.begins_with("res://") or p.begins_with("user://"):
+		tex = load(p)
+	if tex != null:
+		return tex
+	var abs := p if p.is_absolute_path() else ProjectSettings.globalize_path(p)
+	if abs != "" and FileAccess.file_exists(abs):
+		var img := Image.load_from_file(abs)
+		if img != null:
+			tex = ImageTexture.create_from_image(img)
+	return tex
+
 ## —— 写：只落 content/（可写目标唯一——玩家侧/编辑器侧同一出口）——
 static func write(rel: String, data: PackedByteArray) -> bool:
 	var p := content_root().path_join(rel.trim_prefix("res://").trim_prefix("/"))

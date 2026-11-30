@@ -38,6 +38,15 @@ static func _scan_dir() -> void:
 	if kit_node != null:
 		dirs.append_array((kit_node as Node).content_user_dirs("chara_tex")) ## 用户最优先
 	for scan_dir in dirs:
+		## 【m129e】res:// 域走 ContentFS.list_dir（导出 pck 原始表只有 .import
+		## 侧车，DirAccess.get_files 直扫漏全=角色贴图缺失根因）；OS 目录
+		## （用户内容文件夹）保持直扫
+		if scan_dir.begins_with("res://"):
+			var rel: String = scan_dir.trim_prefix("res://")
+			for f in ContentFS.list_dir(rel):
+				if f.to_lower().ends_with(".png"):
+					_stem_map[f.get_basename().to_lower()] = ContentFS.rpath(rel.path_join(f))
+			continue
 		var dir := DirAccess.open(scan_dir)
 		if dir == null:
 			continue
@@ -72,7 +81,8 @@ static func get_chara(name_key: String, name_zh: String = "") -> Dictionary:
 	var out := {}
 	var path := _resolve(name_key, name_zh)
 	if path != "":
-		var tex: Texture2D = load(path)
+		## 【m129e】load_texture（content//thxe/user 全局路径导出环境可装载）
+		var tex: Texture2D = ContentFS.load_texture(path)
 		if tex != null:
 			var w := tex.get_width()
 			var h := tex.get_height()
