@@ -27,15 +27,22 @@ signal clip_selected(chapter_idx: int, clip_name: String, tick: int) ## 【m147 
 signal clip_copied(chapter_idx: int, clip_name: String, tick: int) ## 【m147 Ctrl 拖=复制】
 signal clip_dropped(ri: int, clip_name: String, tick_rel: int) ## 【m151 #6 素材片段拖入落轨】
 signal music_dur_written(ri: int, dur: int) ## 【m152 音乐结尾拖动=改播放时长】
+signal moves_moved(ri: int, mv_name: String, old_tick: int, new_tick: int) ## 【m154 #10 关键帧拖动】
 signal chapter_added() ## 【m147 ＋轨道=新建章节】
 
 var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
 var px_per_frame := 0.35
 var playhead_frame := 0
+var anchor_frame := 0 ## 【m154 A2】锚点=播放起点（楔形旗——标签旗同语言）
+var head_visible := true ## 暂停=播放头移除（锚点不动）
 var sel_row := -1
 var _lane_h := 26.0
 var _head_drag := false
 var _mus_drag := -1 ## 【m152】音乐结尾拖柄（章节 ri）
+var _kf_drag := -1 ## 【m154 #10】运动关键帧菱形拖动（章节 ri；-1=无）
+var _kf_drag_name := ""
+var _kf_drag_old := -1
+var _kf_drag_tick := -1
 var _mus_hover := -1
 var _clip_drag_off := 0.0
 var snap_step := 1 ## 🧲吸附（10=对齐事件帧）
@@ -57,6 +64,10 @@ func set_rows(r: Array) -> void:
 func set_zoom(ppf: float) -> void:
 	px_per_frame = clampf(ppf, 0.08, 2.0)
 	_relayout()
+	queue_redraw()
+
+func set_anchor_frame(f: int) -> void: ## 【m154 A2】Control.set_anchor(Side,...) 基类撞名——弃用
+	anchor_frame = maxi(f, 0)
 	queue_redraw()
 
 func set_playhead(f: int) -> void:
@@ -148,6 +159,19 @@ func _draw() -> void:
 				draw_rect(Rect2(bx0, ly0 + 3, bw, _lane_h - 6), C_CHAR_BG)
 				draw_rect(Rect2(bx0, ly0 + 3, bw, _lane_h - 6), C_BORDER, false, 1.0)
 				draw_string(ThemeDB.fallback_font, Vector2(bx0 + 3, ly0 + _lane_h - 8), parts[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("e8e8e8"))
+		## 【m154 #10】运动关键帧菱形（moves——名匹配 chars 条目；独立遍历防作用域越界）
+		for segk in str(row.get("chars", "")).split(";", false):
+			var pk := segk.split(":")
+			if pk.is_empty():
+				continue
+			for mv in _moves_of(str(row.get("moves", "")), str(pk[0])):
+				var mx: float = x0 + mv * px_per_frame
+				var my := ly0 + _lane_h / 2.0
+				var hot: bool = (_kf_drag >= 0 and _kf_drag_name == str(pk[0]) and rows.find(row) == _kf_drag)
+				var mtx := (x0 + _kf_drag_tick * px_per_frame) if (hot and _kf_drag_tick >= 0) else mx
+				draw_colored_polygon(PackedVector2Array([
+					Vector2(mtx, my - 6), Vector2(mtx + 6, my), Vector2(mtx, my + 6), Vector2(mtx - 6, my)]),
+					Color("eeb30b") if hot else Color("eeb30b", 0.75))
 		## 附属弹幕片段子条（entrance_clips——块宽=片段长；拖动=锚定起始 tick）
 		var ly1 := _lane_y(1)
 		for seg in str(row.get("entrance_clips", "")).split(";", false):
@@ -202,11 +226,17 @@ func _draw() -> void:
 				var tx := x0 + tk * px_per_frame
 				_draw_pennant(Vector2(tx, ly4 + _lane_h - 4))
 				tcount += 1
-	## 播放头（红竖线+倒三角——可拖）
-	var hx := playhead_frame * px_per_frame
-	draw_line(Vector2(hx, 4), Vector2(hx, size.y), C_ACCENT, 1.5)
-	draw_colored_polygon(PackedVector2Array([Vector2(hx - 6, 4), Vector2(hx + 6, 4), Vector2(hx, 14)]), C_ACCENT)
-	draw_string(ThemeDB.fallback_font, Vector2(hx + 8, 24), str(playhead_frame), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_ACCENT)
+	## 锚点（楔形旗——播放起点·A2 作者模型）
+	var ax := anchor_frame * px_per_frame
+	draw_line(Vector2(ax, 2), Vector2(ax, size.y), Color(C_ACCENT2, 0.4), 1.0)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(ax, 2), Vector2(ax + 16, 8), Vector2(ax, 14)]), C_ACCENT2)
+	## 播放头（红竖线+倒三角——当前时刻；暂停=移除·A2）
+	if head_visible:
+		var hx := playhead_frame * px_per_frame
+		draw_line(Vector2(hx, 4), Vector2(hx, size.y), C_ACCENT, 1.5)
+		draw_colored_polygon(PackedVector2Array([Vector2(hx - 6, 4), Vector2(hx + 6, 4), Vector2(hx, 14)]), C_ACCENT)
+		draw_string(ThemeDB.fallback_font, Vector2(hx + 8, 24), str(playhead_frame), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_ACCENT)
 
 ## 标签旗楔形图章（竖杆 10px+45°三角旗 7px+底横杠）
 func _draw_pennant(p: Vector2) -> void:
@@ -226,10 +256,21 @@ func _gui_input(event: InputEvent) -> void:
 					_clip_drag_off = mb.position.x - (cr["rect"] as Rect2).position.x
 					_clip_drag_ctrl = mb.ctrl_pressed
 					return
-			## 【m150 双重定位①】顶部 ±8px 条带左键=定位播放头（点击处 tick）
+			## 【m154 A2】播放坞（顶部带）点击=锚点+播放头齐动（作者："点击时间轴的播放坞时，
+			## 同时移动锚点和播放头"）
 			if mb.position.y <= 14.0 and absf(mb.position.x - playhead_frame * px_per_frame) <= 8.0:
-				set_playhead(int(mb.position.x / px_per_frame))
+				var nf3 := maxi(int(mb.position.x / px_per_frame), 0)
+				set_anchor_frame(nf3)
+				set_playhead(nf3)
 				playhead_moved.emit(playhead_frame)
+			## 【m154 #10】运动关键帧菱形命中（拖动改 tick）
+			var kf := _hit_kf(mb.position)
+			if not kf.is_empty():
+				_kf_drag = int(kf["ri"])
+				_kf_drag_name = str(kf["name"])
+				_kf_drag_old = int(kf["tick"])
+				_kf_drag_tick = _kf_drag_old
+				return
 			## 【m152】音乐结尾拖柄命中（右缘 ±7px 且在音乐轨 lane 内）
 			var mh := _hit_mus_end(mb.position)
 			if mh >= 0:
@@ -267,6 +308,12 @@ func _gui_input(event: InputEvent) -> void:
 			_clip_drag = -1
 			_clip_drag_name = ""
 			_head_drag = false
+			if _kf_drag >= 0:
+				var nf_tick := maxi(_kf_drag_tick, 0)
+				if nf_tick != _kf_drag_old:
+					moves_moved.emit(_kf_drag, _kf_drag_name, _kf_drag_old, nf_tick)
+				_kf_drag = -1
+				_kf_drag_name = ""
 			if _mus_drag >= 0:
 				var row_m: Dictionary = rows[_mus_drag]
 				var ro_m: Dictionary = _row_offsets[_mus_drag] if _mus_drag < _row_offsets.size() else {"x0": 0.0}
@@ -289,6 +336,11 @@ func _gui_input(event: InputEvent) -> void:
 		var rbm := event as InputEventMouseButton
 		set_playhead(int(rbm.position.x / px_per_frame))
 		playhead_moved.emit(playhead_frame)
+	elif event is InputEventMouseMotion and _kf_drag >= 0:
+		var mmk := event as InputEventMouseMotion
+		var rok: Dictionary = _row_offsets[_kf_drag] if _kf_drag < _row_offsets.size() else {"x0": 0.0}
+		_kf_drag_tick = maxi(int(round((mmk.position.x - float(rok["x0"])) / px_per_frame)), 0)
+		queue_redraw()
 	elif event is InputEventMouseMotion and _mus_drag >= 0:
 		var mm2 := event as InputEventMouseMotion
 		var row_h: Dictionary = rows[_mus_drag]
@@ -300,6 +352,42 @@ func _gui_input(event: InputEvent) -> void:
 		if nf != playhead_frame:
 			set_playhead(nf)
 			playhead_moved.emit(playhead_frame)
+
+func _moves_of(cell: String, chara_name: String) -> Array:
+	## 【m154 #10】本章节 moves 中属于指定角色的关键帧 tick 列表
+	var out: Array = []
+	for seg in cell.split(";", false):
+		var s2 := seg.strip_edges()
+		var ai := s2.find("@")
+		var ci := s2.find(":")
+		if ai < 0 or ci < 0 or ci < ai:
+			continue
+		if s2.substr(0, ai).strip_edges() != chara_name:
+			continue
+		out.append(int(s2.substr(ai + 1, ci - ai - 1).strip_edges()))
+	return out
+
+func _hit_kf(p: Vector2) -> Dictionary:
+	## 菱形命中（±7px）——返回 {ri, name, tick} 或空
+	for ri in rows.size():
+		var row: Dictionary = rows[ri]
+		if ri >= _row_offsets.size():
+			continue
+		var ro: Dictionary = _row_offsets[ri]
+		var ly0 := _lane_y(0)
+		if p.y < ly0 - 8 or p.y > ly0 + _lane_h + 8:
+			continue
+		for seg in str(row.get("chars", "")).split(";", false):
+			var parts2 := seg.split(":")
+			if parts2.is_empty():
+				continue
+			var cn := str(parts2[0])
+			for mv in _moves_of(str(row.get("moves", "")), cn):
+				var mx: float = float(ro["x0"]) + mv * px_per_frame
+				var my := ly0 + _lane_h / 2.0
+				if absf(p.x - mx) <= 7.0 and absf(p.y - my) <= 9.0:
+					return {"ri": ri, "name": cn, "tick": mv}
+	return {}
 
 func _hit_mus_end(p: Vector2) -> int:
 	## 音乐条右缘 ±7px 命中（返回章节 ri；无音乐轨=-1）

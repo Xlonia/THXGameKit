@@ -17,6 +17,14 @@ var ticks := {}       ## int tick -> Array[String 事件名]（升序求值）
 ## 打包组；空=未分组）。完整"多 csv 文件+目录树"资源分组=资源管理大功能
 ## （后续版本），本字段先行占位——列表按此分组显示、CSV 第 4 列持久化
 var group := ""
+## 【m154 A1 终止符（作者批复+策划案"终止符：整个片段的结束，要不然它的长度
+## 将会顶天25.6秒"）】终止符=片段必有的标识——代替媒体规定片段时长；
+## -1=未设（回退 length_ticks 最低长度语义）
+var end_tick := -1
+
+func effective_length() -> int:
+	## 权威时长源：终止符优先（时间轴块宽/预演/帧格条统一走此）
+	return end_tick if end_tick > 0 else length_ticks
 
 ## 按 tick 升序展开为 [{tick:int, name:String}]
 ## （length_ticks=**最低长度**——只约束火力点节拍对齐，不截断事件）
@@ -79,17 +87,19 @@ static func parse_csv(text: String) -> Array:
 		cd.ticks = _parse_cell(cells[2])
 		if cells.size() >= 4:
 			cd.group = cells[3].strip_edges()
+		if cells.size() > 4 and cells[4].strip_edges() != "" and cells[4].strip_edges().is_valid_int():
+			cd.end_tick = clampi(cells[4].strip_edges().to_int(), 1, 256) ## 【m154 A1】第 5 列终止符（4 列旧文件兼容）
 		out.append(cd)
 	return out
 
 func to_csv_row() -> String:
 	## 四列：名/长度/ticks(JSON)/分组——JSON 格含逗号需引号包裹（RFC4180 双写）
 	var j := _cell_json(ticks)
-	return "%s,%d,\"%s\",%s" % [clip_name, length_ticks, j.replace("\"", "\"\""), group]
+	return "%s,%d,\"%s\",%s,%d" % [clip_name, length_ticks, j.replace("\"", "\"\""), group, end_tick]
 
 ## danmaku_clip.csv 全文（表头+逐行）——编辑器包保存/导出官方数据用
 static func save_csv(clips: Array) -> String:
-	var lines: Array[String] = ["clip_name,length,ticks,group"]
+	var lines: Array[String] = ["clip_name,length,ticks,group,end_tick"] ## 【m154 A1】5 列
 	for c in clips:
 		lines.append((c as ClipData).to_csv_row())
 	return "\n".join(lines) + "\n"
