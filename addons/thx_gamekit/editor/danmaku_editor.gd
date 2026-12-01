@@ -864,6 +864,8 @@ func _build_timeline_panel() -> Control:
 		_tl_canvas.playhead_moved.connect(_cp_refresh) ## 【m149 #4】演练画面随播放头
 	if not _tl_canvas.clip_dropped.is_connected(_tl_on_clip_dropped):
 		_tl_canvas.clip_dropped.connect(_tl_on_clip_dropped) ## 【m151 #6】素材片段拖入落轨
+	if not _tl_canvas.music_dur_written.is_connected(_tl_on_music_dur):
+		_tl_canvas.music_dur_written.connect(_tl_on_music_dur) ## 【m152】音乐结尾拖动=改播放时长
 	_tl_canvas.set_rows(_ch_rows)
 	v.add_child(_tl_canvas)
 	return v
@@ -922,6 +924,13 @@ func _chap_drop_clip(payload: Dictionary) -> void:
 	_ch_rows[ri]["entrance_clips"] = (cur + ";" if cur != "" else "") + "%s@0" % nm
 	_refresh_chap_fields()
 	_set_status("已追加片段 %s@0（章节 %s）——位置去时间轴拖动，章节页「保存」后落盘" % [nm, _ch_rows[ri].get("id", "")])
+
+func _tl_on_music_dur(ri: int, dur: int) -> void:
+	## 【m152 #6 追加】音乐条目结尾拖动=调整播放时长（章节属性 music_dur——表尾列）
+	if ri < 0 or ri >= _ch_rows.size():
+		return
+	_ch_rows[ri]["music_dur"] = str(dur)
+	_set_status("音乐播放时长已调至 %dtick（章节 %s）——章节页「保存」后落盘" % [dur, _ch_rows[ri].get("id", "")])
 
 func _tl_toggle_snap() -> void:
 	if _tl_canvas == null:
@@ -1213,7 +1222,7 @@ func _trig_del() -> void:
 ## =============================================================
 const _CH_INSP_FIELDS := ["name", "order", "loop", "goto", "skip", "select", "fix",
 	"midboss", "music_plan", "music_track", "music_start", "background",
-	"boss_data", "chars", "entrance_clips", "moves",
+	"enemypcs", "boss_data", "chars", "entrance_clips", "moves", ## 【m152 纠偏恢复】m148 误删 enemypcs——#8 原意=恶性输入框堆叠而非数据本身
 	"local_triggers", "globe_triggers"]
 var _chap_insp_pick: OptionButton = null
 
@@ -2061,18 +2070,13 @@ func _mount_ws_docks(page_key: String) -> void:
 				_ws_dock_cache["chara"] = {"right": _build_chara_inspector(),
 					"bottom": _build_dock_note("弹幕显示预览——随弹幕工作区批次接入（角色主火力挂载预览）")}
 			"danmaku":
-				## 【m132 板03 对换】底坞=参数配置面板（_tabs 成员重挂——全部
-				## 刷新逻辑引用透明）+使用者反查栏（板03 底坞条目）；右坞=色板
-				var tp := _tabs.get_parent()
-				if tp != null:
-					tp.remove_child(_tabs)
-				var brow := HBoxContainer.new()
-				brow.add_theme_constant_override("separation", 8)
-				brow.size_flags_vertical = Control.SIZE_EXPAND_FILL ## 【m151 #1】VBox 主轴 FILL≠EXPAND—— brow 只拿 min=31px（表单 28 字段全在但内容 0 高=作者"没有参数修改"真因）
-				_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
-				brow.add_child(_tabs)
-				brow.add_child(_build_event_users_panel())
+				## 【m152 主次对换（作者令）】底坞=弹幕显示预览（次位——m132 板03
+				## 对换反向）；中央=参数面板+使用者（_build_danmaku_page 已装）；右坞=色板
+				var brow := VBoxContainer.new()
+				brow.size_flags_vertical = Control.SIZE_EXPAND_FILL
+				_dm_preview_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+				brow.add_child(_dm_preview_holder)
+				brow.add_child(_shell_cls_v2.make_label("弹幕显示预览（按住 Z 发射）——拖分割条加高；参数面板在中央（主位）", true, 10))
 				_ws_dock_cache["danmaku"] = {"right": _build_palette_panel(), "bottom": brow}
 			"clip":
 				## 【m136 剪辑批】底坊=总剪辑时间轴（工具条+TimelineCanvas）；右坊=三标签
@@ -2389,6 +2393,19 @@ func _refresh_event_users(ev: DanmakuEventData) -> void:
 			_event_users_list.add_item("▸ %s（%s）" % [d["Name"], "+".join(hits)])
 	if _event_users_list.item_count == 0:
 		_event_users_list.add_item("（无——尚无角色槽位挂载此事件）")
+	if not _event_users_list.item_activated.is_connected(_on_user_jump):
+		_event_users_list.item_activated.connect(_on_user_jump) ## 【m152 重定向·口径确认】双击使用者=跳角色工作区
+	_event_users_list.tooltip_text = "双击使用者=跳转角色工作区（重定向=片段/角色绑定——自检批深化）"
+
+func _on_user_jump(idx: int) -> void:
+	## 【m152】使用者条目双击=跳角色工作区（重定向轻量——完整改绑自检批）
+	if idx < 0 or idx >= _event_users_list.item_count:
+		return
+	var txt := _event_users_list.get_item_text(idx)
+	if txt.begins_with("（"):
+		return
+	_on_ws_selected("chara")
+	_set_status("已跳转角色工作区：%s——槽位绑定在此查看/修改（重定向完整操作自检批深化）" % txt.trim_prefix("▸ "))
 
 func _palette_copy(hex: String, idx: int) -> void:
 	_palette_sel = idx
@@ -2796,15 +2813,25 @@ func _build_danmaku_page() -> HSplitContainer:
 		lbtns.add_child(b)
 	_tabs = TabContainer.new()
 	split.add_child(_tabs)
-	## 【m132 板03 预览对换】中央=弹幕显示预览（_tabs 参数面板由坞装载迁底坞
-	## ——_select 经 _append_common_preview 刷新中央预览，零逻辑重复）
+	## 【m152 主次对换（作者 1201 三轮令）】中央=参数面板（通用参数/弹幕表达/使用者
+	## ——弹幕编辑主位）；底坞=弹幕显示预览（次位，_mount_ws_docks 装载）。
+	## _select 刷新链引用透明（_tabs/_dm_preview_holder 成员不变）。
 	var mid := VBoxContainer.new()
 	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	split.add_child(mid)
+	var prow := HBoxContainer.new()
+	prow.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	prow.add_theme_constant_override("separation", 8)
+	mid.add_child(prow)
+	_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	prow.add_child(_tabs)
+	prow.add_child(_build_event_users_panel())
 	_dm_preview_holder = ScrollContainer.new()
 	_dm_preview_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_dm_preview_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	mid.add_child(_dm_preview_holder)
+	_dm_preview_holder.custom_minimum_size = Vector2(0, 140) ## 底坞 150px 内可见（VSplit 可拖高）
 	_dm_preview_wrap = VBoxContainer.new()
 	_dm_preview_holder.add_child(_dm_preview_wrap)
 	return split

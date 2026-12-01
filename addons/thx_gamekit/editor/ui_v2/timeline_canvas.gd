@@ -26,6 +26,7 @@ signal clip_moved(chapter_idx: int, clip_name: String, old_tick: int, new_tick: 
 signal clip_selected(chapter_idx: int, clip_name: String, tick: int) ## 【m147 点选】
 signal clip_copied(chapter_idx: int, clip_name: String, tick: int) ## 【m147 Ctrl 拖=复制】
 signal clip_dropped(ri: int, clip_name: String, tick_rel: int) ## 【m151 #6 素材片段拖入落轨】
+signal music_dur_written(ri: int, dur: int) ## 【m152 音乐结尾拖动=改播放时长】
 signal chapter_added() ## 【m147 ＋轨道=新建章节】
 
 var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
@@ -34,6 +35,8 @@ var playhead_frame := 0
 var sel_row := -1
 var _lane_h := 26.0
 var _head_drag := false
+var _mus_drag := -1 ## 【m152】音乐结尾拖柄（章节 ri）
+var _mus_hover := -1
 var _clip_drag_off := 0.0
 var snap_step := 1 ## 🧲吸附（10=对齐事件帧）
 var _clip_drag_ctrl := false
@@ -102,7 +105,7 @@ func _total_w() -> float:
 ## —— 泳道 y 布局（顶=刻度带）——
 func _lane_y(i: int) -> float:
 	return 20.0 + i * (_lane_h + 4.0)
-const LANES := ["角色", "片段", "背景", "触发器"] ## 【m148 验收#8】音乐轨移除（作者裁定多余——音乐走章节属性）
+const LANES := ["角色", "片段", "音乐", "背景", "触发器"] ## 【m152 纠偏恢复】m148 误删——作者原意 #8=恶性输入框堆叠而非音乐轨数据
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), C_CANVAS)
@@ -159,8 +162,30 @@ func _draw() -> void:
 			draw_rect(crect, ccol)
 			draw_rect(crect, C_BORDER, false, 1.0)
 			draw_string(ThemeDB.fallback_font, Vector2(bx + 2, ly1 + _lane_h - 8), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("e8b0b8"))
-		## 背景轨（ogv/png 章内整条）——【m148 验收#8】音乐轨已移除
-		var ly3 := _lane_y(2)
+		## 音乐轨（金条+♪名+AB 竖线）——【m152 纠偏恢复】结尾拖柄=改播放时长
+		var ly2 := _lane_y(2)
+		var mtrack := str(row.get("music_track", ""))
+		if mtrack != "":
+			var mdur_s := str(row.get("music_dur", ""))
+			var mdur := -1
+			if mdur_s != "" and mdur_s.is_valid_int():
+				mdur = mdur_s.to_int()
+			var mus_w := (x1 - x0) if mdur < 0 else maxf(mdur * px_per_frame, 12.0)
+			var mrect := Rect2(x0, ly2 + 3, mus_w, _lane_h - 6)
+			draw_rect(mrect, C_MUS_BG)
+			draw_string(ThemeDB.fallback_font, Vector2(x0 + 3, ly2 + _lane_h - 8), "♪ " + mtrack, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_ACCENT2)
+			var loop := str(row.get("music_loop", row.get("music_start", "")))
+			for p in loop.split(","):
+				var pv := p.to_float()
+				if pv > 0:
+					var lx := x0 + pv * px_per_frame
+					draw_line(Vector2(lx, ly2 + 2), Vector2(lx, ly2 + _lane_h - 2), C_ACCENT2, 1.5)
+			## 结尾拖柄（作者 1201：拖动结尾=调整播放时长）——hover/拖动中金色竖条
+			var hend := Vector2(mrect.position.x + mrect.size.x, ly2 + _lane_h / 2.0)
+			draw_line(hend + Vector2(-1, -6), hend + Vector2(-1, 6),
+				C_ACCENT2 if (_mus_drag == ri or _mus_hover == ri) else Color(C_ACCENT2, 0.55), 2.0)
+		## 背景轨（ogv/png 章内整条）
+		var ly3 := _lane_y(3)
 		var bg := str(row.get("background", ""))
 		if bg != "":
 			draw_rect(Rect2(x0, ly3 + 3, x1 - x0, _lane_h - 6), C_BG_BG)
@@ -205,6 +230,11 @@ func _gui_input(event: InputEvent) -> void:
 			if mb.position.y <= 14.0 and absf(mb.position.x - playhead_frame * px_per_frame) <= 8.0:
 				set_playhead(int(mb.position.x / px_per_frame))
 				playhead_moved.emit(playhead_frame)
+			## 【m152】音乐结尾拖柄命中（右缘 ±7px 且在音乐轨 lane 内）
+			var mh := _hit_mus_end(mb.position)
+			if mh >= 0:
+				_mus_drag = mh
+				return
 			## 播放头抓取（【m149 #5】全高竖带 ±10px——拖拽）
 			elif absf(mb.position.x - playhead_frame * px_per_frame) <= 10.0:
 				_head_drag = true
@@ -237,6 +267,12 @@ func _gui_input(event: InputEvent) -> void:
 			_clip_drag = -1
 			_clip_drag_name = ""
 			_head_drag = false
+			if _mus_drag >= 0:
+				var row_m: Dictionary = rows[_mus_drag]
+				var ro_m: Dictionary = _row_offsets[_mus_drag] if _mus_drag < _row_offsets.size() else {"x0": 0.0}
+				var dur_m := maxi(int(round((mb.position.x - float(ro_m["x0"])) / px_per_frame)), 1)
+				music_dur_written.emit(_mus_drag, dur_m)
+				_mus_drag = -1
 	elif event is InputEventMouseMotion and _clip_drag >= 0:
 		## 拖动预览：直接平移该片段矩形（松开时落定 tick）
 		for cr in _clip_rects:
@@ -253,11 +289,32 @@ func _gui_input(event: InputEvent) -> void:
 		var rbm := event as InputEventMouseButton
 		set_playhead(int(rbm.position.x / px_per_frame))
 		playhead_moved.emit(playhead_frame)
+	elif event is InputEventMouseMotion and _mus_drag >= 0:
+		var mm2 := event as InputEventMouseMotion
+		var row_h: Dictionary = rows[_mus_drag]
+		var ro_h: Dictionary = _row_offsets[_mus_drag] if _mus_drag < _row_offsets.size() else {"x0": 0.0}
+		row_h["music_dur"] = str(maxi(int(round((mm2.position.x - float(ro_h["x0"])) / px_per_frame)), 1))
+		queue_redraw()
 	elif event is InputEventMouseMotion and _head_drag:
 		var nf := int((event as InputEventMouseMotion).position.x / px_per_frame)
 		if nf != playhead_frame:
 			set_playhead(nf)
 			playhead_moved.emit(playhead_frame)
+
+func _hit_mus_end(p: Vector2) -> int:
+	## 音乐条右缘 ±7px 命中（返回章节 ri；无音乐轨=-1）
+	for i in rows.size():
+		var row: Dictionary = rows[i]
+		if str(row.get("music_track", "")) == "" or i >= _row_offsets.size():
+			continue
+		var ro: Dictionary = _row_offsets[i]
+		var mdur_s := str(row.get("music_dur", ""))
+		var mus_w: float = (float(ro["x1"]) - float(ro["x0"])) if not (mdur_s != "" and mdur_s.is_valid_int()) else maxf(mdur_s.to_int() * px_per_frame, 12.0)
+		var ex := float(ro["x0"]) + mus_w
+		var ly := _lane_y(2)
+		if absf(p.x - ex) <= 7.0 and p.y >= ly and p.y <= ly + _lane_h:
+			return i
+	return -1
 
 func _can_drop_data(pos: Vector2, data: Variant) -> bool:
 	## 【m151 #6】素材库片段素材落点（章节横带内）
