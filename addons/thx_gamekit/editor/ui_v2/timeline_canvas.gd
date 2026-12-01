@@ -25,6 +25,7 @@ signal playhead_moved(frame: int)
 signal clip_moved(chapter_idx: int, clip_name: String, old_tick: int, new_tick: int) ## 【m146 片段拖动=刚需：锚定起止时间】
 signal clip_selected(chapter_idx: int, clip_name: String, tick: int) ## 【m147 点选】
 signal clip_copied(chapter_idx: int, clip_name: String, tick: int) ## 【m147 Ctrl 拖=复制】
+signal clip_dropped(ri: int, clip_name: String, tick_rel: int) ## 【m151 #6 素材片段拖入落轨】
 signal chapter_added() ## 【m147 ＋轨道=新建章节】
 
 var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
@@ -257,3 +258,21 @@ func _gui_input(event: InputEvent) -> void:
 		if nf != playhead_frame:
 			set_playhead(nf)
 			playhead_moved.emit(playhead_frame)
+
+func _can_drop_data(pos: Vector2, data: Variant) -> bool:
+	## 【m151 #6】素材库片段素材落点（章节横带内）
+	if not (data is Dictionary) or str((data as Dictionary).get("kind", "")) != "clip":
+		return false
+	for ro in _row_offsets:
+		if pos.x >= float(ro["x0"]) and pos.x <= float(ro["x1"]):
+			return true
+	return false
+
+func _drop_data(pos: Vector2, data: Variant) -> void:
+	for ri in _row_offsets.size():
+		var ro: Dictionary = _row_offsets[ri]
+		if pos.x >= float(ro["x0"]) and pos.x <= float(ro["x1"]):
+			var tick_rel := int(round((pos.x - float(ro["x0"])) / px_per_frame))
+			clip_dropped.emit(ri, str((data as Dictionary).get("name", "")), maxi(tick_rel, 0))
+			return
+	clip_dropped.emit(-1, str((data as Dictionary).get("name", "")), 0)
