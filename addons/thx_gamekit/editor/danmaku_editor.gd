@@ -1096,6 +1096,7 @@ func _on_asset_cat_activated(idx: int) -> void:
 		_select(idx)
 	elif _asset_mode == "片段":
 		_on_ws_selected("clip")
+		_ws_pick("clip") ## 【m156 A1 根因②】素材库双击只回默认剪辑预览页——补切片段管理页
 	elif _asset_mode == "符卡":
 		_on_ws_selected("danmaku")
 		_ws_pick("spell")
@@ -3099,7 +3100,10 @@ func _asset_apply_used_marks() -> void:
 		if _asset_mode == "纹理":
 			used = used_tex.has(txt)
 		elif _asset_mode == "弹幕":
-			used = used_dm.has(str(_assets.get_item_metadata(i)))
+			## 【m156 A6 修】弹幕类别 metadata=事件 idx（非名字）——旧判定键不匹配=永不奏效
+			var mi := int(_assets.get_item_metadata(i)) if str(_assets.get_item_metadata(i)).is_valid_int() else -1
+			if mi >= 0 and mi < events.size():
+				used = used_dm.has(str(events[mi].event_name))
 		elif _asset_mode == "片段":
 			used = used_clip.has(str(_assets.get_item_metadata(i)))
 		if used:
@@ -4152,6 +4156,12 @@ func _draft_restore() -> bool:
 ## 卡死排查分工：语义链（保存/还原/切换）已探针全通；上两轮卡死=交互层
 ## ——本轮补 真窗口自动化探针（Input 注入真实点击）定位交互层。
 func _confirm_exit(mode: String) -> void:
+	## 【m155 A8 后半（作者建议）】部署环境未打开项目文件=不询问——静默保存
+	## 隶属于游戏数据的文件（官方数据：事件分表/片段/符卡）后直接执行退出动作
+	if _is_project_env() and _project_path == "":
+		_on_export_official()
+		_after_exit(mode)
+		return
 	_close_exit_panel()
 	_exit_panel = PanelContainer.new()
 	var wrap := MarginContainer.new()
@@ -6127,6 +6137,8 @@ func _build_clip_page() -> Control:
 	return split
 
 func _refresh_clip_list() -> void:
+	if _clip_list == null:
+		return ## 【m156】_clip_list 懒建防御（页签未切时静默——_refresh_list 同款）
 	if GameGlobals.editor_clips.is_empty():
 		## 【m87】部署片段先入工作集（已迁移片段在片段页可见可编辑——作者令）
 		if not THXKit.clips.is_empty():
@@ -6152,11 +6164,13 @@ func _on_clip_btn(t: String) -> void:
 			cd.clip_name = "clip_%d" % (GameGlobals.editor_clips.size() + 1)
 			GameGlobals.editor_clips.append(cd)
 			_clip_sel = GameGlobals.editor_clips.size() - 1
+			_clip_rsel = _clip_sel ## 【m156 A1 根因①】详情判 _clip_rsel——新建只设 _clip_sel=详情早退空白（"片段剪辑未出现"实锤）
 			_refresh_clip_list()
 		"删除":
 			if _clip_sel >= 0:
 				GameGlobals.editor_clips.remove_at(_clip_sel)
 				_clip_sel = -1
+				_clip_rsel = -1
 				_refresh_clip_list()
 		"保存片段(danmaku_clip.csv)":
 			## 【m155 A1】片段独立落盘（部署态=官方数据可写；编辑器态=项目内同路径语义）
