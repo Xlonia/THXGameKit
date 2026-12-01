@@ -50,6 +50,12 @@ const TYPE_TITLE := {
 	"tsel": "目标选择器", "flow": "流程",
 }
 
+func _ready() -> void:
+	## 【m149 #11 连带】min size 保底——节点图自身有真实尺寸（此前=0 高仅靠
+	## 溢出绘制可见，鼠标判定区只有工具条一条高=节点拖拽失效真根因）
+	custom_minimum_size = Vector2(380, 280)
+	clip_contents = true
+
 func _node_w(n: Dictionary) -> float:
 	return 226.0 if n["type"] == "tsel" else 263.0
 

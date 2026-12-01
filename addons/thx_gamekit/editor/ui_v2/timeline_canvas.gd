@@ -200,8 +200,8 @@ func _gui_input(event: InputEvent) -> void:
 					_clip_drag_off = mb.position.x - (cr["rect"] as Rect2).position.x
 					_clip_drag_ctrl = mb.ctrl_pressed
 					return
-			## 播放头抓取（顶部 14px 带）
-			if mb.position.y <= 14 and absf(mb.position.x - playhead_frame * px_per_frame) <= 8.0:
+			## 播放头抓取（【m149 #5】全高竖带 ±10px——原顶部 14px 带真实 GUI 几乎无法命中）
+			if absf(mb.position.x - playhead_frame * px_per_frame) <= 10.0:
 				_head_drag = true
 			else:
 				## 章块命中→选中联动

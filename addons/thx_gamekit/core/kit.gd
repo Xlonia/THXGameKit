@@ -128,6 +128,8 @@ func _ready() -> void:
 	## 编辑器环境也读（主屏 tab 须显示上次保存值）
 	_load_deployed_cfg()
 	_load_official_timelines() ## 【m90 主屏 tab 修复（作者：只有少数字幕）】
+	if not Engine.is_editor_hint():
+		scan_available_plugins() ## 【m149 #7】可用插件清单（mods manifest 声明——重启扫描）
 	## 场景树页时间轴列表在编辑器态也需要数据源（官方时间轴仅 1-2 文件，
 	## 装载代价极小——m69 的"编辑器态不重装载"门针对批量事件 IO，不涉此时）
 	## 【m92 编辑器态装载 spell/clip（作者 20261118：重启后符卡页看不到
@@ -328,13 +330,43 @@ func scan_mod_files() -> Array[String]:
 ## 二进制导出约定（README 插件集成节）：主体导出排除各插件目录、每插件单独导出。
 ## =============================================================
 var _content_plugins: Dictionary = {} ## 插件id → 内容域数组
+var _known_plugins: Dictionary = {} ## 【m149 #7】可用插件注册表（id→domains——无论启用与否都记录）
 
 func register_content_plugin(id: String, domains: Array) -> void:
 	## 【m148 验收#7】插件启用开关（项目设置→插件——cfg 关闭则不注册）
+	## 【m149 #7】注册请求=可用性证据：先入可用注册表（关闭后清单不消失）
+	_known_plugins[id] = domains
 	if scenario_cfg.get("plugin_enabled", {}).get(id, true) == false:
+		print("[THXKit] 内容域插件 %s 已在配置中关闭（不激活——可在主页/项目设置重新启用）" % id)
 		return
 	_content_plugins[id] = domains
 	print("[THXKit] 内容域注册：%s → %s" % [id, str(domains)])
+
+func known_plugin_ids() -> Array:
+	return _known_plugins.keys()
+
+func scan_available_plugins() -> void:
+	## 【m149 #7 作者令"每次重启时扫描可用与启用插件"】扫 mods/*.thx 的
+	## manifest.json plugins 声明并入可用注册表（包声明=可用证据——即使
+	## 插件主体未注册代码也能在清单中可见可启用）
+	for dir_path in MOD_DIRS:
+		var dir := DirAccess.open(dir_path)
+		if dir == null:
+			continue
+		dir.list_dir_begin()
+		var f := dir.get_next()
+		while f != "":
+			if f.ends_with(".thx"):
+				var zr := ZIPReader.new()
+				if zr.open(dir_path.path_join(f)) == OK and zr.get_files().has("manifest.json"):
+					var parsed: Variant = JSON.parse_string(zr.read_file("manifest.json").get_string_from_utf8())
+					if parsed is Dictionary:
+						for pid in (parsed as Dictionary).get("plugins", []):
+							if not _known_plugins.has(str(pid)):
+								_known_plugins[str(pid)] = (parsed as Dictionary).get("domains", {}).values()
+				zr.close()
+			f = dir.get_next()
+		dir.list_dir_end()
 
 func content_plugin_ids() -> Array:
 	return _content_plugins.keys()

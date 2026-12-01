@@ -113,6 +113,16 @@ func _ready() -> void:
 		if ContentFS.exists("gameAssetBase/spell.csv"):
 			for spm in SpellData.parse_csv(ContentFS.read_text("gameAssetBase/spell.csv")):
 				THXKit.spell_cards[spm.spell_name] = spm
+		## 【m148 验收#3】编辑器态也把部署片段/符卡并入工作集（m87 只做了
+		## 运行时态=编辑器独立进程里"已有片段找不到"真因）
+		if ContentFS.exists("gameAssetBase/danmaku_clip.csv"):
+			for cdm in ClipData.parse_csv(ContentFS.read_text("gameAssetBase/danmaku_clip.csv")):
+				if editor_clips.count(cdm) == 0 and _clip_name_free(cdm.clip_name):
+					editor_clips.append(cdm)
+		if ContentFS.exists("gameAssetBase/spell.csv"):
+			for spm in SpellData.parse_csv(ContentFS.read_text("gameAssetBase/spell.csv")):
+				if editor_spells.count(spm) == 0 and _spell_name_free(spm.spell_name):
+					editor_spells.append(spm)
 		return ## 编辑器态不构建/不覆盖（数据基址=运行时推送）
 	## 【0.0.9·宿主数据覆盖 20261111】THXGameKit 内核默认读自己 data/；
 	## THX75 的数据在 gameAssetBase——宿主 _ready 覆盖三个数据基址
@@ -195,6 +205,18 @@ func _disable_dialogic_input() -> void:
 	if inputs != null:
 		inputs.set_process_input(false)
 		inputs.set_process_unhandled_input(false)
+
+func _clip_name_free(nm: String) -> bool:
+	for c in editor_clips:
+		if c.clip_name == nm:
+			return false
+	return true
+
+func _spell_name_free(nm: String) -> bool:
+	for s in editor_spells:
+		if s.spell_name == nm:
+			return false
+	return true
 
 ## 官方事件表（编辑器“导出为官方数据”的产物）
 ## 【修复 20261020】优先读五份分表（OFFICIAL_EVENT_CSVS——导出实际写在这里），

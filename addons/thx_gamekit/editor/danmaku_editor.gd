@@ -614,7 +614,16 @@ func _open_project_settings(_id: int = 0) -> void:
 		pg.add_theme_constant_override("separation", 6)
 		pg.add_child(_shell_cls_v2.make_label("内容域插件（关闭=对应功能域不注册，重启后生效）", true, 11))
 		var cfg_en: Dictionary = THXKit.scenario_cfg.get("plugin_enabled", {})
-		for pid in THXKit.content_plugin_ids():
+		## 【m149 #7】清单=可用注册表（关闭者不消失）∪已激活（兜底旧路径）
+		var _pg_ids: Array = []
+		var _pg_seen := {}
+		for pid0 in THXKit.known_plugin_ids():
+			_pg_ids.append(str(pid0))
+			_pg_seen[str(pid0)] = true
+		for pid0 in THXKit.content_plugin_ids():
+			if not _pg_seen.has(str(pid0)):
+				_pg_ids.append(str(pid0))
+		for pid in _pg_ids:
 			var hb := HBoxContainer.new()
 			hb.add_theme_constant_override("separation", 6)
 			pg.add_child(hb)
@@ -648,6 +657,9 @@ func _proj_win_hide() -> void:
 ## =============================================================
 var _tl_canvas = null ## TimelineCanvas 实例
 var _tl_zoom := 0.35
+var _tl_playing := false ## 【m149 #4】▶ 播放=播放头逐帧推进（tick=帧 60fps）
+var _tl_loop := false ## 【m149 #4】Z 循环=到链尾回 0 续播
+var _cp_canvas = null ## clip_preview_canvas 实例（中央演练画面）
 var _clip_rsel := -1 ## 右坞选片段 idx（editor_clips）
 var _trig_sel := -1 ## 触发器标签选章节 idx（_ch_rows）
 var _clip_prop_pick: OptionButton = null
@@ -669,11 +681,7 @@ func _build_clipview_page() -> Control:
 	csb.set_border_width_all(1)
 	csb.set_corner_radius_all(4)
 	canvas.add_theme_stylebox_override("panel", csb)
-	var cl := Label.new()
-	cl.text = "章节演练预览\n（章节画面运行位——▶ 接线随剪辑批二段）"
-	cl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cl.add_theme_color_override("font_color", _shell_cls_v2.C_TEXT_DIM)
-	canvas.add_child(cl)
+	canvas.add_child(_build_preview_canvas())
 	v.add_child(canvas)
 	var zoom := HBoxContainer.new()
 	zoom.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -695,18 +703,34 @@ func _build_clipview_page() -> Control:
 	var play := HBoxContainer.new()
 	play.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_child(play)
-	for pb in [["‹", -10], ["▶", 0], ["›", 10]]:
-		var bb := Button.new()
-		bb.text = pb[0]
-		bb.focus_mode = Control.FOCUS_NONE
-		bb.pressed.connect(_tl_step.bind(pb[1]))
-		play.add_child(bb)
+	var back_b := Button.new()
+	back_b.text = "‹"
+	back_b.focus_mode = Control.FOCUS_NONE
+	back_b.pressed.connect(_tl_step.bind(-10))
+	play.add_child(back_b)
+	var play_b := Button.new()
+	play_b.text = "▶"
+	play_b.focus_mode = Control.FOCUS_NONE
+	play_b.pressed.connect(_tl_toggle_play)
+	play.add_child(play_b)
+	_tl_play_btn = play_b
+	var fwd_b := Button.new()
+	fwd_b.text = "›"
+	fwd_b.focus_mode = Control.FOCUS_NONE
+	fwd_b.pressed.connect(_tl_step.bind(10))
+	play.add_child(fwd_b)
 	var zloop := Button.new()
 	zloop.text = "Z 循环"
 	zloop.toggle_mode = true
 	zloop.focus_mode = Control.FOCUS_NONE
+	zloop.pressed.connect(func(): _tl_loop = zloop.button_pressed)
 	play.add_child(zloop)
-	var note: Label = _shell_cls_v2.make_label("播放/循环=章节演练运行接线随剪辑批二段；‹›=播放头帧步进（联动底坞时间轴）", true, 10)
+	var prev_b := Button.new()
+	prev_b.text = "预演当前片段"
+	prev_b.focus_mode = Control.FOCUS_NONE
+	prev_b.pressed.connect(_preview_active_clip)
+	play.add_child(prev_b)
+	var note: Label = _shell_cls_v2.make_label("▶=逐帧推进（tick=帧）｜拖播放头竖线定位｜预演=片段首事件弹幕浮窗（Z 发射）", true, 10)
 	v.add_child(note)
 	return cc
 
@@ -721,6 +745,91 @@ func _tl_set_zoom(ppf: float) -> void:
 func _tl_step(d: int) -> void:
 	if _tl_canvas != null:
 		_tl_canvas.set_playhead(_tl_canvas.playhead_frame + d)
+
+## —— 【m149 #4/#5】播放状态机+演练画面联动 ——
+var _tl_play_btn: Button = null
+
+func _tl_chain_max() -> int:
+	var mx := 600
+	for ch in _ch_rows:
+		for seg in str(ch.get("entrance_clips", "")).split(";", false):
+			var at := seg.find("@")
+			var nm := seg.substr(0, at) if at >= 0 else seg
+			var tk := seg.substr(at + 1).to_int() if at >= 0 else 0
+			mx = maxi(mx, tk + int(_clip_lengths_map().get(nm, 100)))
+	return mx
+
+func _tl_toggle_play() -> void:
+	_tl_playing = not _tl_playing
+	if _tl_play_btn != null:
+		_tl_play_btn.text = "⏸" if _tl_playing else "▶"
+	var st := "已暂停"
+	if _tl_playing:
+		st = "中——播放头逐帧推进"
+	var lp := ""
+	if _tl_loop:
+		lp = "｜Z 循环=开"
+	_set_status("播放%s（tick=帧 60fps%s）" % [st, lp])
+
+func _process(delta: float) -> void:
+	if _tl_playing and _tl_canvas != null:
+		var nf: int = _tl_canvas.playhead_frame + 1
+		if nf >= _tl_chain_max():
+			if _tl_loop:
+				nf = 0
+			else:
+				_tl_playing = false
+				if _tl_play_btn != null:
+					_tl_play_btn.text = "▶"
+		_tl_canvas.set_playhead(nf)
+		_tl_canvas.playhead_moved.emit(nf)
+
+func _cp_refresh() -> void:
+	if _cp_canvas != null and _tl_canvas != null:
+		_cp_canvas.set_state(_ch_rows, _tl_canvas.playhead_frame, _clip_lengths_map())
+
+func _build_preview_canvas() -> Control:
+	var cpc_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/clip_preview_canvas.gd")
+	_cp_canvas = cpc_cls.new()
+	_cp_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cp_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_cp_canvas.set_state(_ch_rows, 0, _clip_lengths_map())
+	return _cp_canvas
+
+func _preview_active_clip() -> void:
+	## 预演当前片段=播放头激活片段的首事件→弹幕预览浮窗（Z 发射）
+	if _tl_canvas == null:
+		return
+	var ph: int = _tl_canvas.playhead_frame
+	var act_nm := ""
+	for ch in _ch_rows:
+		for seg in str(ch.get("entrance_clips", "")).split(";", false):
+			var at := seg.find("@")
+			var nm := seg.substr(0, at) if at >= 0 else seg
+			var tk := seg.substr(at + 1).to_int() if at >= 0 else 0
+			if ph >= tk and ph < tk + int(_clip_lengths_map().get(nm, 100)):
+				act_nm = nm
+	if act_nm == "":
+		_set_status("预演：播放头不在任何片段上——拖播放头或点片段条")
+		return
+	var cd: Variant = null
+	for c in GameGlobals.editor_clips:
+		if str(c.clip_name) == act_nm:
+			cd = c
+			break
+	if cd == null:
+		_set_status("预演：片段 %s 不在工作集（编辑器态工作集种子见验收#3 修复）" % act_nm)
+		return
+	var ev_nm := ""
+	var evs_names: Array = cd.ticks.keys() if "ticks" in cd else []
+	if not evs_names.is_empty():
+		ev_nm = str(evs_names[0])
+	for i in events.size():
+		if events[i].event_name == ev_nm:
+			selected_idx = i
+			_open_preview_window()
+			return
+	_set_status("预演：片段 %s 的事件 %s 不在事件表" % [act_nm, ev_nm])
 
 ## —— 底坞：工具条+总剪辑时间轴 ——
 func _build_timeline_panel() -> Control:
@@ -749,6 +858,8 @@ func _build_timeline_panel() -> Control:
 	_tl_canvas.chapter_picked.connect(_tl_on_pick_chapter)
 	_tl_canvas.clip_moved.connect(_tl_on_clip_moved)
 	_tl_canvas.clip_lengths = _clip_lengths_map()
+	if not _tl_canvas.playhead_moved.is_connected(_cp_refresh):
+		_tl_canvas.playhead_moved.connect(_cp_refresh) ## 【m149 #4】演练画面随播放头
 	_tl_canvas.set_rows(_ch_rows)
 	v.add_child(_tl_canvas)
 	return v
@@ -1504,13 +1615,13 @@ func _show_main_page(key: String) -> void:
 	if key == "chapter" and _pages["chapter"].get_child_count() == 0:
 		_pages["chapter"].add_child(_build_chapter_page()) ## 【m116 章节页（0.2.0 第一批）】
 	if key == "firemap" and _pages["firemap"].get_child_count() == 0:
-		_pages["firemap"].add_child(_build_firemap_page()) ## 【m131 火力点配置图】
+		_mount_page("firemap", _build_firemap_page()) ## 【m131 火力点配置图】
 	if key == "clipview" and _pages["clipview"].get_child_count() == 0:
-		_pages["clipview"].add_child(_build_clipview_page()) ## 【m136 剪辑预览】
+		_mount_page("clipview", _build_clipview_page()) ## 【m136 剪辑预览】
 	if key == "logic" and _pages["logic"].get_child_count() == 0:
-		_pages["logic"].add_child(_build_logic_page()) ## 【m144 节点图】
+		_mount_page("logic", _build_logic_page()) ## 【m144 节点图】
 	if key == "fieldcv" and _pages["fieldcv"].get_child_count() == 0:
-		_pages["fieldcv"].add_child(_build_fieldcv_page()) ## 【m146 场地画布】
+		_mount_page("fieldcv", _build_fieldcv_page()) ## 【m146 场地画布】
 
 ## —— v2 工作区（m130 解答案§4：切换条→次级页签→现有页零丢失映射）——
 const _WS_TABS := {
@@ -1521,6 +1632,14 @@ const _WS_TABS := {
 	"field": [["fieldcv", "场地画布"], ["field", "规则表单"], ["formation", "排布"]],
 	"chapter": [["chapter", "关卡"]],
 }
+
+func _mount_page(key: String, ctrl: Control) -> void:
+	## 【m149 #2 根因修复】_pages 四页宿主=Control.new()（非容器不布局子级）
+	## ——builder 返回的 VBox/CenterContainer 无锚点=尺寸塌缩到 min（fieldcv
+	## 画布 0×0 全空白；node_graph 溢出绘制=可见但判定区一条高=拖拽失效真根因）。
+	## 满锚点挂载=子级随宿主满幅。
+	_pages[key].add_child(ctrl)
+	ctrl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 func _on_ws_selected(key: String) -> void:
 	_ws_current = key
@@ -3816,6 +3935,10 @@ func _save_package(path: String, fmt: String) -> void:
 	payload["danmaku/spell.csv"] = SpellData.save_csv(GameGlobals.editor_spells).to_utf8_buffer()
 	## 【m86 片段】danmaku_clip.csv 随包（三列——弹幕→片段→角色中段）
 	payload["danmaku_clip.csv"] = ClipData.save_csv(GameGlobals.editor_clips).to_utf8_buffer()
+	## 【m149 #7】项目文件保存自身插件信息（manifest.json——与 .thx 同构；
+	## 在 payload 内=自动进 SHA 签名链，防篡改）
+	payload["manifest.json"] = JSON.stringify({"format": 2,
+		"plugins": THXKit.scenario_cfg.get("plugin_enabled", {})}, "\t").to_utf8_buffer()
 	if THXKit.scenario_name != "":
 		var scn_path := THXKit.SCENARIO_DIR.path_join(THXKit.scenario_name + ".thxs")
 		if FileAccess.file_exists(scn_path):
@@ -3852,7 +3975,9 @@ func _save_package(path: String, fmt: String) -> void:
 	var label := {"thxp": "工程", "thx": "拓展包", "thxe": "发布包"}.get(fmt, fmt)
 	_set_status("已保存 .%s（%s·签名清单）：%s（%d事件 %d材质）" % [fmt, label, path, events.size(), GameGlobals.editor_textures.size()])
 
-func _load_package(path: String) -> bool:
+func _load_package(path: String, assume_ok: bool = false) -> bool:
+	## 【m149 #7】打开校验：包 manifest.json 声明的启用插件 vs 当前启用——
+	## 不符=自绘警告面板（仍要打开/取消）；assume_ok=警告后放行
 	## 【0.0.9·装载+完整性校验（作者 20261111）】
 	##   .thxe：**必须**带有效 manifest（不可修改）；.thx：有清单则校验，
 	##   无清单=旧包兼容装载（告警）；校验失败一律拒载（防恶意代码注入）
@@ -3877,6 +4002,20 @@ func _load_package(path: String) -> bool:
 		zr.close()
 		_set_status("拒载：发布包缺少完整性清单（manifest.txt）——%s" % path)
 		return false
+	## 【m149 #7】插件需求比对（项目文件自报 manifest.json.plugins）
+	if files.has("manifest.json") and not assume_ok:
+		var need: Variant = JSON.parse_string(zr.read_file("manifest.json").get_string_from_utf8())
+		if need is Dictionary:
+			var req: Dictionary = (need as Dictionary).get("plugins", {})
+			var missing: Array[String] = []
+			var off_ids: Dictionary = THXKit.scenario_cfg.get("plugin_enabled", {})
+			for pid in req.keys():
+				if bool(req[pid]) and off_ids.get(str(pid), true) == false:
+					missing.append(str(pid))
+			if not missing.is_empty():
+				zr.close()
+				_warn_pkg_plugins(path, missing)
+				return false
 	## 逐文件复算（有清单时）
 	if has_manifest:
 		for f in files:
@@ -3926,6 +4065,51 @@ func _load_package(path: String) -> bool:
 		_select(0)
 	_set_status("已读取：%d事件 %d材质 角色+%d 杂兵+%d" % [events.size(), imported, chara_rows, priv_rows])
 	return true
+
+func _warn_pkg_plugins(path: String, missing: Array[String]) -> void:
+	## 【m149 #7】插件不符警告（自绘树内面板——编辑器嵌窗坑同族规避）
+	var panel := PanelContainer.new()
+	panel.name = "PkgPluginWarn"
+	var wrap := MarginContainer.new()
+	for m in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		wrap.add_theme_constant_override(m, 14)
+	panel.add_child(wrap)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	wrap.add_child(box)
+	var t := Label.new()
+	t.text = "插件不匹配"
+	t.add_theme_font_size_override("font_size", 18)
+	box.add_child(t)
+	var info := Label.new()
+	info.text = "项目 %s 依赖以下已关闭的插件：\n　%s\n继续打开将缺少对应内容域功能（角色排布等）。" % [
+		path.get_file(), "\n　".join(missing)]
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.custom_minimum_size = Vector2(380, 0)
+	box.add_child(info)
+	var btns := HBoxContainer.new()
+	btns.add_theme_constant_override("separation", 10)
+	btns.alignment = BoxContainer.ALIGNMENT_END
+	box.add_child(btns)
+	var go_b := Button.new()
+	go_b.text = "仍要打开"
+	go_b.pressed.connect(_pkg_warn_go.bind(panel, path)) ## 【多语句 lambda 禁区——抽方法范式】
+	btns.add_child(go_b)
+	var no_b := Button.new()
+	no_b.text = "取消"
+	no_b.pressed.connect(_pkg_warn_no.bind(panel))
+	btns.add_child(no_b)
+	add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	panel.reset_size()
+
+func _pkg_warn_go(panel: Control, path: String) -> void:
+	panel.queue_free()
+	_load_package(path, true)
+
+func _pkg_warn_no(panel: Control) -> void:
+	panel.queue_free()
+	_set_status("已取消打开（插件不匹配）")
 
 func _import_texture(path: String) -> void:
 	var bytes := FileAccess.get_file_as_bytes(path)

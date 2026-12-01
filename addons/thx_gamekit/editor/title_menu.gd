@@ -15,6 +15,7 @@ const MENU_ITEMS := [
 	{"id": "editor", "label": "编辑器"},
 	{"id": "docs", "label": "帮助文档"},
 	{"id": "options", "label": "选项"},
+	{"id": "plugins", "label": "插件"},
 	{"id": "test", "label": "测试"},
 	{"id": "about", "label": "关于我们"},
 	{"id": "quit", "label": "退出"},
@@ -196,6 +197,8 @@ func _on_menu(id: String) -> void:
 			_open_docs()
 		"options":
 			_open_options()
+		"plugins":
+			_open_plugins() ## 【m149 #7 作者令：插件设置放打开编辑器前=主页】
 		"test":
 			_open_test()
 		"about":
@@ -281,6 +284,56 @@ func _open_options() -> void:
 	note.text = "特殊判定盒/旋转中心覆盖显示开关在编辑器菜单栏「设置」内（编辑器局部状态）。"
 	note.add_theme_font_size_override("font_size", 12)
 	box.add_child(note)
+
+func _open_plugins() -> void:
+	## 【m149 #7】主页插件面板——可用清单（代码注册+mods 扫描，关闭者不消失）
+	## ×启用开关（plugin_enabled→thx_kernel_cfg.json，重启生效）
+	var box := _open_panel("插件 —— 内容域插件启用/关闭（重启后生效）")
+	var tip := Label.new()
+	tip.text = "清单=可用插件注册表（插件主体注册请求+.thx 包 manifest 声明）——关闭的插件保留在列表中。"
+	tip.add_theme_font_size_override("font_size", 12)
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(tip)
+	var seen := {}
+	var ids: Array = []
+	for pid in THXKit.known_plugin_ids():
+		ids.append(str(pid))
+		seen[str(pid)] = true
+	for pid in THXKit.content_plugin_ids():
+		if not seen.has(str(pid)):
+			ids.append(str(pid))
+	if ids.is_empty():
+		var none := Label.new()
+		none.text = "（暂无插件——插件主体启动注册或 mods/*.thx manifest 声明后出现）"
+		none.add_theme_font_size_override("font_size", 12)
+		box.add_child(none)
+	var cfg_en: Dictionary = THXKit.scenario_cfg.get("plugin_enabled", {})
+	for pid2 in ids:
+		var domains: Array = THXKit.content_plugin_domains(pid2)
+		if domains.is_empty():
+			var kd: Variant = THXKit._known_plugins.get(pid2, [])
+			domains = kd if kd is Array else []
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		box.add_child(row)
+		var cb := CheckBox.new()
+		cb.text = pid2 + ("（内容域：%s）" % ", ".join(PackedStringArray(domains)) if not domains.is_empty() else "")
+		cb.button_pressed = bool(cfg_en.get(pid2, true))
+		cb.focus_mode = Control.FOCUS_NONE
+		cb.toggled.connect(_on_plugin_toggled.bind(pid2))
+		row.add_child(cb)
+	var note := Label.new()
+	note.text = "关闭=对应内容域不注册（运行与编辑器重启后生效）。项目文件保存自身插件需求，打开时与当前启用比对并警告。"
+	note.add_theme_font_size_override("font_size", 12)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(note)
+
+func _on_plugin_toggled(on: bool, pid: String) -> void:
+	## 抽方法范式（多语句 lambda 缩进坑）
+	var en: Dictionary = THXKit.scenario_cfg.get("plugin_enabled", {})
+	en[pid] = on
+	THXKit.scenario_cfg["plugin_enabled"] = en
+	ContentFS.write_json("gameAssetBase/thx_kernel_cfg.json", THXKit.scenario_cfg)
 
 func _content_row(kind: String, label: String) -> HBoxContainer:
 	var row := HBoxContainer.new()

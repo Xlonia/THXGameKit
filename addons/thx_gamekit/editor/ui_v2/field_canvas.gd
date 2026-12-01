@@ -24,6 +24,11 @@ var _drag_corner := -1 ## -1 无 / 0-3=四角 / 4=框体平移
 var _drag_from := Vector2.ZERO
 var _drag_box0 := ""
 
+func _ready() -> void:
+	## 【m149 #2】min size 保底——无规则也必然显示空白画布（400×400 场地框+网格）
+	custom_minimum_size = Vector2(430, 430)
+	clip_contents = true
+
 func set_rows(r: Array) -> void:
 	rows = r
 	if sel_idx >= rows.size():
@@ -164,11 +169,12 @@ func _gui_input(event: InputEvent) -> void:
 			_drag_rule = -1
 			_drag_corner = -1
 	elif event is InputEventMouseMotion and _drag_rule >= 0:
+		var mm := event as InputEventMouseMotion ## 【m149 修】mb 为 if 分支局部——此处不可见（解析炸=画布从未建成）
 		var row: Dictionary = rows[_drag_rule]
 		var parts := _drag_box0.split(",")
 		while parts.size() < 4:
 			parts.append("")
-		var dfield := (_to_field(mb.position) - _to_field(_drag_from))
+		var dfield := (_to_field(mm.position) - _to_field(_drag_from))
 		if _drag_corner == 4:
 			for axis in [0, 1]:
 				if parts[axis * 2].strip_edges() != "":
@@ -176,8 +182,8 @@ func _gui_input(event: InputEvent) -> void:
 				if parts[axis * 2 + 1].strip_edges() != "":
 					parts[axis * 2 + 1] = str(int(parts[axis * 2 + 1].to_float() + (dfield.x if axis == 0 else dfield.y)))
 		else:
-			var cx := [0, 2, 0, 2][_drag_corner]
-			var cy := [0, 0, 2, 2][_drag_corner]
+			var cx: int = [0, 2, 0, 2][_drag_corner]
+			var cy: int = [0, 0, 2, 2][_drag_corner]
 			parts[cx] = str(int(parts[cx].to_float() + dfield.x)) if parts[cx].strip_edges() != "" else parts[cx]
 			parts[cy] = str(int(parts[cy].to_float() + dfield.y)) if parts[cy].strip_edges() != "" else parts[cy]
 		var newbox := ",".join(parts)
