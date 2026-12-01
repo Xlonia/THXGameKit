@@ -28,7 +28,7 @@ const SCHEMA_COMMON := [
 	["spin_x", "旋转-运动中心X(像素,默认0)", "num"],
 	["spin_y", "旋转-运动中心Y(像素,默认0)", "num"],
 	["hitbox", "判定盒图(黑白PNG·特殊判定盒用)", "opt_tex"],
-	["color_adv", "颜色(#hex)·高级RGB", "color_adv"],
+	## 【m155 A3②】color_adv 移色板"事件颜色"节（直接在色板处配置 AB 面颜色=A5 归位）
 	["dmg", "伤害(整式)", "num_expr"],
 	## 【N/I/S 残余清除 20261112（作者）】裸本体不可再选取伤害模式——
 	## 结算=N/I/S 属自走棋插件（BattleEntity.take_hit），编辑器不再提供选取入口；
@@ -165,6 +165,22 @@ var _dm_preview_holder: ScrollContainer = null
 var _dm_preview_wrap: VBoxContainer = null
 var _palette: Array = [] ## 色板（"rrggbb" hex 列表——user://thx_gamekit/palette.json）
 var _palette_grid: GridContainer = null
+var _palette_color_box: VBoxContainer = null ## 【m155 A3②】色板内嵌颜色表单容器
+
+func _palette_color_refresh() -> void:
+	## 事件颜色（AB 面）表单——随选中事件重挂（color_adv+hue/saturation）
+	if _palette_color_box == null:
+		return
+	for c in _palette_color_box.get_children():
+		_palette_color_box.remove_child(c)
+	if selected_idx < 0 or selected_idx >= events.size():
+		var l := Label.new()
+		l.text = "（选中一个弹幕事件后在此配置 AB 面颜色）"
+		l.add_theme_font_size_override("font_size", 11)
+		_palette_color_box.add_child(l)
+		return
+	_palette_color_box.add_child(_make_form_page("事件颜色",
+		[["color_adv", "颜色(#hex)·高级RGB", "color_adv"]] + SCHEMA_COLOR, events[selected_idx]))
 var _palette_sel := -1
 var _palette_edit_idx := -1 ## -1=新建
 var _palette_popup: PopupPanel = null
@@ -775,6 +791,8 @@ func _tl_chain_max() -> int:
 func _tl_toggle_play() -> void:
 	## 【m154 A2 作者模型】空格语义：从锚点播放/暂停——暂停移除播放头（锚点不动）
 	_tl_playing = not _tl_playing
+	if _tl_canvas != null:
+		_tl_canvas.playing = _tl_playing ## 【m155 A2】镜像（拖锚点不碰播放头）
 	if _tl_playing and _tl_canvas != null:
 		_tl_canvas.head_visible = true
 		_tl_canvas.set_playhead(_tl_canvas.anchor_frame) ## 从锚点起播
@@ -873,7 +891,8 @@ func _build_timeline_panel() -> Control:
 			["⧉ 复制", _tl_tool_stub.bind("复制（Ctrl+拖片段块=复制条目）")],
 			["🗑 删除选中片段", _tl_del_sel_clip],
 			["🧲 吸附", _tl_toggle_snap],
-			["＋ 新建章节", _tl_add_chapter]]:
+			["＋ 新建章节", _tl_add_chapter],
+			["＋ 新建片段", _tl_add_clip]]:
 		var b := Button.new()
 		b.text = tn[0]
 		b.focus_mode = Control.FOCUS_NONE
@@ -1008,6 +1027,13 @@ func _tl_del_sel_clip() -> void:
 	_tl_canvas.set_rows(_ch_rows)
 	_set_status("已删片段 %s@%d（章节页「保存」后落盘）" % [nm, tk])
 
+func _tl_add_clip() -> void:
+	## 【m155 A1】新建片段直达（片段管理在第二页签=发现性真因——作者令仔细看原因）
+	_on_ws_selected("clip")
+	_ws_pick("clip") ## 片段管理页签
+	_on_clip_btn("新建")
+	_set_status("已新建片段并在片段管理页选中——帧时间轴点选 tick 安放事件，「保存片段」落盘")
+
 func _tl_add_chapter() -> void:
 	if _ch_rows.is_empty():
 		_build_field_page() if false else _build_chapter_page()
@@ -1032,6 +1058,7 @@ var _asset_mode := "纹理"
 func _asset_cat(cat: String) -> void:
 	_asset_mode = cat
 	_assets.clear()
+	call_deferred("_asset_apply_used_marks") ## 【m155 A6】列表建完后统一标记（帧末——add_item 完成后）
 	match cat:
 		"纹理":
 			_refresh_assets()
@@ -2124,7 +2151,9 @@ func _mount_ws_docks(page_key: String) -> void:
 			"danmaku":
 				## 【m154 A3】底坞=弹幕事件列表+符卡列表（中部面板下沉·m152 语义）
 				## +表达式速查框（下坞右侧·m124 批复2）；中央=参数+预览（见 _build_danmaku_page）
-				_ws_dock_cache["danmaku"] = {"right": _build_palette_panel(), "bottom": _build_dm_dock_bottom()}
+				_ws_dock_cache["danmaku"] = {"right": _build_dm_dock_right(), "bottom": _build_dm_dock_bottom()} ## 【m155 A3③】〔色板|展示〕
+				if selected_idx >= 0 and selected_idx < events.size():
+					_select(selected_idx) ## 【m155】坞懒建后展示卡/颜色节补刷（否则等下次选中）
 			"clip":
 				## 【m136 剪辑批】底坊=总剪辑时间轴（工具条+TimelineCanvas）；右坊=三标签
 				if _ch_rows.is_empty():
@@ -2249,6 +2278,14 @@ func _build_palette_panel() -> Control:
 		b.focus_mode = Control.FOCUS_NONE
 		b.pressed.connect(t[1])
 		tools.add_child(b)
+	## 【m155 A3②/A5】事件颜色（AB 面）节——直接在色板处配置（_select 动态重挂）
+	v.add_child(HSeparator.new())
+	v.add_child(_shell_cls_v2.make_label("事件颜色（AB 面·随选中事件）", false, 11))
+	var cbox := VBoxContainer.new()
+	cbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(cbox)
+	_palette_color_box = cbox
+	_palette_color_refresh()
 	## 【m135 联运（批复：色板选色=A 面）+B 面浮窗入口】
 	var link := HBoxContainer.new()
 	link.add_theme_constant_override("separation", 2)
@@ -2862,21 +2899,31 @@ func _build_danmaku_page() -> HSplitContainer:
 	_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	prow.add_child(_tabs)
-	prow.add_child(_build_event_users_panel())
-	var pvside := VBoxContainer.new()
-	pvside.custom_minimum_size = Vector2(360, 0)
-	split.add_child(pvside)
+	## 【m155 A3④】右侧使用者栏删去（重复——作者令；反查数据 _refresh_event_users 判空安全）
+	## 【m155 A3③】中央预览区移右坞〔色板|展示〕双标签页——中央=参数满幅
+	return split
+
+## —— 中央预览操作（浮窗 stage 联动——真实发射链）——
+func _build_dm_dock_right() -> Control:
+	## 【m155 A3③】右坞双标签〔色板（含事件颜色 AB 面）｜展示（材质/判定盒+操作条）〕
+	var tab := TabContainer.new()
+	tab.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var pal := _build_palette_panel()
+	pal.name = "色板"
+	tab.add_child(pal)
+	var pv := VBoxContainer.new()
+	pv.name = "展示"
+	pv.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_dm_preview_holder = ScrollContainer.new()
 	_dm_preview_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_dm_preview_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	pvside.add_child(_dm_preview_holder)
+	pv.add_child(_dm_preview_holder)
 	_dm_preview_wrap = VBoxContainer.new()
 	_dm_preview_holder.add_child(_dm_preview_wrap)
-	## 右下角操作条（批复3：播放/Z循环/切帧操作在中央预览区右下角）
 	var pvops := HBoxContainer.new()
 	pvops.alignment = BoxContainer.ALIGNMENT_END
 	pvops.add_theme_constant_override("separation", 4)
-	pvside.add_child(pvops)
+	pv.add_child(pvops)
 	var fireb := Button.new()
 	fireb.text = "▶ 发射"
 	fireb.focus_mode = Control.FOCUS_NONE
@@ -2893,31 +2940,24 @@ func _build_danmaku_page() -> HSplitContainer:
 	clrb.pressed.connect(_pv_clear)
 	pvops.add_child(clrb)
 	pvops.add_child(_shell_cls_v2.make_label("Z=按住循环发射", true, 10))
-	return split
+	tab.add_child(pv)
+	return tab
 
-## —— 中央预览操作（浮窗 stage 联动——真实发射链）——
 func _build_dm_dock_bottom() -> Control:
 	var brow := HBoxContainer.new()
 	brow.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	brow.add_theme_constant_override("separation", 10)
-	## 事件列表（中央面板下沉——_list 成员引用透明）
+	## 【m155 A3⑤】事件列表面板舍弃（素材库"弹幕"类别承担选取——多出的面板可舍弃）
+	## 事件新建/重命名/删除等入口→左坞素材库"弹幕"类别（双击跳转）+顶栏
 	var evbox := VBoxContainer.new()
 	evbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	brow.add_child(evbox)
-	evbox.add_child(_shell_cls_v2.make_label("弹幕事件（双击/点选=中央参数面板联动）", true, 10))
-	_list = ItemList.new()
-	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_list.item_selected.connect(func(i): _select(i))
-	evbox.add_child(_list)
-	var lbtns := HBoxContainer.new()
-	evbox.add_child(lbtns)
-	for t2 in ["新增", "重命名", "复制", "删除", "检查"]:
-		var b := Button.new()
-		b.text = t2
-		b.focus_mode = Control.FOCUS_NONE
-		b.pressed.connect(_on_list_btn.bind(t2))
-		lbtns.add_child(b)
+	evbox.add_child(_shell_cls_v2.make_label("事件选取走左坞素材库「弹幕」类别（双击跳转）——此处为参数与运算引入工具", true, 10))
+	var ql := Label.new()
+	ql.text = "常用变量：t=帧时刻　emit=发射帧　· 常用运算：sin/cos/abs/min/max/rnd/rnd_range/deg_to_rad"
+	ql.add_theme_font_size_override("font_size", 11)
+	ql.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	evbox.add_child(ql)
 	## 符卡列表
 	var spbox := VBoxContainer.new()
 	spbox.custom_minimum_size = Vector2(220, 0)
@@ -3027,6 +3067,46 @@ func _on_asset_selected(i: int) -> void:
 	if _asset_cap != null:
 		_asset_cap.text = "材质（纹理）— %d 项%s" % [_assets.item_count, "（空——内容库缺或未导入）" if _assets.item_count == 0 else ""]
 	_refresh_asset_users()
+
+func _asset_apply_used_marks() -> void:
+	## 【m155 A6】已引用素材标记（作者令斜体——ItemList 无斜体 API，近似=「 ✱」
+	## 暗金前色+tooltip；纹理=事件材质/判定盒引用｜弹幕=片段/角色槽引用｜片段=章节出场/角色槽引用）
+	if _assets == null:
+		return
+	var used_tex := {}
+	var used_dm := {}
+	var used_clip := {}
+	for ev in events:
+		used_tex[str(ev.texture)] = true ## 【对象 get 单参坑——属性直取】
+		used_tex[str(ev.hitbox_name)] = true
+		used_dm[str(ev.event_name)] = true
+	for c in GameGlobals.editor_clips:
+		for tk in c.ticks:
+			for nm in c.ticks[tk]:
+				used_dm[str(nm)] = true
+		used_clip[str(c.clip_name)] = true
+	for ch in _ch_rows:
+		for seg in str(ch.get("entrance_clips", "")).split(";", false):
+			used_clip[str(seg).split("@")[0].strip_edges()] = true
+	for d in CharaDB.load_all():
+		for sl in ["main_evs", "sub_evs", "rest_evs", "skill_evs", "spell_evs"]:
+			for nm in String(d.get(sl, "")).split(";", false):
+				used_clip[nm.strip_edges()] = true ## 角色槽挂片段
+	var gold := Color("c8a032")
+	for i in _assets.item_count:
+		var txt := _assets.get_item_text(i)
+		var used := false
+		if _asset_mode == "纹理":
+			used = used_tex.has(txt)
+		elif _asset_mode == "弹幕":
+			used = used_dm.has(str(_assets.get_item_metadata(i)))
+		elif _asset_mode == "片段":
+			used = used_clip.has(str(_assets.get_item_metadata(i)))
+		if used:
+			if not txt.ends_with(" ✱"):
+				_assets.set_item_text(i, txt + " ✱")
+			_assets.set_item_custom_fg_color(i, gold)
+			_assets.set_item_tooltip(i, "已被引用（✱）")
 
 func _asset_payload(idx: int) -> Dictionary:
 	## 【m151 #6】素材拖出数据（kind+name——落点按 kind 分派）
@@ -3415,6 +3495,7 @@ func _select(i: int) -> void:
 			_dm_preview_wrap.remove_child(c)
 		_append_common_preview(_dm_preview_holder, events[i])
 	_refresh_event_users(events[i]) ## 【m133】使用者反查联动
+	_palette_color_refresh() ## 【m155 A3②】色板颜色节随选中重挂
 
 func _build_tabs(ev: DanmakuEventData) -> void:
 	for c in _tabs.get_children():
@@ -3423,7 +3504,7 @@ func _build_tabs(ev: DanmakuEventData) -> void:
 	_widgets.clear()
 	## Tab1 通用（含颜色HSL——设计图 BoardBasic2：三个标签）
 	var common_page: Control = _make_form_page("通用参数", SCHEMA_COMMON + SCHEMA_COLOR, ev)
-	_append_common_preview(common_page, ev)
+	## 【m155 A3①】通用参数页判定盒-材质展示删去（与展示页重复——作者令）
 	_tabs.add_child(common_page)
 	## Tab2 弹幕表达（互斥）
 	var tag_schema: Array = SCHEMA_BY_TAG.get(ev.tag, [])
@@ -4181,6 +4262,15 @@ func _save_package(path: String, fmt: String) -> void:
 	var suffix := "." + fmt
 	if not path.ends_with(suffix):
 		path += suffix
+	## 【m155 A8】保存时同时做可行性检查（作者建议——不阻断，报告随状态栏）
+	var compile_errs := 0
+	var compile_first := ""
+	for evc in events:
+		var errs := evc.compile()
+		if not errs.is_empty():
+			compile_errs += 1
+			if compile_first == "":
+				compile_first = "%s: %s" % [evc.event_name, errs[0]]
 	## ① 内存组装载荷
 	var payload: Dictionary = {} ## 文件名 → 字节
 	for tag: String in GameGlobals.OFFICIAL_EVENT_CSVS:
@@ -4241,6 +4331,10 @@ func _save_package(path: String, fmt: String) -> void:
 	zp.close()
 	var label := {"thxp": "工程", "thx": "拓展包", "thxe": "发布包"}.get(fmt, fmt)
 	_set_status("已保存 .%s（%s·签名清单）：%s（%d事件 %d材质）" % [fmt, label, path, events.size(), GameGlobals.editor_textures.size()])
+	if compile_errs > 0:
+		_set_status("⚠ 可行性检查：%d 个事件表达式有错（首个=%s）——已保存但请修正" % [compile_errs, compile_first])
+	else:
+		_set_status("✓ 可行性检查：%d 事件全部编译通过" % events.size())
 
 func _load_package(path: String, assume_ok: bool = false) -> bool:
 	## 【m149 #7】打开校验：包 manifest.json 声明的启用插件 vs 当前启用——
@@ -6016,7 +6110,7 @@ func _build_clip_page() -> Control:
 	left.add_child(_clip_list)
 	var btns := HBoxContainer.new()
 	left.add_child(btns)
-	for t in ["新建", "删除", "预览(按住Z循环)"]:
+	for t in ["新建", "删除", "预览(按住Z循环)", "保存片段(danmaku_clip.csv)"]:
 		var b := Button.new()
 		b.text = t
 		b.pressed.connect(_on_clip_btn.bind(t))
@@ -6064,6 +6158,11 @@ func _on_clip_btn(t: String) -> void:
 				GameGlobals.editor_clips.remove_at(_clip_sel)
 				_clip_sel = -1
 				_refresh_clip_list()
+		"保存片段(danmaku_clip.csv)":
+			## 【m155 A1】片段独立落盘（部署态=官方数据可写；编辑器态=项目内同路径语义）
+			var ok2: bool = ContentFS.write_text("gameAssetBase/danmaku_clip.csv",
+				ClipData.save_csv(GameGlobals.editor_clips))
+			_set_status("片段已保存 danmaku_clip.csv：%s" % ("成功" if ok2 else "失败（只读？）"))
 		"预览(按住Z循环)":
 			## 【m87 片段预览】按住 Z 循环释放（作者原话）；复用既有浮窗
 			if _clip_sel < 0 or _clip_sel >= GameGlobals.editor_clips.size():

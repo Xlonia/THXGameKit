@@ -35,6 +35,7 @@ var px_per_frame := 0.35
 var playhead_frame := 0
 var anchor_frame := 0 ## 【m154 A2】锚点=播放起点（楔形旗——标签旗同语言）
 var head_visible := true ## 暂停=播放头移除（锚点不动）
+var playing := false ## 【m155 A2】播放中镜像（编辑器同步——拖锚点不碰播放头用）
 var sel_row := -1
 var _lane_h := 26.0
 var _head_drag := false
@@ -276,9 +277,10 @@ func _gui_input(event: InputEvent) -> void:
 			if mh >= 0:
 				_mus_drag = mh
 				return
-			## 播放头抓取（【m149 #5】全高竖带 ±10px——拖拽）
-			elif absf(mb.position.x - playhead_frame * px_per_frame) <= 10.0:
-				_head_drag = true
+			## 【m155 A2 修正】播放头不受鼠标控制（纯播放推进指示器）——锚点继承
+			## 原播放头全部鼠标交互（全高竖带拖拽=动锚点）
+			elif absf(mb.position.x - anchor_frame * px_per_frame) <= 10.0:
+				_head_drag = true ## 语义复用：拖拽中=动锚点
 			else:
 				## 章块命中→选中联动
 				for ri in _row_offsets.size():
@@ -332,10 +334,12 @@ func _gui_input(event: InputEvent) -> void:
 				break
 	elif event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT \
 			and (event as InputEventMouseButton).pressed:
-		## 【m150 双重定位②】右键剪辑区域=播放头空降（点击处 tick）
+		## 【m155 A2 修正】右键=锚点空降（播放头不受鼠标控制）
 		var rbm := event as InputEventMouseButton
-		set_playhead(int(rbm.position.x / px_per_frame))
-		playhead_moved.emit(playhead_frame)
+		set_anchor_frame(maxi(int(rbm.position.x / px_per_frame), 0))
+		if not playing:
+			set_playhead(anchor_frame)
+			playhead_moved.emit(playhead_frame)
 	elif event is InputEventMouseMotion and _kf_drag >= 0:
 		var mmk := event as InputEventMouseMotion
 		var rok: Dictionary = _row_offsets[_kf_drag] if _kf_drag < _row_offsets.size() else {"x0": 0.0}
