@@ -23,6 +23,9 @@ const C_BG_BG := Color("1e2c3d")
 signal chapter_picked(idx: int)
 signal playhead_moved(frame: int)
 signal clip_moved(chapter_idx: int, clip_name: String, old_tick: int, new_tick: int) ## 【m146 片段拖动=刚需：锚定起止时间】
+signal clip_selected(chapter_idx: int, clip_name: String, tick: int) ## 【m147 点选】
+signal clip_copied(chapter_idx: int, clip_name: String, tick: int) ## 【m147 Ctrl 拖=复制】
+signal chapter_added() ## 【m147 ＋轨道=新建章节】
 
 var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
 var px_per_frame := 0.35
@@ -31,6 +34,11 @@ var sel_row := -1
 var _lane_h := 26.0
 var _head_drag := false
 var _clip_drag_off := 0.0
+var snap_step := 1 ## 🧲吸附（10=对齐事件帧）
+var _clip_drag_ctrl := false
+var _clip_sel_ri := -1
+var _clip_sel_name := ""
+var _clip_sel_tick := -1
 var clip_lengths := {} ## 片段名→ticks（编辑器注入——块宽与拖动锚定用）
 var _clip_rects: Array = [] ## 每帧重建 [{ri,name,tick,rect}]
 var _clip_drag := -1
@@ -202,6 +210,7 @@ func _gui_input(event: InputEvent) -> void:
 					_clip_drag = cr["ri"]
 					_clip_drag_name = str(cr["name"])
 					_clip_drag_off = mb.position.x - (cr["rect"] as Rect2).position.x
+					_clip_drag_ctrl = mb.ctrl_pressed
 					return
 			## 播放头抓取（顶部 14px 带）
 			if mb.position.y <= 14 and absf(mb.position.x - playhead_frame * px_per_frame) <= 8.0:
@@ -219,10 +228,18 @@ func _gui_input(event: InputEvent) -> void:
 			if _clip_drag >= 0:
 				for cr in _clip_rects:
 					if cr["ri"] == _clip_drag and cr["name"] == _clip_drag_name:
-						var nt := int(round(((cr["rect"] as Rect2).position.x + _clip_drag_off) / px_per_frame))
+						var nt := int(round(((cr["rect"] as Rect2).position.x + _clip_drag_off) / px_per_frame / snap_step)) * snap_step
 						var x0r: float = _row_offsets[_clip_drag]["x0"]
 						var tick_rel := int(round(((cr["rect"] as Rect2).position.x - x0r) / px_per_frame))
-						clip_moved.emit(_clip_drag, _clip_drag_name, int(cr["tick"]), maxi(tick_rel, 0))
+						if _clip_drag_ctrl:
+							clip_copied.emit(_clip_drag, _clip_drag_name, maxi(tick_rel, 0))
+						elif absf(tick_rel - float(cr["tick"])) < 0.51:
+							_clip_sel_ri = _clip_drag
+							_clip_sel_name = _clip_drag_name
+							_clip_sel_tick = int(cr["tick"])
+							clip_selected.emit(_clip_drag, _clip_drag_name, int(cr["tick"]))
+						else:
+							clip_moved.emit(_clip_drag, _clip_drag_name, int(cr["tick"]), maxi(tick_rel, 0))
 						break
 			_clip_drag = -1
 			_clip_drag_name = ""

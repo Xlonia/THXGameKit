@@ -460,13 +460,20 @@ func _build_ui() -> void:
 	cat_row.add_theme_constant_override("h_separation", 2)
 	cat_row.add_theme_constant_override("v_separation", 2)
 	left.add_child(cat_row)
+	var cat_group := ButtonGroup.new()
+	var cat_first := true
 	for cat in ["纹理", "音效", "弹幕", "片段", "符卡", "角色"]:
 		var cb := Button.new()
 		cb.text = cat
 		cb.toggle_mode = true
+		cb.button_group = cat_group
 		cb.focus_mode = Control.FOCUS_NONE
 		cb.custom_minimum_size = Vector2(0, 20)
 		cb.add_theme_font_size_override("font_size", 11)
+		cb.pressed.connect(_asset_cat.bind(cat))
+		if cat_first:
+			cb.button_pressed = true
+			cat_first = false
 		cat_row.add_child(cb)
 	_asset_cap = shell_cls.make_label("材质（纹理）", true, 10)
 	left.add_child(_asset_cap)
@@ -474,7 +481,11 @@ func _build_ui() -> void:
 	_assets.custom_minimum_size = Vector2(0, 96)
 	_assets.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_assets.item_selected.connect(_on_asset_selected)
-	_assets.item_activated.connect(_on_asset_double) ## 双击=材质详情+引用反查（批复#6）
+	_assets.item_activated.connect(func(idx: int):
+		if _asset_mode == "纹理":
+			_on_asset_double(idx)
+		else:
+			_on_asset_cat_activated(idx)) ## 【m147 类别双击跳转】
 	left.add_child(_assets)
 	left.add_child(shell_cls.make_label("引用反查（选中材质→使用者）", true, 10))
 	_asset_users = ItemList.new()
@@ -697,13 +708,17 @@ func _build_timeline_panel() -> Control:
 	var tools := HBoxContainer.new()
 	tools.add_theme_constant_override("separation", 2)
 	v.add_child(tools)
-	for tname in ["✂ 切片", "⧉ 复制", "🗑 删除", "🧲 吸附", "＋ 轨道"]:
+	for tn in [["✂ 切片", _tl_tool_stub.bind("切片")],
+			["⧉ 复制", _tl_tool_stub.bind("复制（Ctrl+拖片段块=复制条目）")],
+			["🗑 删除选中片段", _tl_del_sel_clip],
+			["🧲 吸附", _tl_toggle_snap],
+			["＋ 新建章节", _tl_add_chapter]]:
 		var b := Button.new()
-		b.text = tname
+		b.text = tn[0]
 		b.focus_mode = Control.FOCUS_NONE
-		b.pressed.connect(_tl_tool_stub.bind(tname))
+		b.pressed.connect(tn[1])
 		tools.add_child(b)
-	tools.add_child(_shell_cls_v2.make_label("（片段块拖动/切片/吸附=剪辑批二段——选中与播放头已活）", true, 10))
+	tools.add_child(_shell_cls_v2.make_label("拖片段块=锚定起始 tick｜Ctrl+拖=复制｜点选+🗑=删除｜🧲=对齐事件帧", true, 10))
 	var tl_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/timeline_canvas.gd")
 	_tl_canvas = tl_cls.new()
 	_tl_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -743,6 +758,100 @@ func _tl_on_clip_moved(chapter_idx: int, clip_name: String, old_tick: int, new_t
 			_tl_canvas.set_rows(_ch_rows)
 			_set_status("片段 %s 已锚定至 tick %d（章节页「保存」后落盘）" % [clip_name, new_tick])
 			return
+
+func _tl_toggle_snap() -> void:
+	if _tl_canvas == null:
+		return
+	_tl_canvas.snap_step = 10 if _tl_canvas.snap_step == 1 else 1
+	_set_status("🧲 吸附：%s（对齐事件帧=10）" % ("开" if _tl_canvas.snap_step == 10 else "关"))
+
+func _tl_del_sel_clip() -> void:
+	if _tl_canvas == null or _tl_canvas._clip_sel_ri < 0 or _tl_canvas._clip_sel_ri >= _ch_rows.size():
+		_set_status("先点选一个片段块")
+		return
+	var ri: int = _tl_canvas._clip_sel_ri
+	var nm: String = _tl_canvas._clip_sel_name
+	var tk: int = _tl_canvas._clip_sel_tick
+	var cur: PackedStringArray = String(_ch_rows[ri].get("entrance_clips", "")).split(";", false)
+	var parts: PackedStringArray = []
+	for seg in cur:
+		var at := seg.find("@")
+		var snm := seg.substr(0, at) if at >= 0 else seg
+		var stk := seg.substr(at + 1).to_int() if at >= 0 else 0
+		if not (snm == nm and stk == tk):
+			parts.append(seg)
+	_ch_rows[ri]["entrance_clips"] = ";".join(parts)
+	_tl_canvas._clip_sel_ri = -1
+	_tl_canvas.set_rows(_ch_rows)
+	_set_status("已删片段 %s@%d（章节页「保存」后落盘）" % [nm, tk])
+
+func _tl_add_chapter() -> void:
+	if _ch_rows.is_empty():
+		_build_field_page() if false else _build_chapter_page()
+	var row := {"id": "chapter_%d" % (_ch_rows.size() + 1), "name": "新章节", "order": str(_ch_rows.size() + 1),
+		"entrance_clips": "", "local_triggers": "", "globe_triggers": "", "moves": "", "background": "",
+		"music_plan": "", "music_track": "", "music_start": "", "loop": "", "goto": "", "skip": "",
+		"select": "", "fix": "", "midboss": "", "enemypcs": "", "boss_data": ""}
+	_ch_rows.append(row)
+	if _tl_canvas != null:
+		_tl_canvas.set_rows(_ch_rows)
+	if _chap_insp_pick != null:
+		_chap_insp_pick.clear()
+		for i in _ch_rows.size():
+			_chap_insp_pick.add_item("%s（%s）" % [_ch_rows[i].get("name", ""), _ch_rows[i].get("id", "")])
+		_chap_insp_pick.select(_ch_rows.size() - 1)
+		_refresh_chap_fields()
+	_set_status("已新建章节 %s（章节页「保存」后落盘）" % row["id"])
+
+## —— 左坞素材库类别标签实装（m147：点击切换列表内容，双击跳转对应工作区）——
+var _asset_mode := "纹理"
+
+func _asset_cat(cat: String) -> void:
+	_asset_mode = cat
+	_assets.clear()
+	match cat:
+		"纹理":
+			_refresh_assets()
+			_asset_cap.text = "材质（纹理）— %d 项" % _assets.item_count
+		"弹幕":
+			for i in events.size():
+				_assets.add_item("▸ %s [%s]" % [events[i].event_name, events[i].tag])
+				_assets.set_item_metadata(_assets.item_count - 1, i)
+			_asset_cap.text = "弹幕事件— %d 项（双击跳转）" % _assets.item_count
+		"片段":
+			var seen := {}
+			for cd3 in GameGlobals.editor_clips:
+				_assets.add_item("▸ %s（%dtick）" % [cd3.clip_name, cd3.length_ticks])
+				seen[cd3.clip_name] = true
+			for k in THXKit.clips:
+				if not seen.has(str(k)):
+					_assets.add_item("▸ %s（%dtick）" % [str(k), THXKit.clips[k].length_ticks])
+			_asset_cap.text = "片敠3— %d 项（双击跳转片段管理）" % _assets.item_count
+		"符卡":
+			for k in THXKit.spell_cards:
+				_assets.add_item("▸ %s" % str(k))
+			_asset_cap.text = "符卡— %d 项（双击跳转符卡页）" % _assets.item_count
+		"角色":
+			for d in CharaDB.load_all():
+				_assets.add_item("▸ %s  %s" % [d["Name"], d["NameZH"]])
+				_assets.set_item_metadata(_assets.item_count - 1, d["Name"])
+			_asset_cap.text = "角色— %d 项（双击跳转角色工作区）" % _assets.item_count
+		_:
+			_asset_cap.text = "音效—（空——内容库未提供音效库）"
+
+func _on_asset_cat_activated(idx: int) -> void:
+	if _asset_mode == "弹幕" and idx < events.size():
+		_on_ws_selected("danmaku")
+		_select(idx)
+	elif _asset_mode == "片段":
+		_on_ws_selected("clip")
+	elif _asset_mode == "符卡":
+		_on_ws_selected("danmaku")
+		_ws_pick("spell")
+	elif _asset_mode == "角色":
+		if idx < _assets.item_count:
+			_select_chara(str(_assets.get_item_metadata(idx)).split("  ")[0])
+			_on_ws_selected("chara")
 
 func _tl_tool_stub(tname: String) -> void:
 	_set_status("【%s】随剪辑批二段接线（当前选中与播放头已可用）" % tname)
