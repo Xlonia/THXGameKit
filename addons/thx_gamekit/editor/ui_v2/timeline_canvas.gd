@@ -28,6 +28,9 @@ signal clip_copied(chapter_idx: int, clip_name: String, tick: int) ## 【m147 Ct
 signal clip_dropped(ri: int, clip_name: String, tick_rel: int) ## 【m151 #6 素材片段拖入落轨】
 signal music_dur_written(ri: int, dur: int) ## 【m152 音乐结尾拖动=改播放时长】
 signal moves_moved(ri: int, mv_name: String, old_tick: int, new_tick: int) ## 【m154 #10 关键帧拖动】
+var _drop_hover := Vector2.ZERO ## 【m157 拖放落点实时预览（作者"可视化冲突"正解）】
+var _drop_active := false
+var _drop_ri := -1
 signal chapter_added() ## 【m147 ＋轨道=新建章节】
 
 var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
@@ -408,16 +411,33 @@ func _hit_mus_end(p: Vector2) -> int:
 			return i
 	return -1
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_MOUSE_EXIT and _drop_active:
+		_drop_active = false
+		queue_redraw() ## 【m157】拖出清除落点预览
+
 func _can_drop_data(pos: Vector2, data: Variant) -> bool:
-	## 【m151 #6】素材库片段素材落点（章节横带内）
+	## 【m151 #6】素材库片段素材落点（章节横带内）——【m157】记录悬停=落点实时预览
 	if not (data is Dictionary) or str((data as Dictionary).get("kind", "")) != "clip":
+		_drop_active = false
+		queue_redraw()
 		return false
+	_drop_hover = pos
+	_drop_active = true
+	_drop_ri = -1
+	for ri in _row_offsets.size():
+		var ro0: Dictionary = _row_offsets[ri]
+		if pos.x >= float(ro0["x0"]) and pos.x <= float(ro0["x1"]):
+			_drop_ri = ri
+	queue_redraw()
 	for ro in _row_offsets:
 		if pos.x >= float(ro["x0"]) and pos.x <= float(ro["x1"]):
 			return true
 	return false
 
 func _drop_data(pos: Vector2, data: Variant) -> void:
+	_drop_active = false
+	queue_redraw() ## 【m157】落定清除落点预览
 	for ri in _row_offsets.size():
 		var ro: Dictionary = _row_offsets[ri]
 		if pos.x >= float(ro["x0"]) and pos.x <= float(ro["x1"]):
