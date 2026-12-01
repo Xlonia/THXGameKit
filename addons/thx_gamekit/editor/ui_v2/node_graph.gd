@@ -30,6 +30,12 @@ var _drag_node := "" ## 拖动中的节点 id
 var _drag_off := Vector2.ZERO
 var _link_from := "" ## 拉线中的源节点 id（右端口）
 var _link_pos := Vector2.ZERO
+var _rewire := {} ## 【m150】抓线重连：{"to_id","pi","old_from"}（目标端固定拖源端）
+var _rewire_pos := Vector2.ZERO
+var _cut_active := false ## 【m150】右键切断手势进行中
+var _cut_moved := false
+var _cut_from := Vector2.ZERO
+var _cut_last := Vector2.ZERO
 
 const TYPE_COLOR := {
 	"trig": Color("c887ff"), "prop": Color("3bc5ff"),
@@ -100,6 +106,54 @@ func get_node_by_id(id: String) -> Dictionary:
 		if n["id"] == id:
 			return n
 	return {}
+
+## —— 【m150】连线三操作辅助（切断手势/抓线重连）——
+func _link_pts(a: Vector2, b: Vector2) -> PackedVector2Array:
+	var midx := (a.x + b.x) / 2.0
+	return PackedVector2Array([a, Vector2(midx, a.y), Vector2(midx, b.y), b])
+
+func _seg_dist(p: Vector2, s0: Vector2, s1: Vector2) -> float:
+	return p.distance_to(Geometry2D.get_closest_point_to_segment(p, s0, s1))
+
+func _line_at(p: Vector2) -> Dictionary:
+	## p ±5px 内的连线（作者令：防点不到）——线=conn 参数 from→源右端口的八字折线
+	for n in nodes:
+		for pi in n["params"].size():
+			var prm: Dictionary = n["params"][pi]
+			if prm["kind"] != "conn" or str(prm.get("from", "")) == "":
+				continue
+			var src := get_node_by_id(str(prm["from"]))
+			if src.is_empty():
+				continue
+			var pts := _link_pts(_port_out(src), _port_in(n, pi))
+			for si in pts.size() - 1:
+				if _seg_dist(p, pts[si], pts[si + 1]) <= 5.0:
+					return {"to_id": str(n["id"]), "pi": pi, "old_from": str(prm["from"])}
+	return {}
+
+func unlink(to_id: String, pi: int) -> void:
+	var n := get_node_by_id(to_id)
+	if n.is_empty() or pi >= n["params"].size():
+		return
+	n["params"][pi]["from"] = ""
+	queue_redraw()
+
+func _cut_segment(p0: Vector2, p1: Vector2) -> void:
+	## 右键手势：与手势段 [p0,p1] 相交的连线全部切断
+	for n in nodes:
+		for pi in n["params"].size():
+			var prm: Dictionary = n["params"][pi]
+			if prm["kind"] != "conn" or str(prm.get("from", "")) == "":
+				continue
+			var src := get_node_by_id(str(prm["from"]))
+			if src.is_empty():
+				continue
+			var pts := _link_pts(_port_out(src), _port_in(n, pi))
+			for si in pts.size() - 1:
+				if Geometry2D.segment_intersects_segment(p0, p1, pts[si], pts[si + 1]) != null:
+					prm["from"] = ""
+					break
+	queue_redraw()
 
 ## 形状兼容：同名可连；任一为 any(X) 可连——X 侧连接后改为目标形状并标红
 func _shape_ok(a: String, b: String) -> bool:
@@ -195,6 +249,12 @@ func _draw() -> void:
 		var src2 := get_node_by_id(_link_from)
 		if not src2.is_empty():
 			_draw_link(_port_out(src2), _link_pos, true)
+	if _rewire.size() > 0:
+		var tgt := get_node_by_id(str(_rewire["to_id"]))
+		if not tgt.is_empty():
+			_draw_link(_rewire_pos, _port_in(tgt, int(_rewire["pi"])), true) ## 抓线重连预览
+	if _cut_active:
+		draw_line(_cut_from, _cut_last, C_ACCENT, 1.2) ## 切断手势轨迹
 	## 节点
 	for n in nodes:
 		_draw_node(n)
@@ -293,6 +353,22 @@ func _gui_input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if mb.pressed:
 			var hitn := _hit_node(mb.position)
+			## 右端口按下=开始拉线（优先）
+			if not hitn.is_empty() and mb.position.distance_to(_port_out(hitn)) <= 8.0:
+				sel_id = str(hitn["id"])
+				_link_from = sel_id
+				_link_pos = mb.position
+				_drag_node = ""
+				queue_redraw()
+				selection_changed.emit(get_node_by_id(sel_id))
+				return
+			## 【m150】已有线 ±5px 命中=抓线重连（目标端固定拖源端）
+			var lw := _line_at(mb.position)
+			if not lw.is_empty():
+				_rewire = lw
+				_rewire_pos = mb.position
+				queue_redraw()
+				return
 			if hitn.is_empty():
 				sel_id = ""
 				queue_redraw()
@@ -301,11 +377,6 @@ func _gui_input(event: InputEvent) -> void:
 			sel_id = str(hitn["id"])
 			_drag_node = sel_id
 			_drag_off = mb.position - hitn["pos"]
-			## 右端口按下=开始拉线
-			if mb.position.distance_to(_port_out(hitn)) <= 8.0:
-				_link_from = sel_id
-				_link_pos = mb.position
-				_drag_node = ""
 			queue_redraw()
 			selection_changed.emit(get_node_by_id(sel_id))
 		else:
@@ -319,18 +390,53 @@ func _gui_input(event: InputEvent) -> void:
 						if p["kind"] == "conn" and mb.position.distance_to(_port_in(n, pi)) <= 10.0:
 							try_connect(_link_from, str(n["id"]), pi)
 				_link_from = ""
+			elif _rewire.size() > 0:
+				## 【m150】重连落定：命中右端口=新源（try_connect 形状校验——失败自动
+				## 保留原线）；命中空白=断开（作者令：重连/断开两种落定）
+				var done := false
+				for n2 in nodes:
+					if str(n2["id"]) == str(_rewire["to_id"]):
+						continue
+					if mb.position.distance_to(_port_out(n2)) <= 8.0:
+						if try_connect(str(n2["id"]), str(_rewire["to_id"]), int(_rewire["pi"])):
+							done = true
+						break
+				if not done:
+					unlink(str(_rewire["to_id"]), int(_rewire["pi"]))
+				_rewire = {}
 			_drag_node = ""
 			queue_redraw()
+	elif event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
+		## 【m150 作者令】右键绘制切断连线手势；直接点击线 ±5px 也断
+		var rb := event as InputEventMouseButton
+		if rb.pressed:
+			_cut_active = true
+			_cut_moved = false
+			_cut_from = rb.position
+			_cut_last = rb.position
+			var lw2 := _line_at(rb.position)
+			if not lw2.is_empty():
+				unlink(str(lw2["to_id"]), int(lw2["pi"]))
+		else:
+			_cut_active = false
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
 		if _link_from != "":
 			_link_pos = mm.position
+			queue_redraw()
+		elif _rewire.size() > 0:
+			_rewire_pos = mm.position
 			queue_redraw()
 		elif _drag_node != "":
 			var n := get_node_by_id(_drag_node)
 			if not n.is_empty():
 				n["pos"] = mm.position - _drag_off
 				queue_redraw()
+		elif _cut_active:
+			_cut_segment(_cut_last, mm.position) ## 手势段段相交检测
+			_cut_last = mm.position
+			if _cut_last.distance_to(_cut_from) > 6.0:
+				_cut_moved = true
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_MOUSE_EXIT and _drag_node != "":

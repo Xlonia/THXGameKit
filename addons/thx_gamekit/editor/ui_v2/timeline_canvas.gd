@@ -200,8 +200,12 @@ func _gui_input(event: InputEvent) -> void:
 					_clip_drag_off = mb.position.x - (cr["rect"] as Rect2).position.x
 					_clip_drag_ctrl = mb.ctrl_pressed
 					return
-			## 播放头抓取（【m149 #5】全高竖带 ±10px——原顶部 14px 带真实 GUI 几乎无法命中）
-			if absf(mb.position.x - playhead_frame * px_per_frame) <= 10.0:
+			## 【m150 双重定位①】顶部 ±8px 条带左键=定位播放头（点击处 tick）
+			if mb.position.y <= 14.0 and absf(mb.position.x - playhead_frame * px_per_frame) <= 8.0:
+				set_playhead(int(mb.position.x / px_per_frame))
+				playhead_moved.emit(playhead_frame)
+			## 播放头抓取（【m149 #5】全高竖带 ±10px——拖拽）
+			elif absf(mb.position.x - playhead_frame * px_per_frame) <= 10.0:
 				_head_drag = true
 			else:
 				## 章块命中→选中联动
@@ -242,6 +246,12 @@ func _gui_input(event: InputEvent) -> void:
 				cr["rect"] = r
 				queue_redraw()
 				break
+	elif event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT \
+			and (event as InputEventMouseButton).pressed:
+		## 【m150 双重定位②】右键剪辑区域=播放头空降（点击处 tick）
+		var rbm := event as InputEventMouseButton
+		set_playhead(int(rbm.position.x / px_per_frame))
+		playhead_moved.emit(playhead_frame)
 	elif event is InputEventMouseMotion and _head_drag:
 		var nf := int((event as InputEventMouseMotion).position.x / px_per_frame)
 		if nf != playhead_frame:
