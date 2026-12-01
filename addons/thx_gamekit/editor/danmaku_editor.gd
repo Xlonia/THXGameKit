@@ -608,6 +608,28 @@ func _open_project_settings(_id: int = 0) -> void:
 		var pb := _build_probe_page()
 		pb.name = "探针"
 		_proj_tabs.add_child(pb)
+		## 【m148 验收#7】插件启用/关闭分区（内容域插件列表——keshinozo 等）
+		var pg := VBoxContainer.new()
+		pg.name = "插件"
+		pg.add_theme_constant_override("separation", 6)
+		pg.add_child(_shell_cls_v2.make_label("内容域插件（关闭=对应功能域不注册，重启后生效）", true, 11))
+		var cfg_en: Dictionary = THXKit.scenario_cfg.get("plugin_enabled", {})
+		for pid in THXKit.content_plugin_ids():
+			var hb := HBoxContainer.new()
+			hb.add_theme_constant_override("separation", 6)
+			pg.add_child(hb)
+			var cb := CheckBox.new()
+			cb.text = str(pid)
+			cb.button_pressed = bool(cfg_en.get(str(pid), true))
+			var pidc: String = str(pid)
+			cb.toggled.connect(func(on: bool):
+				var en: Dictionary = THXKit.scenario_cfg.get("plugin_enabled", {})
+				en[pidc] = on
+				THXKit.scenario_cfg["plugin_enabled"] = en
+				ContentFS.write_json("gameAssetBase/thx_kernel_cfg.json", THXKit.scenario_cfg)
+				_set_status("插件 %s=%s（重启后生效）" % [pidc, "开" if on else "关"]))
+			hb.add_child(cb)
+		_proj_tabs.add_child(pg)
 		_proj_win.close_requested.connect(_proj_win_hide)
 		add_child(_proj_win) ## 嵌入式子窗口挂编辑器（随场景释放——空转教训范式）
 	else:
@@ -1048,7 +1070,7 @@ func _trig_del() -> void:
 ## =============================================================
 const _CH_INSP_FIELDS := ["name", "order", "loop", "goto", "skip", "select", "fix",
 	"midboss", "music_plan", "music_track", "music_start", "background",
-	"enemypcs", "boss_data", "chars", "entrance_clips", "moves",
+	"boss_data", "chars", "entrance_clips", "moves",
 	"local_triggers", "globe_triggers"]
 var _chap_insp_pick: OptionButton = null
 
@@ -1152,9 +1174,30 @@ func _build_fieldcv_page() -> Control:
 	_fc.set_rows(_fr_rows)
 	_fc.rule_picked.connect(_fc_on_pick)
 	_fc.box_written.connect(_fc_on_box)
+	var ftools := HBoxContainer.new()
+	ftools.add_theme_constant_override("separation", 2)
+	v.add_child(ftools)
+	var newr := Button.new()
+	newr.text = "＋ 新建规则"
+	newr.focus_mode = Control.FOCUS_NONE
+	newr.pressed.connect(_fc_add_rule)
+	ftools.add_child(newr)
+	ftools.add_child(_shell_cls_v2.make_label("点选规则框→右坞编辑字段｜拖框体/角柄=改范围", true, 10))
+	_fc.box_written.connect(_fc_on_box)
 	v.add_child(_fc)
 	v.add_child(_shell_cls_v2.make_label("场地 400×400（与战场同坐标）——框线拖拽编辑范围，保存走规则表单页", true, 10))
 	return v
+
+func _fc_add_rule() -> void:
+	_fr_rows.append({"id": "rule_%d" % (_fr_rows.size() + 1), "tag": "新规则",
+		"chara": "1", "danmaku": "0", "box": "50,50,200,200",
+		"sattle": "", "mutual": "", "require": "", "multi": "", "overwrite": ""})
+	_fc_sel = _fr_rows.size() - 1
+	if _fc != null:
+		_fc.set_rows(_fr_rows)
+		_fc.select(_fc_sel)
+	_refresh_fc_fields()
+	_set_status("已新建规则——规则表单页「保存」后落盘")
 
 func _fc_on_pick(idx: int) -> void:
 	_fc_sel = idx

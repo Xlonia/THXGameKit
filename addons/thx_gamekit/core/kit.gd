@@ -330,6 +330,9 @@ func scan_mod_files() -> Array[String]:
 var _content_plugins: Dictionary = {} ## 插件id → 内容域数组
 
 func register_content_plugin(id: String, domains: Array) -> void:
+	## 【m148 验收#7】插件启用开关（项目设置→插件——cfg 关闭则不注册）
+	if scenario_cfg.get("plugin_enabled", {}).get(id, true) == false:
+		return
 	_content_plugins[id] = domains
 	print("[THXKit] 内容域注册：%s → %s" % [id, str(domains)])
 

@@ -101,7 +101,7 @@ func _total_w() -> float:
 ## —— 泳道 y 布局（顶=刻度带）——
 func _lane_y(i: int) -> float:
 	return 20.0 + i * (_lane_h + 4.0)
-const LANES := ["角色", "片段", "音乐", "背景", "触发器"]
+const LANES := ["角色", "片段", "背景", "触发器"] ## 【m148 验收#8】音乐轨移除（作者裁定多余——音乐走章节属性）
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), C_CANVAS)
@@ -158,20 +158,8 @@ func _draw() -> void:
 			draw_rect(crect, ccol)
 			draw_rect(crect, C_BORDER, false, 1.0)
 			draw_string(ThemeDB.fallback_font, Vector2(bx + 2, ly1 + _lane_h - 8), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("e8b0b8"))
-		## 音乐轨（金条全章+A,B 拖柄竖线）
-		var ly2 := _lane_y(2)
-		var mtrack := str(row.get("music_track", ""))
-		if mtrack != "":
-			draw_rect(Rect2(x0, ly2 + 3, x1 - x0, _lane_h - 6), C_MUS_BG)
-			draw_string(ThemeDB.fallback_font, Vector2(x0 + 3, ly2 + _lane_h - 8), "♪ " + mtrack, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_ACCENT2)
-			var loop := str(row.get("music_loop", row.get("music_start", "")))
-			for p in loop.split(","):
-				var pv := p.to_float()
-				if pv > 0:
-					var lx := x0 + pv * px_per_frame
-					draw_line(Vector2(lx, ly2 + 2), Vector2(lx, ly2 + _lane_h - 2), C_ACCENT2, 1.5)
-		## 背景轨（ogv/png 章内整条）
-		var ly3 := _lane_y(3)
+		## 背景轨（ogv/png 章内整条）——【m148 验收#8】音乐轨已移除
+		var ly3 := _lane_y(2)
 		var bg := str(row.get("background", ""))
 		if bg != "":
 			draw_rect(Rect2(x0, ly3 + 3, x1 - x0, _lane_h - 6), C_BG_BG)
