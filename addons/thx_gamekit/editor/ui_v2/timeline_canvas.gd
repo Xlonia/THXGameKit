@@ -104,7 +104,7 @@ func _est_dur(row: Dictionary) -> int:
 func _relayout() -> void:
 	_row_offsets.clear()
 	_clip_rects.clear()
-	var x := 0.0
+	var x := 26.0 ## 【m162④ 作者令】起点留空——0 帧刻度文字不再与章块重叠
 	for row in rows:
 		var dur := _est_dur(row)
 		var w := dur * px_per_frame
@@ -249,6 +249,16 @@ func _draw_pennant(p: Vector2) -> void:
 	draw_colored_polygon(PackedVector2Array([Vector2(p.x, p.y - _lane_h + 6), Vector2(p.x + 7, p.y - _lane_h + 9), Vector2(p.x, p.y - _lane_h + 12)]), C_TRIG)
 
 func _gui_input(event: InputEvent) -> void:
+	## 【m162⑤】Ctrl+滚轮=缩放｜无 Ctrl 滚轮=播放头 ±10 帧滚读
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var wb0 := event as InputEventMouseButton
+		if wb0.pressed:
+			if Input.is_key_pressed(KEY_CTRL):
+				set_zoom(px_per_frame * (1.15 if wb0.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15))
+			else:
+				set_playhead(maxi(playhead_frame + (-10 if wb0.button_index == MOUSE_BUTTON_WHEEL_UP else 10), 0))
+				playhead_moved.emit(playhead_frame)
+		return
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
 		if mb.pressed:
@@ -295,21 +305,21 @@ func _gui_input(event: InputEvent) -> void:
 						break
 		else:
 			if _clip_drag >= 0:
+				## 【m162⑥】实时写回已随 motion 发出——release 只处理 Ctrl 复制/点选
+				var did := false
 				for cr in _clip_rects:
 					if cr["ri"] == _clip_drag and cr["name"] == _clip_drag_name:
-						var nt := int(round(((cr["rect"] as Rect2).position.x + _clip_drag_off) / px_per_frame / snap_step)) * snap_step
-						var x0r: float = _row_offsets[_clip_drag]["x0"]
-						var tick_rel := int(round(((cr["rect"] as Rect2).position.x - x0r) / px_per_frame))
-						if _clip_drag_ctrl:
-							clip_copied.emit(_clip_drag, _clip_drag_name, maxi(tick_rel, 0))
-						elif absf(tick_rel - float(cr["tick"])) < 0.51:
+						var tick_rel2 := int(round(((cr["rect"] as Rect2).position.x - _row_offsets[_clip_drag]["x0"]) / px_per_frame))
+						if absf(float(tick_rel2) - float(cr["tick"])) < 0.51:
 							_clip_sel_ri = _clip_drag
 							_clip_sel_name = _clip_drag_name
 							_clip_sel_tick = int(cr["tick"])
 							clip_selected.emit(_clip_drag, _clip_drag_name, int(cr["tick"]))
-						else:
-							clip_moved.emit(_clip_drag, _clip_drag_name, int(cr["tick"]), maxi(tick_rel, 0))
+							did = true
 						break
+				if _clip_drag_ctrl and not did:
+					var x0c: float = _row_offsets[_clip_drag]["x0"] if _clip_drag < _row_offsets.size() else 0.0
+					clip_copied.emit(_clip_drag, _clip_drag_name, maxi(int(round(((0.0) * 0 + (_clip_rects[0]["rect"] as Rect2).position.x - x0c) / px_per_frame)), 0)) if not _clip_rects.is_empty() else null
 			_clip_drag = -1
 			_clip_drag_name = ""
 			_head_drag = false
@@ -326,15 +336,22 @@ func _gui_input(event: InputEvent) -> void:
 				music_dur_written.emit(_mus_drag, dur_m)
 				_mus_drag = -1
 	elif event is InputEventMouseMotion and _clip_drag >= 0:
-		## 拖动预览：直接平移该片段矩形（松开时落定 tick）
+		## 【m162⑥ 作者令】拖动实时渲染+实时修改播放时间（不再松开才落定）
+		## +5 像素网格吸附（作者令）
+		var mm6 := event as InputEventMouseMotion
+		var snapped_x: float = round((mm6.position.x - float(_clip_drag_off)) / 5.0) * 5.0
+		var old_tick := -1
 		for cr in _clip_rects:
 			if cr["ri"] == _clip_drag and cr["name"] == _clip_drag_name:
 				var r: Rect2 = cr["rect"]
-				var dx := (event as InputEventMouseMotion).position.x - _clip_drag_off - r.position.x
-				r.position.x += dx
+				r.position.x = snapped_x
 				cr["rect"] = r
-				queue_redraw()
+				old_tick = int(cr["tick"])
 				break
+		var x0r: float = _row_offsets[_clip_drag]["x0"] if _clip_drag < _row_offsets.size() else 0.0
+		var nt := maxi(int(round((snapped_x - x0r) / px_per_frame)), 0)
+		if nt != old_tick:
+			clip_moved.emit(_clip_drag, _clip_drag_name, old_tick, nt) ## 实时写回（编辑器 set_rows 同帧重算）
 	elif event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT \
 			and (event as InputEventMouseButton).pressed:
 		## 【m155 A2 修正】右键=锚点空降（播放头不受鼠标控制）

@@ -932,7 +932,8 @@ func _build_timeline_panel() -> Control:
 			["🗑 删除选中片段", _tl_del_sel_clip],
 			["🧲 吸附", _tl_toggle_snap],
 			["＋ 新建章节", _tl_add_chapter],
-			["＋ 新建片段", _tl_add_clip]]:
+			["＋ 新建片段", _tl_add_clip],
+			["－", _tl_zoom_out], ["100%", _tl_zoom_reset], ["＋", _tl_zoom_in]]:
 		var b := Button.new()
 		b.text = tn[0]
 		b.focus_mode = Control.FOCUS_NONE
@@ -1067,6 +1068,15 @@ func _tl_del_sel_clip() -> void:
 	_tl_canvas.set_rows(_ch_rows)
 	_set_status("已删片段 %s@%d（章节页「保存」后落盘）" % [nm, tk])
 
+func _tl_zoom_out() -> void:
+	_tl_set_zoom(_tl_zoom / 1.2)
+
+func _tl_zoom_reset() -> void:
+	_tl_set_zoom(0.35)
+
+func _tl_zoom_in() -> void:
+	_tl_set_zoom(_tl_zoom * 1.2)
+
 func _tl_add_clip() -> void:
 	## 【m155 A1】新建片段直达（片段管理在第二页签=发现性真因——作者令仔细看原因）
 	_on_ws_selected("clip")
@@ -1117,6 +1127,7 @@ func _asset_cat(cat: String) -> void:
 			for k in THXKit.clips:
 				if not seen.has(str(k)):
 					_assets.add_item("▸ %s（%dtick）" % [str(k), THXKit.clips[k].length_ticks])
+					_assets.set_item_metadata(_assets.item_count - 1, str(k)) ## 【m162②】兜底循环漏 metadata=拖入 null 实锤
 			_asset_cap.text = "片敠3— %d 项（双击跳转片段管理）" % _assets.item_count
 		"符卡":
 			for k in THXKit.spell_cards:
@@ -2948,6 +2959,12 @@ func _build_chapter_page() -> ScrollContainer:
 				_ch_rows[idx]["chars"] = (e_chars as LineEdit).text.strip_edges()
 				_ch_rows[idx]["local_triggers"] = (e_loc as LineEdit).text.strip_edges()
 				_ch_rows[idx]["globe_triggers"] = (e_glb as LineEdit).text.strip_edges()
+		## 【m162 A9 分流（作者定稿）】模块归属：章节链=关卡数据→不写官方基线
+		## （写工程/发布包落盘）；=游戏数据→照旧基线
+		var mo_ch: int = int(THXKit.scenario_cfg.get("module_owner", {}).get("章节链", 1))
+		if mo_ch == 1:
+			status.text = "章节链已按归属〔关卡数据〕跳过官方基线——请通过保存工程(.thxp)/发布包落盘（工作集保留）"
+			return
 		var err: String = ChapterData.save_csv_rows(_ch_rows, THXKit.kpath("res://addons/thx_gamekit/data/chapters.csv"))
 		if err == "":
 			ChapterData.clear()
@@ -3036,6 +3053,20 @@ const _PARAM_DOCS := {
 	"hue": "色相偏移（-256~256，相对 color 的偏移量）",
 	"saturation": "饱和度（0~256 浮点，支持表达式）",
 	"alarm": "预警时长（帧）：瞬时类弹幕出现前的预警显示帧数",
+	"x_offset": "x偏差：弹幕相对于火力点的起始 x 坐标；绝对坐标（is_abs_coord）为真则从绝对坐标发起；也作为物弹友伤屏蔽遮罩起点 x（整式）",
+	"y_offset": "y偏差：弹幕相对于火力点的起始 y 坐标；绝对坐标为真则从绝对坐标发起；也作为物弹友伤屏蔽遮罩起点 y（整式，遮罩起点）",
+	"is_abs_coord": "坐标定值：决定弹幕事件以战场绝对坐标还是火力点当前相对坐标",
+	"color": "颜色：弹幕的 HSL 渲染颜色——弹幕材质本是黑白单通道图（如 ZUN 原作），需指定颜色；可填十六进制（如 b50321）或十进制数组 [181,3,33]",
+	"alpha": "不透明度：透明度随时间的表达式，全不透明=256；建议维持 180 以上（180 视觉上半透明，再低人眼难捕捉）",
+	"pass": "隐藏条件（命题）：为真时弹幕继续运行但不注册弹幕图/热力图、不渲染显示",
+	"rate": "弹幕概率：随机释放的可能性——rate_roll<=rate 时弹幕释放",
+	"danmaku_size_muti": "弹幕规格参数（发射规格）：乘以所属材质包规格=弹幕实际画布规格",
+	"repeat_time": "弹幕重复时间（帧）：事件出现后重新释放一个副本的间隔",
+	"repeat_freq": "弹幕重复频率：持续时间中重复发射弹幕的次数；0=禁用重复",
+	"dmg_allow_moderate": "允许伤害调整：该伤害是否允许被道具、回路等调整",
+	"is_phy": "物弹选取：启用友伤并参与双方弹幕图，父类渲染自动加 24×getChara(normal) 跳过遮罩",
+	"is_cannon": "火炮选取：启用单独释放——按重复时间/频率按时序生成重复频率为 0 的弹幕粒子节点",
+	"rotate_range": "旋转散布范围（弧度，浮点式）：≥π=全圆散布",
 }
 const _HELP_WS := {
 	"danmaku": "弹幕工作区：中央=参数面板（通用参数/弹幕表达/使用者）；右坞=色板（含事件颜色 AB 面）/展示/工具；底坞=表达式速查。",
@@ -3045,6 +3076,56 @@ const _HELP_WS := {
 	"logic": "逻辑工作区：节点图——右键划过连线=切断；左键点线±5px=抓起重连；左键端口=引线。",
 	"field": "场地工作区：场地画布（框线拖拽改范围）+规则表单+排布。",
 }
+var _chapter_preview_win: Window = null
+
+func _open_chapter_preview() -> void:
+	## 【m161 A7】章节运行预览副本（专业化副本——作者批复"直接支持运行渲染"）
+	if _ch_rows.is_empty():
+		_set_status("章节链为空——先生成/新建章节")
+		return
+	if _chapter_preview_win != null and is_instance_valid(_chapter_preview_win):
+		_chapter_preview_win.queue_free()
+	var ri: int = _chap_insp_pick.selected if _chap_insp_pick != null and _chap_insp_pick.item_count > 0 else 0
+	var cp_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/chapter_preview.gd")
+	var cp: Node2D = cp_cls.new()
+	cp.setup(_ch_rows, ri, _clip_lengths_map())
+	_chapter_preview_win = Window.new()
+	_chapter_preview_win.title = "章节运行预览（A7）——%s" % str(_ch_rows[ri].get("id", ""))
+	_chapter_preview_win.size = Vector2i(430, 500)
+	_chapter_preview_win.add_child(cp)
+	add_child(_chapter_preview_win) ## 随编辑器释放（空转教训范式）
+	_chapter_preview_win.popup_centered()
+	_set_status("章节运行预览已开：ChapterFlow 真实驱动+片段实弹调度（Esc 关窗）")
+
+func _gen_jike_test() -> void:
+	## 【m161】自机狙测试章生成（仿东方习惯——demo_aimed=官方自机狙样本）
+	var cd: ClipData = null
+	for c in GameGlobals.editor_clips:
+		if str(c.clip_name) == "clip_jike_test":
+			cd = c
+			break
+	if cd == null:
+		cd = ClipData.new()
+		cd.clip_name = "clip_jike_test"
+		GameGlobals.editor_clips.append(cd)
+	cd.length_ticks = 120
+	cd.end_tick = 120
+	cd.ticks = {0: ["demo_aimed"]}
+	var jid := "chapter_jike_test"
+	for ch in _ch_rows:
+		if str(ch.get("id", "")) == jid:
+			ch["entrance_clips"] = "clip_jike_test@30;clip_jike_test@150"
+			_set_status("测试章已重置：clip_jike_test 挂 @30/@150——章节页「保存」后可运行预览")
+			if _chain_cv != null:
+				_chain_cv.set_rows(_ch_rows)
+			return
+	_ch_rows.append({"id": jid, "name": "自机狙测试", "order": str(_ch_rows.size() + 1),
+		"transition": "next", "entrance_clips": "clip_jike_test@30;clip_jike_test@150"})
+	if _chain_cv != null:
+		_chain_cv.set_rows(_ch_rows)
+	_chain_cv.select(_ch_rows.size() - 1)
+	_set_status("已生成自机狙测试章：clip_jike_test（demo_aimed@0·终止符 120）挂 @30/@150——「保存」后用「▶ 章节运行预览」验证全链路")
+
 func _open_project_lib() -> void:
 	## 【m159 A9②】工程资源库面板——PROJECTS_DIR/*.thxp + content/*.thxe（排除 public）
 	var win := Window.new()
@@ -3155,12 +3236,24 @@ func _make_tool_mini(cat: int) -> Control:
 		for entry in _tool_entries(cat, ""):
 			lst.add_item(entry)
 	rebuild.call()
+	lst.item_selected.connect(func(i: int): _tool_mini_activate(cat, i, lst)) ## 【m161①作者令：单击即分派】
 	lst.item_activated.connect(func(i: int):
 		if i >= 0 and i < lst.item_count:
-			var txt := lst.get_item_text(i)
-			var pi3 := txt.find("→ ")
-			_expr_insert(txt.substr(pi3 + 2) if pi3 >= 0 else txt))
+			_tool_mini_activate(cat, i, lst))
 	return v
+
+func _tool_mini_activate(cat: int, i: int, lst: ItemList) -> void:
+	## 【m161①】参数（变量引用/运行时返回变量）点击=复制参数本身进剪贴板；
+	## 运算（算数/godot）点击=弹出该运算的输入工具窗口（原浮窗定位）
+	var txt := lst.get_item_text(i)
+	var pi3 := txt.find(" → ")
+	var nm := txt.substr(0, pi3).strip_edges() if pi3 >= 0 else txt.strip_edges()
+	if cat <= 1:
+		DisplayServer.clipboard_set(nm) ## 只输入参数本身（去描述）
+		_set_status("已复制参数：%s（粘贴进表达式框即可）" % nm)
+	else:
+		_show_tool_popup(false, _expr_insert_target, "") ## 弹运算工具窗
+		_set_status("已打开运算工具窗口——定位 %s 组装参数" % nm)
 
 func _tool_entries(cat: int, kw: String) -> Array:
 	## 【m158 A4】工具目录条目（真实数据源：VAR_SYSTEMS/RUNTIME_VARS/OP_TOOLS）
@@ -3421,7 +3514,12 @@ func _asset_payload(idx: int) -> Dictionary:
 				return {"kind": "dm", "name": events[idx].event_name}
 		"片段":
 			var nm := str(_assets.get_item_metadata(idx))
-			if nm != "":
+			if nm in ["", "null", "<null>"]:
+				var fb := _assets.get_item_text(idx) ## 兜底：从条目文本解析（"▸ 名（ntick）"）
+				var fb2 := fb.trim_prefix("▸ ").trim_prefix("▹ ")
+				var pp := fb2.find("（")
+				nm = fb2.substr(0, pp).strip_edges() if pp >= 0 else fb2
+			if nm != "" and nm != "null":
 				return {"kind": "clip", "name": nm}
 		"符卡":
 			return {"kind": "spell", "name": txt}
@@ -4782,6 +4880,20 @@ func _build_chain_page() -> Control:
 	sc.add_child(_chain_cv)
 	if _fr_rows.is_empty():
 		pass
+	var atools := HBoxContainer.new()
+	atools.add_theme_constant_override("separation", 4)
+	v.add_child(atools)
+	var pvb := Button.new()
+	pvb.text = "▶ 章节运行预览"
+	pvb.focus_mode = Control.FOCUS_NONE
+	pvb.pressed.connect(_open_chapter_preview)
+	atools.add_child(pvb)
+	var jk := Button.new()
+	jk.text = "⚙ 生成自机狙测试章"
+	jk.focus_mode = Control.FOCUS_NONE
+	jk.tooltip_text = "仿东方习惯的测试章节（后置——A7 预览 v2 修复后再启用验证）：clip_jike_test 挂 chapter_jike_test@30/150" ## 测试章按钮后置提示（作者令：移到后面——新 UI 未完善）
+	jk.pressed.connect(_gen_jike_test)
+	atools.add_child(jk)
 	v.add_child(_shell_cls_v2.make_label("章块=章节（底色 next=青/continue=灰）｜goto/skip=块间标注（条件表达式）｜点选章块→右坞章节属性", true, 10))
 	return v
 
@@ -6473,6 +6585,7 @@ func _refresh_clip_list() -> void:
 		_clip_list.add_item("%s%s [%d tick %d事件]" % [gp, cd.clip_name, cd.length_ticks, cd.ticks.size()])
 	if _clip_sel < 0 or _clip_sel >= GameGlobals.editor_clips.size():
 		_clip_sel = 0
+	_clip_rsel = _clip_sel ## 【m162①】工作集已有片段/删除后——rsel 不同步=详情判早退（"仍需新建才出现工作区"实锤）
 	_clip_list.select(_clip_sel)
 	_refresh_clip_detail()
 
