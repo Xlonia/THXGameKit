@@ -72,6 +72,15 @@ static func resolve(rel: String) -> String:
 	## ①b thxe 包态（作者裁定：导出 thxe 放游戏 exe 同级直接读取——引用态
 	## （散装）与压缩包态（thxe）都可用；与 content/ 同存冲突时默认序=
 	## 散装 content/ 优先（玩家改可覆盖发行包）——可调）
+	## 【m158 A9②】public.thxe 哨兵（作者定稿：共用数据包——覆盖/损坏=响亮提示，
+	## 启动前强制改名语义；打标协议随 public.thxe 实装轮细化）
+	for fp in _thxe_files():
+		if fp.get_file().to_lower() == "public.thxe":
+			var zpub := ZIPReader.new()
+			if zpub.open(fp) != OK:
+				push_error("[ContentFS] ⚠ 共用数据包 public.thxe 损坏或被覆盖——请恢复该文件或将冲突的关卡包改名（public 为保留名）")
+			else:
+				zpub.close()
 	for fp in _thxe_files():
 		if _zip_has(fp, rel2):
 			return _zip_member(fp, rel2)

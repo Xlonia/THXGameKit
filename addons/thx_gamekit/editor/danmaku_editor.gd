@@ -195,6 +195,8 @@ var _project_path := "" ## 当前 .thxp 工程路径（保存/退出存取用；
 var _page_holder: VBoxContainer = null
 var _top_pages: Dictionary = {} ## key->Control（editor=body；settings/probe 懒建）
 var _expr_insert_target: LineEdit = null
+var _slash_last := 0 ## 【m158 A10】双击"/"计时
+var _help_panel: PanelContainer = null
 var _tool_build: Dictionary = {} ## 工具浮窗当前组装（lambda 捕获共享）
 var _tool_widgets: Array = [] ## 工具浮窗参数控件
 var _tool_popup: PopupPanel = null
@@ -371,6 +373,17 @@ func _input(event: InputEvent) -> void:
 			and event.keycode == KEY_S and (event.ctrl_pressed or event.command_pressed):
 		get_viewport().set_input_as_handled()
 		_save_flow(event.shift_pressed)
+	## 【m158 A10】双击"/"=呼出指引窗（当前工作区说明+常用键位；输入态豁免——作者令）
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SLASH:
+		var fo9: Control = get_viewport().gui_get_focus_owner()
+		if not (fo9 is LineEdit or fo9 is TextEdit):
+			var now9 := Time.get_ticks_msec()
+			if now9 - _slash_last < 400:
+				_slash_last = 0
+				get_viewport().set_input_as_handled()
+				_open_help_panel()
+			else:
+				_slash_last = now9
 	## 【m154 A2 作者模型】空格=从锚点播放/暂停（剪辑/关卡 ws；输入态让路——双击"/"同款豁免）
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE:
 		var fo: Control = get_viewport().gui_get_focus_owner()
@@ -2914,6 +2927,124 @@ func _build_danmaku_page() -> HSplitContainer:
 	return split
 
 ## —— 中央预览操作（浮窗 stage 联动——真实发射链）——
+func _build_dm_tool_tab() -> Control:
+	## 【m158 A4】右坞工具标签——变量/运算目录常驻（搜索+分类+双击插入焦点表达式框）
+	var v := VBoxContainer.new()
+	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 4)
+	var cat_o := OptionButton.new()
+	for c in TOOL_CATS:
+		cat_o.add_item(c)
+	cat_o.select(2)
+	v.add_child(cat_o)
+	var search := LineEdit.new()
+	search.placeholder_text = "搜索变量/运算…"
+	v.add_child(search)
+	var lst := ItemList.new()
+	lst.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(lst)
+	var tip := Label.new()
+	tip.text = "双击条目=插入到最近编辑的表达式框（先点击目标输入框）"
+	tip.add_theme_font_size_override("font_size", 11)
+	v.add_child(tip)
+	var rebuild := func():
+		lst.clear()
+		var kw := search.text.strip_edges()
+		for entry in _tool_entries(cat_o.selected, kw):
+			lst.add_item(entry)
+		if lst.item_count == 0:
+			lst.add_item("（无匹配条目）")
+	cat_o.item_selected.connect(func(_i: int): rebuild.call())
+	search.text_changed.connect(func(_t: String): rebuild.call())
+	rebuild.call()
+	lst.item_activated.connect(func(i: int):
+		if i >= 0 and i < lst.item_count:
+			var txt := lst.get_item_text(i)
+			var pi2 := txt.find("→ ")
+			_expr_insert(txt.substr(pi2 + 2) if pi2 >= 0 else txt))
+	return v
+
+const _HELP_WS := {
+	"danmaku": "弹幕工作区：中央=参数面板（通用参数/弹幕表达/使用者）；右坞=色板（含事件颜色 AB 面）/展示/工具；底坞=表达式速查。",
+	"clip": "剪辑工作区：中央=剪辑预览/片段管理；右坞=片段属性三标签；底坞=总剪辑时间轴（锚点楔形旗=播放起点·空格播放/暂停·⏹停止·播放坞点击=锚点+播放头齐动·拖片段块锚定 tick·Ctrl+拖=复制·右键=锚点空降·素材拖入=落点幽灵预览）。",
+	"chapter": "关卡工作区：中央=章节链块链（点选章块）/章节数据；右坞=章节属性（下拉/勾选/行编辑器）；底坞=时间轴。运动关键帧=时间轴金色菱形拖动。",
+	"chara": "角色工作区：中央=火力点配置图（拖拽写回）/数据表单/杂兵；右坞=四标签检查器。",
+	"logic": "逻辑工作区：节点图——右键划过连线=切断；左键点线±5px=抓起重连；左键端口=引线。",
+	"field": "场地工作区：场地画布（框线拖拽改范围）+规则表单+排布。",
+}
+func _open_help_panel() -> void:
+	## 【m158 A10】指引窗（可关闭——作者批复"双击'/'呼出可以关闭的介绍窗口"）
+	if _help_panel != null and is_instance_valid(_help_panel):
+		_help_panel.queue_free()
+		_help_panel = null
+		return
+	_help_panel = PanelContainer.new()
+	var wrap2 := MarginContainer.new()
+	for m9 in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		wrap2.add_theme_constant_override(m9, 12)
+	_help_panel.add_child(wrap2)
+	var box9 := VBoxContainer.new()
+	box9.add_theme_constant_override("separation", 8)
+	wrap2.add_child(box9)
+	var t9 := Label.new()
+	t9.text = "指引 —— %s" % _ws_current
+	t9.add_theme_font_size_override("font_size", 16)
+	box9.add_child(t9)
+	var info := Label.new()
+	info.text = str(_HELP_WS.get(_ws_current, "（该工作区说明待补）"))
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.custom_minimum_size = Vector2(460, 0)
+	box9.add_child(info)
+	var keys := Label.new()
+	keys.text = "常用键：Ctrl+S 保存｜Ctrl+Shift+S 另存｜空格=播放/暂停（剪辑/关卡）｜双击/=本窗"
+	keys.add_theme_font_size_override("font_size", 11)
+	box9.add_child(keys)
+	var cb9 := Button.new()
+	cb9.text = "关闭"
+	cb9.focus_mode = Control.FOCUS_NONE
+	cb9.pressed.connect(func():
+		if _help_panel != null and is_instance_valid(_help_panel):
+			_help_panel.queue_free()
+		_help_panel = null)
+	box9.add_child(cb9)
+	add_child(_help_panel)
+	_help_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_help_panel.reset_size()
+
+func _tool_entries(cat: int, kw: String) -> Array:
+	## 【m158 A4】工具目录条目（真实数据源：VAR_SYSTEMS/RUNTIME_VARS/OP_TOOLS）
+	var out: Array = []
+	match cat:
+		0:
+			for nm in VAR_SYSTEMS:
+				if kw == "" or str(nm).contains(kw):
+					out.append("%s → %s" % [str(nm), str(VAR_SYSTEMS[nm].get("params", ""))])
+		1:
+			for item in RUNTIME_VARS:
+				if kw == "" or str(item["name"]).contains(kw):
+					out.append("%s → %s" % [str(item["name"]), str(item["desc"])])
+		_:
+			for item in OP_TOOLS:
+				if str(item["cat"]) != TOOL_CATS[cat]:
+					continue
+				if kw != "" and not str(item["name"]).contains(kw):
+					continue
+				var sig := ""
+				for p9 in item["params"]:
+					sig += ("," if sig != "" else "") + str(p9)
+				out.append("%s(%s) → %s" % [str(item["name"]), sig, str(item["desc"])])
+	return out
+
+func _expr_insert(txt: String) -> void:
+	## 插入到最近焦点表达式框（_expr_insert_target 机制）
+	var target: LineEdit = _expr_insert_target
+	if target == null or not is_instance_valid(target):
+		_set_status("先点击目标表达式输入框，再双击条目插入")
+		return
+	target.text += txt
+	target.emit_signal("text_submitted", target.text)
+	_set_status("已插入：%s" % txt)
+
 func _build_dm_dock_right() -> Control:
 	## 【m155 A3③】右坞双标签〔色板（含事件颜色 AB 面）｜展示（材质/判定盒+操作条）〕
 	var tab := TabContainer.new()
@@ -2951,6 +3082,7 @@ func _build_dm_dock_right() -> Control:
 	pvops.add_child(clrb)
 	pvops.add_child(_shell_cls_v2.make_label("Z=按住循环发射", true, 10))
 	tab.add_child(pv)
+	tab.add_child(_build_dm_tool_tab()) ## 【m158 A4】工具标签（变量/运算目录常驻）
 	return tab
 
 func _build_dm_dock_bottom() -> Control:
@@ -4276,6 +4408,11 @@ func _save_package(path: String, fmt: String) -> void:
 	## 运算流程：①内存组装全部载荷 ②逐文件 SHA-256 → manifest.txt
 	##   ③清单+载荷一并写入 zip（装载时逐文件复算比对）
 	## =============================================================
+	## 【m158 A9①】public=共用数据保留名（作者定稿——共用数据包 public.thxe 与
+	## 所有关卡解压互不打架；覆盖=启动前强制要求其一改名——源头拦截）
+	if path.get_file().get_basename().to_lower() == "public":
+		_set_status("拒存：public 为共用数据保留名（public.thxe）——请改用其他工程名")
+		return
 	_draft_stash() ## 【draft 20261025d】保存前暂存修改前内容
 	_collect_form()
 	var suffix := "." + fmt
