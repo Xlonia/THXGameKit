@@ -653,7 +653,6 @@ func _open_project_settings(_id: int = 0) -> void:
 		og.name = "归属"
 		og.add_theme_constant_override("separation", 6)
 		og.add_child(_shell_cls_v2.make_label("模块归属：每个模块=游戏数据（public.thxe 共用）还是关卡数据（各关卡 thxe）", true, 11))
-		var mo: Dictionary = THXKit.scenario_cfg.get("module_owner", {})
 		for mod in ["事件分表", "片段", "符卡", "角色", "场地规则", "章节链", "背景音乐"]:
 			var hb9 := HBoxContainer.new()
 			hb9.add_theme_constant_override("separation", 8)
@@ -665,7 +664,7 @@ func _open_project_settings(_id: int = 0) -> void:
 			var ob9 := OptionButton.new()
 			ob9.add_item("游戏数据")
 			ob9.add_item("关卡数据")
-			ob9.select(int(mo.get(mod, 0)))
+			ob9.select(_module_owner(mod))
 			var modc: String = mod
 			ob9.item_selected.connect(func(i9: int):
 				var mo9: Dictionary = THXKit.scenario_cfg.get("module_owner", {})
@@ -673,6 +672,11 @@ func _open_project_settings(_id: int = 0) -> void:
 				THXKit.scenario_cfg["module_owner"] = mo9
 				ContentFS.write_json("gameAssetBase/thx_kernel_cfg.json", THXKit.scenario_cfg))
 			hb9.add_child(ob9)
+		var pub_btn := Button.new()
+		pub_btn.text = "📦 立即生成/更新共用包 public.thxe（按游戏数据归属）"
+		pub_btn.focus_mode = Control.FOCUS_NONE
+		pub_btn.pressed.connect(_export_public_thxe_now)
+		og.add_child(pub_btn)
 		_proj_tabs.add_child(og)
 		pg.name = "插件"
 		pg.add_theme_constant_override("separation", 6)
@@ -3079,27 +3083,35 @@ const _HELP_WS := {
 var _chapter_preview_win: Window = null
 
 func _open_chapter_preview() -> void:
-	## 【m161 A7】章节运行预览副本（专业化副本——作者批复"直接支持运行渲染"）
+	## 【m161→m164 A7 v2.2】章节运行预览副本（快照缓存+全信号接线+角色渲染）
 	if _ch_rows.is_empty():
 		_set_status("章节链为空——先生成/新建章节")
 		return
 	if _chapter_preview_win != null and is_instance_valid(_chapter_preview_win):
 		_chapter_preview_win.queue_free()
 	var ri: int = _chap_insp_pick.selected if _chap_insp_pick != null and _chap_insp_pick.item_count > 0 else 0
-	var anchor: int = _tl_canvas.playhead_frame if _tl_canvas != null else 0
+	var ch_anchor := 0
+	if _tl_canvas != null:
+		var g_anchor: int = _tl_canvas.playhead_frame if (_tl_canvas.playing and _tl_canvas.head_visible) else _tl_canvas.anchor_frame
+		if ri >= 0 and ri < _tl_canvas._row_offsets.size():
+			var off_d: Dictionary = _tl_canvas._row_offsets[ri]
+			var x0_f: int = int(round(float(off_d.get("x0", 0.0)) / maxf(_tl_canvas.px_per_frame, 0.01)))
+			var dur_f: int = int(off_d.get("dur", 600))
+			if g_anchor >= x0_f and g_anchor < x0_f + dur_f:
+				ch_anchor = g_anchor - x0_f
 	var cp_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/chapter_preview.gd")
 	var cp: Node2D = cp_cls.new()
-	cp.setup(_ch_rows, ri, _clip_lengths_map(), anchor) ## 【m163 v2】锚点=播放头（裁剪基准）
+	cp.setup(_ch_rows, ri, _clip_lengths_map(), ch_anchor) ## 【m164 v2.2】章节局部锚点=裁剪与起播基准
 	_chapter_preview_win = Window.new()
-	_chapter_preview_win.title = "章节运行预览（A7）——%s" % str(_ch_rows[ri].get("id", ""))
-	_chapter_preview_win.size = Vector2i(430, 500)
+	_chapter_preview_win.title = "章节运行预览（A7 v2.2）——%s" % str(_ch_rows[ri].get("id", ""))
+	_chapter_preview_win.size = Vector2i(430, 512)
 	_chapter_preview_win.add_child(cp)
 	add_child(_chapter_preview_win) ## 随编辑器释放（空转教训范式）
 	_chapter_preview_win.popup_centered()
-	_set_status("章节运行预览已开：ChapterFlow 真实驱动+片段实弹调度（Esc 关窗）")
+	_set_status("章节运行预览已开（锚点帧=%d）：快照缓存+全信号+角色剪影（Space 暂停 / Esc 关窗）" % ch_anchor)
 
 func _gen_jike_test() -> void:
-	## 【m161】自机狙测试章生成（仿东方习惯——demo_aimed=官方自机狙样本）
+	## 【m161→m164】自机狙测试章生成（仿东方习惯——demo_aimed=官方自机狙样本）
 	var cd: ClipData = null
 	for c in GameGlobals.editor_clips:
 		if str(c.clip_name) == "clip_jike_test":
@@ -3112,16 +3124,23 @@ func _gen_jike_test() -> void:
 	cd.length_ticks = 120
 	cd.end_tick = 120
 	cd.ticks = {0: ["demo_aimed"]}
+	cd.bump_snap()
 	var jid := "chapter_jike_test"
 	for ch in _ch_rows:
 		if str(ch.get("id", "")) == jid:
 			ch["entrance_clips"] = "clip_jike_test@30;clip_jike_test@150"
-			_set_status("测试章已重置：clip_jike_test 挂 @30/@150——章节页「保存」后可运行预览")
+			ch["chars"] = "boss_jike:0:600:200,90:stay"
+			ch["moves"] = "boss_jike@90:130,110;boss_jike@180:270,110|200,60"
+			ch["local_triggers"] = "starter:toast(自机狙测试章启动)"
+			_set_status("测试章已重置：clip_jike_test 挂 @30/@150+演示角色轨迹——章节页「保存」后可运行预览")
 			if _chain_cv != null:
 				_chain_cv.set_rows(_ch_rows)
 			return
 	_ch_rows.append({"id": jid, "name": "自机狙测试", "order": str(_ch_rows.size() + 1),
-		"transition": "next", "entrance_clips": "clip_jike_test@30;clip_jike_test@150"})
+		"transition": "next", "entrance_clips": "clip_jike_test@30;clip_jike_test@150",
+		"chars": "boss_jike:0:600:200,90:stay",
+		"moves": "boss_jike@90:130,110;boss_jike@180:270,110|200,60",
+		"local_triggers": "starter:toast(自机狙测试章启动)"})
 	if _chain_cv != null:
 		_chain_cv.set_rows(_ch_rows)
 	_chain_cv.select(_ch_rows.size() - 1)
@@ -4344,6 +4363,18 @@ func _collect_form() -> void:
 				var o := w as OptionButton
 				if o.selected >= 0:
 					ev.set(key, o.get_item_text(o.selected))
+	_invalidate_clips_for_event(ev.event_name) ## 【m164 A7】事件参数变动→关联片段快照失效
+
+func _invalidate_clips_for_event(ev_name: String) -> void:
+	if ev_name == "":
+		return
+	for c in GameGlobals.editor_clips:
+		if c is ClipData and (c as ClipData).uses_event(ev_name):
+			(c as ClipData).bump_snap()
+	for k in THXKit.clips:
+		var kc: Variant = THXKit.clips[k]
+		if kc is ClipData and (kc as ClipData).uses_event(ev_name):
+			(kc as ClipData).bump_snap()
 
 ## =============================================================
 ## 列表操作
@@ -4464,7 +4495,17 @@ func _check_feasibility() -> void:
 		for e in errs:
 			bad.append(e)
 	if bad.is_empty():
-		_set_status("可行性检查通过：%d 个事件全部合法 ✓（试炼场可直接预览）" % total)
+		## 【m164 A7 作者定稿】验证参数填写通过时刷新工作集片段快照缓存
+		var refreshed := 0
+		var ev_fn := func(nm: String) -> DanmakuEventData:
+			var e: DanmakuEventData = GameGlobals.get_event(nm)
+			return e if e != null else THXKit.get_event(nm)
+		for cd0 in GameGlobals.editor_clips:
+			if cd0 is ClipData:
+				(cd0 as ClipData).bump_snap()
+				(cd0 as ClipData).ensure_snap(ev_fn)
+				refreshed += 1
+		_set_status("可行性检查通过：%d 个事件全部合法 ✓（已更新 %d 条片段快照缓存）" % [total, refreshed])
 	else:
 		_set_status("可行性检查发现 %d 处问题：\n%s" % [bad.size(), "\n".join(bad)])
 
@@ -4661,45 +4702,94 @@ func _after_exit(_mode: String) -> void:
 	else:
 		GameGlobals.goto_scene("res://scenes/title_menu.tscn")
 
-func _save_package(path: String, fmt: String) -> void:
-	## =============================================================
-	## 【0.0.9·三格式+完整性签名（作者 20261111）】
-	##   .thxp 工程：全量可编辑（无签名——作者自己的工作文件）
-	##   .thx  拓展包：mod/剧情/额外弹幕（**带 SHA-256 清单**——被修改即拒载）
-	##   .thxe 发布包：游戏打包用（**带 SHA-256 清单，装载强校验=不可修改**，
-	##         只能通过 .thx 拓展包做附加——防恶意代码注入）
-	## 运算流程：①内存组装全部载荷 ②逐文件 SHA-256 → manifest.txt
-	##   ③清单+载荷一并写入 zip（装载时逐文件复算比对）
-	## =============================================================
-	## 【m158 A9①】public=共用数据保留名（作者定稿——共用数据包 public.thxe 与
-	## 所有关卡解压互不打架；覆盖=启动前强制要求其一改名——源头拦截）
-	if path.get_file().get_basename().to_lower() == "public":
-		_set_status("拒存：public 为共用数据保留名（public.thxe）——请改用其他工程名")
-		return
-	_draft_stash() ## 【draft 20261025d】保存前暂存修改前内容
+const _MODULE_OWNER_DEFAULTS := {
+	"事件分表": 0, "片段": 0, "符卡": 0, "角色": 0, "场地规则": 0,
+	"章节链": 1, "背景音乐": 1,
+}
+
+func _module_owner(mod_name: String) -> int:
+	var mo: Dictionary = THXKit.scenario_cfg.get("module_owner", {})
+	if mo.has(mod_name):
+		return int(mo[mod_name])
+	return int(_MODULE_OWNER_DEFAULTS.get(mod_name, 0))
+
+func _file_module_owner(rel_path: String) -> int:
+	## 【m164 A9 分流映射】按相对路径归类到七大模块 → 0=游戏数据(public.thxe) / 1=关卡数据(关卡.thxe)
+	var p := rel_path.replace("\\", "/").to_lower()
+	if p.ends_with("chapters.csv"):
+		return _module_owner("章节链")
+	if p.contains("/music/") or p.ends_with(".ogg") or p.ends_with(".wav"):
+		return _module_owner("背景音乐")
+	if p.ends_with("danmaku_clip.csv"):
+		return _module_owner("片段")
+	if p.ends_with("spell.csv"):
+		return _module_owner("符卡")
+	if p.ends_with("characters.csv") or p.ends_with("privates.csv") or p.begins_with("players/"):
+		return _module_owner("角色")
+	if p.ends_with(".thxs") or p.contains("field_rules"):
+		return _module_owner("场地规则")
+	if p.contains("danmaku_event_") or p.begins_with("danmaku/"):
+		return _module_owner("事件分表")
+	return 0 ## 默认共用（贴图/基础配置）
+
+func _build_chapters_csv_text() -> String:
+	var lines: Array[String] = [",".join(ChapterData.COLUMNS)]
+	for rd0 in _ch_rows:
+		var rd: Dictionary = rd0 as Dictionary
+		var line: Array = []
+		for col in ChapterData.COLUMNS:
+			var cs := str(rd.get(col, ""))
+			line.append(('"%s"' % cs.replace('"', '""')) if (cs.contains(",") or cs.contains('"')) else cs)
+		lines.append(",".join(line))
+	return "\n".join(lines) + "\n"
+
+func _write_signed_zip(path: String, fmt: String, payload: Dictionary) -> bool:
+	var manifest := "## THX PACKAGE MANIFEST v1\n## format: %s\n" % fmt
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	for fname in payload.keys():
+		var buf: PackedByteArray = payload[fname] if payload[fname] is PackedByteArray else str(payload[fname]).to_utf8_buffer()
+		payload[fname] = buf
+		var h := HashingContext.new()
+		h.start(HashingContext.HASH_SHA256)
+		h.update(buf)
+		var hex := h.finish().hex_encode()
+		manifest += "%s  %s\n" % [hex, fname]
+		ctx.update(("%s  %s\n" % [hex, fname]).to_utf8_buffer())
+	manifest += "## package: %s\n" % ctx.finish().hex_encode()
+	var zp := ZIPPacker.new()
+	if zp.open(path) != OK:
+		return false
+	zp.start_file("manifest.txt")
+	zp.write_file(manifest.to_utf8_buffer())
+	zp.close_file()
+	for fname2 in payload:
+		zp.start_file(str(fname2))
+		zp.write_file(payload[fname2])
+		zp.close_file()
+	zp.close()
+	return true
+
+func _export_public_thxe_now() -> void:
+	## 显式生成/更新共用数据包 content_root()/public.thxe（仅含归属=游戏数据的模块）
 	_collect_form()
-	var suffix := "." + fmt
-	if not path.ends_with(suffix):
-		path += suffix
-	## 【m157 A8 类型过滤（作者令）】合法不过滤/明显超类型屏蔽（int 侧写 true）：
-	## int/float 字段非数值→清空留默认（expr/str/opt_tex/color_adv 表达式与文本放行）
-	for evc in events:
-		for row8b: Array in SCHEMA_COMMON + SCHEMA_COLOR + (SCHEMA_BY_TAG.get(evc.tag, []) as Array):
-			if row8b[2] == "int" or row8b[2] == "float":
-				var v8: String = str(_ev_get_or_empty(evc, row8b[0])).strip_edges()
-				if v8 != "" and not v8.is_valid_int() and not v8.is_valid_float():
-					if not v8.contains("("): ## 表达式形态（rnd()/phy() 等）放行
-						evc.set(row8b[0], "") ## 非法类型屏蔽（清空=默认值）
-	## 【m155 A8】保存时同时做可行性检查（作者建议——不阻断，报告随状态栏）
-	var compile_errs := 0
-	var compile_first := ""
-	for evc in events:
-		var errs := evc.compile()
-		if not errs.is_empty():
-			compile_errs += 1
-			if compile_first == "":
-				compile_first = "%s: %s" % [evc.event_name, errs[0]]
-	## ① 内存组装载荷
+	var pub_path: String = ContentFS.content_root().path_join("public.thxe")
+	var all_pl: Dictionary = _assemble_package_payload("thxe")
+	var pub_pl: Dictionary = {}
+	for k in all_pl:
+		if _file_module_owner(str(k)) == 0:
+			pub_pl[k] = all_pl[k]
+	pub_pl["manifest.json"] = JSON.stringify({
+		"format": 2, "role": "public",
+		"plugins": THXKit.scenario_cfg.get("plugin_enabled", {}),
+		"module_owner": THXKit.scenario_cfg.get("module_owner", _MODULE_OWNER_DEFAULTS),
+	}, "\t").to_utf8_buffer()
+	if _write_signed_zip(pub_path, "thxe", pub_pl):
+		_set_status("已生成共用数据包 public.thxe（%d 项游戏数据）→ %s" % [pub_pl.size() - 1, pub_path])
+	else:
+		_set_status("生成 public.thxe 失败：%s" % pub_path)
+
+func _assemble_package_payload(fmt: String) -> Dictionary:
 	var payload: Dictionary = {} ## 文件名 → 字节
 	for tag: String in GameGlobals.OFFICIAL_EVENT_CSVS:
 		var rows: Array[DanmakuEventData] = []
@@ -4714,51 +4804,94 @@ func _save_package(path: String, fmt: String) -> void:
 		payload["danmaku/%s.gd" % tl.tl_name] = tl.to_gd().to_utf8_buffer()
 	for tex_name in GameGlobals.editor_textures:
 		payload["texture/%s.png" % tex_name] = GameGlobals.editor_textures[tex_name]
-	## 【层级收纳 20261114（作者裁定）】.thxs 被 .thxp/.thxe 收纳——当前场景
-	## 非空时写入 scenarios/<名>.thxs（纯文本随包）
-	## 【m77 符卡】spell.csv 随包（danmaku/spell.csv——scheme 概述）
 	payload["danmaku/spell.csv"] = SpellData.save_csv(GameGlobals.editor_spells).to_utf8_buffer()
-	## 【m86 片段】danmaku_clip.csv 随包（三列——弹幕→片段→角色中段）
 	payload["danmaku_clip.csv"] = ClipData.save_csv(GameGlobals.editor_clips).to_utf8_buffer()
-	## 【m149 #7】项目文件保存自身插件信息（manifest.json——与 .thx 同构；
-	## 在 payload 内=自动进 SHA 签名链，防篡改）
-	payload["manifest.json"] = JSON.stringify({"format": 2,
-		"plugins": THXKit.scenario_cfg.get("plugin_enabled", {})}, "\t").to_utf8_buffer()
+	if not _ch_rows.is_empty():
+		payload["chapters.csv"] = _build_chapters_csv_text().to_utf8_buffer()
 	if THXKit.scenario_name != "":
 		var scn_path := THXKit.SCENARIO_DIR.path_join(THXKit.scenario_name + ".thxs")
 		if FileAccess.file_exists(scn_path):
-			payload["scenarios/%s.thxs" % THXKit.scenario_name] = FileAccess.get_file_as_string(scn_path)
+			payload["scenarios/%s.thxs" % THXKit.scenario_name] = FileAccess.get_file_as_string(scn_path).to_utf8_buffer()
 	if fmt != "thx":
 		for pair in [["characters.csv", CharaDB.csv_path()], ["privates.csv", CharaDB.privates_path()]]:
 			if FileAccess.file_exists(pair[1]):
 				payload[pair[0]] = FileAccess.get_file_as_string(pair[1]).to_utf8_buffer()
-	## ② 完整性清单（SHA-256 逐文件）
-	var manifest := "## THX PACKAGE MANIFEST v1\n## format: %s\n" % fmt
-	var ctx := HashingContext.new()
-	ctx.start(HashingContext.HASH_SHA256)
-	for fname in payload.keys():
-		var h := HashingContext.new()
-		h.start(HashingContext.HASH_SHA256)
-		h.update(payload[fname])
-		var hex := h.finish().hex_encode()
-		manifest += "%s  %s\n" % [hex, fname]
-		ctx.update(("%s  %s\n" % [hex, fname]).to_utf8_buffer())
-	manifest += "## package: %s\n" % ctx.finish().hex_encode()
-	## ③ 打包
-	var zp := ZIPPacker.new()
-	if zp.open(path) != OK:
-		_set_status("保存失败：%s" % path)
+	return payload
+
+func _save_package(path: String, fmt: String) -> void:
+	## =============================================================
+	## 【0.0.9·三格式+完整性签名】【m164 A9 模块归属分流导出】
+	##   .thxp 工程：全量可编辑（不拆包——工作集完整保存）
+	##   .thx  拓展包：mod/剧情/额外弹幕（SHA-256 签名）
+	##   .thxe 发布包：按 module_owner 分流——游戏数据(0)写入同级 public.thxe
+	##         共用包（role=public），关卡数据(1)写入目标关卡包（role=level）
+	## =============================================================
+	## 【m158 A9①】public=共用数据保留名（源头拦截）
+	if path.get_file().get_basename().to_lower() == "public":
+		_set_status("拒存：public 为共用数据保留名（public.thxe）——请改用其他工程名")
 		return
-	zp.start_file("manifest.txt")
-	zp.write_file(manifest.to_utf8_buffer())
-	zp.close_file()
-	for fname in payload:
-		zp.start_file(fname)
-		zp.write_file(payload[fname])
-		zp.close_file()
-	zp.close()
-	var label := {"thxp": "工程", "thx": "拓展包", "thxe": "发布包"}.get(fmt, fmt)
-	_set_status("已保存 .%s（%s·签名清单）：%s（%d事件 %d材质）" % [fmt, label, path, events.size(), GameGlobals.editor_textures.size()])
+	_draft_stash() ## 【draft 20261025d】保存前暂存修改前内容
+	_collect_form()
+	var suffix := "." + fmt
+	if not path.ends_with(suffix):
+		path += suffix
+	## 【m157 A8 类型过滤】int/float 非数值非表达式→清空留默认
+	for evc in events:
+		for row8b: Array in SCHEMA_COMMON + SCHEMA_COLOR + (SCHEMA_BY_TAG.get(evc.tag, []) as Array):
+			if row8b[2] == "int" or row8b[2] == "float":
+				var v8: String = str(_ev_get_or_empty(evc, row8b[0])).strip_edges()
+				if v8 != "" and not v8.is_valid_int() and not v8.is_valid_float():
+					if not v8.contains("("):
+						evc.set(row8b[0], "") ## 非法类型屏蔽（清空=默认值）
+	## 【m155 A8】保存时同时做可行性检查
+	var compile_errs := 0
+	var compile_first := ""
+	for evc in events:
+		var errs := evc.compile()
+		if not errs.is_empty():
+			compile_errs += 1
+			if compile_first == "":
+				compile_first = "%s: %s" % [evc.event_name, errs[0]]
+	## ① 组装全量载荷
+	var payload: Dictionary = _assemble_package_payload(fmt)
+	## ② thxe 按 module_owner 分流：游戏数据(0)→同级 public.thxe；关卡数据(1)→目标关卡包
+	if fmt == "thxe":
+		var pub_pl: Dictionary = {}
+		var lvl_pl: Dictionary = {}
+		for fname0 in payload:
+			if _file_module_owner(str(fname0)) == 0:
+				pub_pl[fname0] = payload[fname0]
+			else:
+				lvl_pl[fname0] = payload[fname0]
+		var meta_base := {
+			"format": 2,
+			"plugins": THXKit.scenario_cfg.get("plugin_enabled", {}),
+			"module_owner": THXKit.scenario_cfg.get("module_owner", _MODULE_OWNER_DEFAULTS),
+		}
+		var lvl_meta := meta_base.duplicate()
+		lvl_meta["role"] = "level"
+		lvl_pl["manifest.json"] = JSON.stringify(lvl_meta, "\t").to_utf8_buffer()
+		var pub_meta := meta_base.duplicate()
+		pub_meta["role"] = "public"
+		pub_pl["manifest.json"] = JSON.stringify(pub_meta, "\t").to_utf8_buffer()
+		if not _write_signed_zip(path, fmt, lvl_pl):
+			_set_status("保存关卡包失败：%s" % path)
+			return
+		var pub_out: String = path.get_base_dir().path_join("public.thxe")
+		var pub_ok := _write_signed_zip(pub_out, fmt, pub_pl)
+		_set_status("已按模块归属分流导出：关卡包(%d项)→%s｜共用包 public.thxe(%d项,%s)" % [
+			lvl_pl.size() - 1, path.get_file(), pub_pl.size() - 1, "已同步" if pub_ok else "写入失败"])
+	else:
+		payload["manifest.json"] = JSON.stringify({
+			"format": 2, "role": "project" if fmt == "thxp" else "mod",
+			"plugins": THXKit.scenario_cfg.get("plugin_enabled", {}),
+			"module_owner": THXKit.scenario_cfg.get("module_owner", _MODULE_OWNER_DEFAULTS),
+		}, "\t").to_utf8_buffer()
+		if not _write_signed_zip(path, fmt, payload):
+			_set_status("保存失败：%s" % path)
+			return
+		var label := {"thxp": "工程", "thx": "拓展包", "thxe": "发布包"}.get(fmt, fmt)
+		_set_status("已保存 .%s（%s·签名清单）：%s（%d事件 %d材质）" % [fmt, label, path, events.size(), GameGlobals.editor_textures.size()])
 	if compile_errs > 0:
 		_set_status("⚠ 可行性检查：%d 个事件表达式有错（首个=%s）——已保存但请修正" % [compile_errs, compile_first])
 	else:
@@ -5316,6 +5449,9 @@ const _THXE_TREE_INCLUDE := [
 ]
 
 func _save_official_thxe(path: String) -> void:
+	if path.get_file().get_basename().to_lower() == "public":
+		_set_status("拒存：public 为共用数据保留名（public.thxe）——请选择其他关卡包名，共用包会自动同步生成")
+		return
 	var root: String = ContentFS.content_root()
 	var exclude_dirs := {".godot": true, "aiTest": true, "调试数据": true, "__pycache__": true}
 	var files: Array[String] = []
@@ -5327,11 +5463,32 @@ func _save_official_thxe(path: String) -> void:
 		_set_status("导出取消：content 无可打包数据（%s）" % root)
 		return
 	files.sort()
-	var zp := ZIPPacker.new()
-	## 【4.7 API】ZipAppend.APPEND_CREATE=新建覆盖（旧 store_file 已更名 write_file）
-	if zp.open(path, ZIPPacker.ZipAppend.APPEND_CREATE) != OK:
-		_set_status("thxe 打开失败：" + path)
+	## 【m164 A9 分流】按模块归属将全树文件分流到 public.thxe（游戏数据）与关卡包（关卡数据）
+	var pub_files: Array[String] = []
+	var lvl_files: Array[String] = []
+	for fp in files:
+		var rel0: String = fp.substr(root.length()).replace("\\", "/").trim_prefix("/")
+		if _file_module_owner(rel0) == 0:
+			pub_files.append(fp)
+		else:
+			lvl_files.append(fp)
+	var meta_common := {
+		"format": 2,
+		"plugins": THXKit.scenario_cfg.get("plugin_enabled", {}),
+		"module_owner": THXKit.scenario_cfg.get("module_owner", _MODULE_OWNER_DEFAULTS),
+	}
+	var n_lvl := _pack_tree_thxe(path, root, lvl_files, "level", meta_common)
+	var pub_path: String = path.get_base_dir().path_join("public.thxe")
+	var n_pub := _pack_tree_thxe(pub_path, root, pub_files, "public", meta_common)
+	if n_lvl < 0 or n_pub < 0:
+		_set_status("thxe 导出失败（检查目录可写权限）：%s" % path)
 		return
+	_set_status("已按模块归属分流导出全树包：关卡包(%d件)→%s｜共用包 public.thxe(%d件)" % [n_lvl, path.get_file(), n_pub])
+
+func _pack_tree_thxe(out_path: String, root: String, files: Array[String], role: String, meta_base: Dictionary) -> int:
+	var zp := ZIPPacker.new()
+	if zp.open(out_path, ZIPPacker.ZipAppend.APPEND_CREATE) != OK:
+		return -1
 	var n := 0
 	for fp in files:
 		var fb := FileAccess.open(fp, FileAccess.READ)
@@ -5343,11 +5500,16 @@ func _save_official_thxe(path: String) -> void:
 		zp.close_file()
 		fb.close()
 		n += 1
+	var meta := meta_base.duplicate()
+	meta["role"] = role
+	zp.start_file("manifest.json")
+	zp.write_file(JSON.stringify(meta, "\t").to_utf8_buffer())
+	zp.close_file()
 	zp.start_file("manifest.txt")
-	zp.store_file(("THX full-tree game data package\nfiles=%d\ncreated=%s\n" % [n, Time.get_datetime_string_from_system()]).to_utf8_buffer())
+	zp.write_file(("THX full-tree game data package (%s)\nfiles=%d\ncreated=%s\n" % [role, n, Time.get_datetime_string_from_system()]).to_utf8_buffer())
 	zp.close_file()
 	zp.close()
-	_set_status("已导出游戏数据包：%d 文件 → %s（放 exe 同级即被 ContentFS 装载）" % [n, path])
+	return n
 
 ## 全树采集递归（_save_official_thxe 用——后缀白名单+开发态目录排除）
 func _walk_collect(dir_path: String, exts: Array, exclude_dirs: Dictionary, out: Array[String]) -> void:
@@ -6725,6 +6887,7 @@ func _refresh_clip_detail() -> void:
 	sfb.pressed.connect(func():
 		if _clip_sel_tick >= 0 and _clip_sel_tick < 256:
 			cd.end_tick = _clip_sel_tick + 1
+			cd.bump_snap() ## 【m164 A7】终止符改动→快照失效
 			_refresh_clip_detail()
 			_set_status("终止符已设至 tick %d（片段时长 %dtick）" % [_clip_sel_tick, cd.effective_length()]))
 	edit.add_child(sfb)

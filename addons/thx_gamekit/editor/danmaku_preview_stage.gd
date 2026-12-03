@@ -31,6 +31,9 @@ var frame := 0
 var _mm_cache: Dictionary = {}
 var _mm_last_cnt: Dictionary = {}
 var _mm_layer: Node2D
+## 【m164 A7 v2.2】内嵌章节预览模式：不抢改位置/缩放，不抢吃按键，并支持叠加快照弹幕层
+var embedded_mode := false
+var snap_bullets: Array = [] ## [{pos:Vector2, rot:float, tex:Texture2D, scale:float, col:Color}] 或激光 {laser:PackedVector2Array, lw:float, col:Color}
 
 func _ready() -> void:
 	## 【修复 20261020】背景不再用 ColorRect 子节点——子节点绘制在父节点
@@ -49,6 +52,8 @@ func _ready() -> void:
 	call_deferred("_adapt")
 
 func _adapt() -> void:
+	if embedded_mode:
+		return
 	## 【崩溃修复 20261003】再点浮窗按钮时旧窗体 queue_free 竞态会令
 	## get_viewport() 为空——判空直接返回（新窗体的 _adapt 会接管适配）
 	var vp := get_viewport()
@@ -61,6 +66,8 @@ func _adapt() -> void:
 
 ## 滚轮=浮窗内缩放（0.5~3.0；批复#7）
 func _unhandled_input(event: InputEvent) -> void:
+	if embedded_mode:
+		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			zoom = clampf(zoom + 0.1, 0.5, 3.0)
@@ -302,9 +309,10 @@ func spawn_event_by_name(event_name: String, at: Vector2, side: int, depth: int)
 ## —— 绘制（与战场同款：MultiMesh+HS材质 / 白色前向轨道 / 激光线）——
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, Vector2(LOGICAL, LOGICAL)), Color(0.04, 0.05, 0.09))
-	_draw_rotate_fan()
-	draw_circle(char_pos, 4.0, Color(0.4, 0.7, 1.0))
-	draw_arc(char_pos, 6.0, 0, TAU, 16, Color.WHITE, 0.5)
+	if not embedded_mode:
+		_draw_rotate_fan()
+		draw_circle(char_pos, 4.0, Color(0.4, 0.7, 1.0))
+		draw_arc(char_pos, 6.0, 0, TAU, 16, Color.WHITE, 0.5)
 	for b in bullets:
 		var bl: Bullet = b
 		if bl.hidden_now:
@@ -317,6 +325,14 @@ func _draw() -> void:
 				w *= 0.3
 			for i in bl.laser_samples.size() - 1:
 				draw_line(bl.laser_samples[i], bl.laser_samples[i + 1], c, w)
+	## 【m164 A7 v2.2】快照激光弹绘制
+	for sb in snap_bullets:
+		if (sb as Dictionary).has("laser"):
+			var pts: PackedVector2Array = sb["laser"]
+			var col2: Color = sb["col"]
+			var lw2: float = float(sb.get("lw", 2.0))
+			for li in pts.size() - 1:
+				draw_line(pts[li], pts[li + 1], col2, lw2)
 		## 【22b 20261030】轨道线并入 MultiMesh（每弹 draw_line ~30µs，
 		## 预览密集时 prim 22000+=卡顿源；战场同修）
 
@@ -359,7 +375,31 @@ func draw_bullet_mm(onto: CanvasItem) -> void:
 			continue
 		if not by_tex.has(bl.tex):
 			by_tex[bl.tex] = []
-		by_tex[bl.tex].append(bl)
+		by_tex[bl.tex].append({
+			"pos": bl.pos,
+			"rot": bl.draw_rotation(),
+			"scale": bl.ev.danmaku_size_muti,
+			"col": Color(bl.modulate_color().r, bl.modulate_color().g, bl.modulate_color().b, bl.current_alpha_01()),
+		})
+	## 【m164 A7 v2.2】合并快照回放弹幕（同款 HS 着色器 MultiMesh 零多余 draw call）
+	for sb in snap_bullets:
+		var sd: Dictionary = sb
+		if sd.has("laser"):
+			continue
+		var stex: Texture2D = sd.get("tex", null)
+		if stex == null:
+			continue
+		if not by_tex.has(stex):
+			by_tex[stex] = []
+		by_tex[stex].append(sd)
+	## 清理本帧不再有实例的旧纹理槽（避免残留残影）
+	for old_tex in _mm_last_cnt.keys():
+		if not by_tex.has(old_tex) and int(_mm_last_cnt[old_tex]) > 0:
+			var omm := _get_mm(old_tex)
+			for oi in int(_mm_last_cnt[old_tex]):
+				if oi < omm.instance_count:
+					omm.set_instance_transform_2d(oi, Transform2D(0, Vector2(-9999, -9999)))
+			_mm_last_cnt[old_tex] = 0
 	for tex in by_tex:
 		var list: Array = by_tex[tex]
 		var mm := _get_mm(tex)
@@ -367,13 +407,14 @@ func draw_bullet_mm(onto: CanvasItem) -> void:
 		if cnt > mm.instance_count:
 			mm.instance_count = cnt
 		for i in cnt:
-			var bl: Bullet = list[i]
-			var xf := Transform2D(bl.draw_rotation(), bl.pos)
-			xf = xf.scaled_local(Vector2(bl.ev.danmaku_size_muti, bl.ev.danmaku_size_muti))
+			var it: Dictionary = list[i]
+			var sc: float = float(it["scale"])
+			var xf := Transform2D(float(it["rot"]), it["pos"] as Vector2)
+			xf = xf.scaled_local(Vector2(sc, sc))
 			mm.set_instance_transform_2d(i, xf)
-			mm.set_instance_color(i, Color(bl.modulate_color().r, bl.modulate_color().g, bl.modulate_color().b, bl.current_alpha_01()))
+			mm.set_instance_color(i, it["col"] as Color)
 		if cnt < int(_mm_last_cnt.get(tex, 0)):
-			for i in range(cnt, _mm_last_cnt[tex]):
+			for i in range(cnt, int(_mm_last_cnt[tex])):
 				mm.set_instance_transform_2d(i, Transform2D(0, Vector2(-9999, -9999)))
 		_mm_last_cnt[tex] = cnt
 		onto.draw_multimesh(mm, tex)

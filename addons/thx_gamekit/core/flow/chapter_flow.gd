@@ -193,14 +193,22 @@ func flow_until(mem: Dictionary) -> int:
 	if str(mem.get("loop", "flow")) == "trigged":
 		return -1
 	var total_ticks := 0
-	for cn2 in String(mem.get("entrance_clips", "")).split(";", false):
-		var cdx2: ClipData = THXKit.resolve_clip(cn2.strip_edges())
+	var max_end_frame := 0
+	for raw_cn in String(mem.get("entrance_clips", "")).split(";", false):
+		var seg := raw_cn.strip_edges()
+		if seg == "":
+			continue
+		var at := seg.find("@")
+		var nm := seg.substr(0, at).strip_edges() if at >= 0 else seg
+		var start_f := seg.substr(at + 1).to_int() if at >= 0 else 0
+		var cdx2: ClipData = THXKit.resolve_clip(nm)
 		if cdx2 != null:
-			var mx := cdx2.length_ticks
+			var mx := cdx2.effective_length()
 			for k in cdx2.ticks.keys():
 				mx = maxi(mx, int(k) + 1)
 			total_ticks += maxi(1, mx)
-	return frames + maxi(30 * 60, total_ticks * 6 + 60)
+			max_end_frame = maxi(max_end_frame, start_f + maxi(1, mx) * 6 + 60)
+	return frames + maxi(30 * 60, maxi(total_ticks * 6 + 60, max_end_frame))
 
 func begin(mem: Dictionary) -> void:
 	print("[章节] 进入 %s（%s） starter 触发%s" % [str(mem.get("id")), str(mem.get("name")),

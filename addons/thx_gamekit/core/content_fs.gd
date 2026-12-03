@@ -69,26 +69,18 @@ static func resolve(rel: String) -> String:
 	var p := content_root().path_join(rel2)
 	if FileAccess.file_exists(p):
 		return p
-	## ①b thxe 包态（作者裁定：导出 thxe 放游戏 exe 同级直接读取——引用态
-	## （散装）与压缩包态（thxe）都可用；与 content/ 同存冲突时默认序=
-	## 散装 content/ 优先（玩家改可覆盖发行包）——可调）
-	## 【m158 A9②】public.thxe 哨兵（作者定稿：共用数据包——覆盖/损坏=响亮提示，
-	## 启动前强制改名语义；打标协议随 public.thxe 实装轮细化）
-	for fp in _thxe_files():
-		if fp.get_file().to_lower() == "public.thxe":
-			var zpub := ZIPReader.new()
-			if zpub.open(fp) != OK:
-				push_error("[ContentFS] ⚠ 共用数据包 public.thxe 损坏或被覆盖——请恢复该文件或将冲突的关卡包改名（public 为保留名）")
-			else:
-				zpub.close()
-	## 【m159 A9①】public.thxe 铺底（作者定稿：共用数据优先于关卡包——引用态
-	## 索引调用共用解压文件；关卡包成员在后=覆盖自己的内容）
-	for fp in _thxe_files():
-		if fp.get_file().to_lower() == "public.thxe" and _zip_has(fp, rel2):
-			return _zip_member(fp, rel2)
-	for fp in _thxe_files():
-		if _zip_has(fp, rel2):
-			return _zip_member(fp, rel2)
+		## ①b thxe 包态（作者裁定：导出 thxe 放游戏 exe 同级直接读取——引用态
+		## （散装）与压缩包态（thxe）都可用；与 content/ 同存冲突时默认序=
+		## 散装 content/ 优先（玩家改可覆盖发行包）——可调）
+		## 【m158→m164 A9①】public.thxe 哨兵（只检一次；损坏或被关卡包 role=level 覆写即响亮报错）
+		_ensure_public_sentinel()
+		## 【m164 A9①】关卡包优先覆盖自己独有内容，未命中再回落 public.thxe 铺底共用
+		for zp in _thxe_files():
+			if str(zp.get("name", "")).to_lower() != "public.thxe" and _zip_has(zp, rel2):
+				return _zip_member(zp, rel2)
+		for zp in _thxe_files():
+			if str(zp.get("name", "")).to_lower() == "public.thxe" and _zip_has(zp, rel2):
+				return _zip_member(zp, rel2)
 	## ② res://mods（包目录）
 	if FileAccess.file_exists("res://mods/" + rel2):
 		return "res://mods/" + rel2
@@ -120,7 +112,35 @@ static func rpath(rel: String) -> String:
 	return p
 
 ## —— thxe 包态（exe 同级 *.thxe——ZIPReader 惰性驻留）——
-static var _thxe_cache: Array = [] ## [{path, zr}]（zr=ZIPReader 已开）
+static var _thxe_cache: Array = [] ## [{path, zr, name}]（zr=ZIPReader 已开）
+static var _public_checked := false
+
+static func check_public_integrity(pub_path: String) -> String:
+	## 校验 public.thxe 合法性（空串=通过；非空=告警消息——探针与启动哨兵共用）
+	if not FileAccess.file_exists(pub_path):
+		return ""
+	var zr := ZIPReader.new()
+	if zr.open(pub_path) != OK:
+		return "共用数据包 public.thxe 损坏或不可读——请恢复该文件或将冲突关卡包改名（public 为保留名）"
+	var err_msg := ""
+	if zr.get_files().has("manifest.json"):
+		var txt := zr.read_file("manifest.json").get_string_from_utf8()
+		var v: Variant = JSON.parse_string(txt)
+		if v is Dictionary and str((v as Dictionary).get("role", "")) == "level":
+			err_msg = "共用数据包 public.thxe 被关卡包覆盖（role=level）——启动前必须将冲突文件改名并恢复 public.thxe"
+	zr.close()
+	return err_msg
+
+static func _ensure_public_sentinel() -> void:
+	if _public_checked:
+		return
+	_public_checked = true
+	for zp in _thxe_files():
+		if str(zp.get("name", "")).to_lower() == "public.thxe":
+			var msg := check_public_integrity(str(zp.get("path", "")))
+			if msg != "":
+				push_error("[ContentFS] ⚠ " + msg)
+			break
 
 static func _thxe_files() -> Array:
 	if not _thxe_cache.is_empty():
@@ -172,6 +192,8 @@ static func read_text(rel: String) -> String:
 	var p := resolve(rel)
 	if p == "":
 		return ""
+	if p.begins_with("thxe://"):
+		return _read_thxe_member(p).get_string_from_utf8()
 	return FileAccess.get_file_as_string(p)
 
 ## —— 纹理装载：res://（pck 重映射/编辑器导入管线）先 load()；外置全局路径

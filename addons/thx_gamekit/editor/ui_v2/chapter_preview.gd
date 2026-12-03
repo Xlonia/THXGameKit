@@ -1,24 +1,59 @@
 extends Node2D
 ## =============================================================
-## chapter_preview —— A7 章节运行预览副本（作者批复"专业化一个副本用于预览"）
-## v1 骨架：ChapterFlow 真实驱动（start_rows+tick 并行跑——触发器/流转真实走）
-## +章节 entrance_clips 调度（片段到点→danmaku_preview_stage 实弹播放）
-## +400×400 场地框剪影（角色出场渲染 v2 待）。
-## 用途：弹幕片段→章节 链路可运行性验证（作者测试口径）。
+## chapter_preview —— A7 章节运行预览副本（v2.2 完整闭环）
+## 原理链：
+##   1. ChapterFlow 真实驱动（从选定章 cur_ri 起步，全信号接线：
+##      op_requested / entrance / char_entered / char_exited /
+##      char_driven / background_changed / chapter_started / flow_finished）
+##   2. ClipData 快照缓存（作者 1203 架构定稿）：
+##      - 相对火力点位置序列（与角色运动解耦，改 moves 零重建）
+##      - 随机变量冻结（确定性采样）
+##      - 全过期时间裁剪（tick + expire_frame <= anchor 直接跳过）
+##      - 锚点进行中片段查表瞬时还原（零历史累积卡顿）
+##   3. 多片段并发播放（同轨消费 entrance_clips 与触发器 playclips，
+##      彻底根除 set_clip 清场与 _clip_playing 重入死锁）
+##   4. 角色出场剪影与 moves 运动轨迹渲染（chars/moves 实时可视化）
 ## 无 class_name（自定位挂接）。
 ## =============================================================
 const C_CANVAS := Color("141419")
-const C_BORDER := Color("33333d")
+const C_BORDER := Color("3b3b4a")
+const C_CHAR := Color(0.32, 0.86, 1.0, 0.92)
+const C_CHAR_RING := Color(0.95, 0.55, 0.85, 0.85)
+const C_TRAIL := Color(0.32, 0.86, 1.0, 0.35)
+const C_DEFAULT_ORIGIN := Vector2(200.0, 120.0)
+const STAGE_POS := Vector2(10.0, 36.0)
+const STAGE_SIZE := 400.0
+const MAX_SNAP_BULLETS := 2000 ## 预览总弹数红线（与 danmaku_preview_stage 一致）
+const MAX_ACTIVE_SNAPS := 24 ## 并发快照实例上限（防高频脚本雪崩）
 
 var rows: Array = [] ## 章节链（工作集 _ch_rows 同源）
-var cur_ri := 0 ## 当前预览章 idx
+var cur_ri := 0 ## 当前预览起始章 idx
 var flow: Node = null ## ChapterFlow 实例
-var stage: Node2D = null ## danmaku_preview_stage
-var lt := 0 ## 章节局部帧（60fps tick）——唯一预览时基（F1 修正：flow 并行不参与调度）
-var start_tick := 0 ## 【m163 v2】锚点（=编辑器播放头——调度裁剪基准）
-var _sched: Array = [] ## 本章片段调度 [{name, tick, fired}]
-var lengths: Dictionary = {} ## 片段名→时长
-var info: Label = null
+var stage: Node2D = null ## danmaku_preview_stage（内嵌复用 HS MultiMesh 管线）
+var lt := 0 ## 章节局部帧（60fps）——唯一预览时基（F1：与 flow 同步 1:1）
+var start_tick := 0 ## 锚点帧（=编辑器播放头——裁剪与起播基准）
+var paused := false
+var lengths: Dictionary = {} ## 片段名→时长（clip ticks）
+
+var _sched: Array = [] ## 当前章入场片段调度 [{name, tick, clip, snap, expire_frame, fired, pruned}]
+var _active_snaps: Array = [] ## 进行中的快照实例 [{name, start_frame, snap, expire_frame, origin, source}]
+var _chars: Dictionary = {} ## 角色名 -> {pos: Vector2, active: bool, trail: PackedVector2Array}
+var _op_log: Array = [] ## 消费到的脚本指令历史（供探针与诊断）
+var _thr_fired: Dictionary = {} ## threshold 触发器上升沿锁存（章内防 chaptertime>=N 每帧雪崩）
+var _last_toast := ""
+var _toast_ttl := 0
+var _bg_name := ""
+var _active_ch_id := ""
+var _pruned_count := 0
+var _loop_len := 1200
+var _initialized_flow := false
+var _flow_done_flag := false
+var _missing_clips: Array = []
+
+var _cap_lbl: Label = null
+var _info_lbl: Label = null
+var _pause_btn: Button = null
+var _overlay: Node2D = null
 
 func setup(rows_: Array, ri: int, lengths_: Dictionary, start: int = 0) -> void:
 	rows = rows_
@@ -27,81 +62,511 @@ func setup(rows_: Array, ri: int, lengths_: Dictionary, start: int = 0) -> void:
 	start_tick = maxi(start, 0)
 
 func _ready() -> void:
-	var bg := ColorRect.new()
-	bg.color = C_CANVAS
-	bg.size = Vector2(400, 400)
-	bg.position = Vector2(10, 40)
-	add_child(bg)
-	var border := ColorRect.new()
-	border.color = C_BORDER
-	border.size = Vector2(400, 2)
-	border.position = Vector2(10, 38)
-	add_child(border)
-	var cap := Label.new()
-	cap.text = "章节运行预览（A7 副本——弹幕链路实弹验证）"
-	cap.position = Vector2(10, 6)
-	add_child(cap)
-	stage = (load("res://addons/thx_gamekit/editor/danmaku_preview_stage.gd") as GDScript).new()
-	stage.position = Vector2(10, 40)
-	add_child(stage)
-	info = Label.new()
-	info.position = Vector2(10, 446)
-	info.add_theme_font_size_override("font_size", 11)
-	add_child(info)
+	_cap_lbl = Label.new()
+	_cap_lbl.text = "章节运行预览（A7 v2.2——快照缓存·全信号·角色渲染）"
+	_cap_lbl.position = Vector2(10, 6)
+	_cap_lbl.add_theme_font_size_override("font_size", 12)
+	add_child(_cap_lbl)
+
+	## 1. 内嵌弹幕渲染舞台（必须走 THXKit.kpath 兼容 th75 子模块与 THXGameKit 本部）
+	var stage_cls: GDScript = load(THXKit.kpath("res://addons/thx_gamekit/editor/danmaku_preview_stage.gd"))
+	if stage_cls != null:
+		stage = stage_cls.new()
+		stage.embedded_mode = true
+		stage.position = STAGE_POS
+		stage.scale = Vector2.ONE
+		add_child(stage)
+
+	## 2. 前景叠层（场地框/角色剪影/运动轨迹/HUD toast）
+	_overlay = _PreviewOverlay.new()
+	_overlay.host = self
+	_overlay.position = STAGE_POS
+	_overlay.z_index = 10
+	add_child(_overlay)
+
+	## 3. 底部交互控制条
+	var bar := HBoxContainer.new()
+	bar.position = Vector2(10, 442)
+	bar.add_theme_constant_override("separation", 6)
+	add_child(bar)
+
+	_pause_btn = Button.new()
+	_pause_btn.text = "⏸ 暂停"
+	_pause_btn.focus_mode = Control.FOCUS_NONE
+	_pause_btn.pressed.connect(_toggle_pause)
+	bar.add_child(_pause_btn)
+
+	var anchor_btn := Button.new()
+	anchor_btn.text = "⏮ 回锚点"
+	anchor_btn.focus_mode = Control.FOCUS_NONE
+	anchor_btn.pressed.connect(func(): restart_from(start_tick))
+	bar.add_child(anchor_btn)
+
+	var zero_btn := Button.new()
+	zero_btn.text = "🔄 从0重播"
+	zero_btn.focus_mode = Control.FOCUS_NONE
+	zero_btn.pressed.connect(func(): restart_from(0))
+	bar.add_child(zero_btn)
+
+	var next_btn := Button.new()
+	next_btn.text = "⏭ 触发转场"
+	next_btn.tooltip_text = "调用 flow.trigged() 测试章节流转"
+	next_btn.focus_mode = Control.FOCUS_NONE
+	next_btn.pressed.connect(func():
+		if flow != null and flow.has_method("trigged"):
+			flow.trigged())
+	bar.add_child(next_btn)
+
+	## 4. 状态栏
+	_info_lbl = Label.new()
+	_info_lbl.position = Vector2(10, 476)
+	_info_lbl.add_theme_font_size_override("font_size", 11)
+	add_child(_info_lbl)
+
+	restart_from(start_tick)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo:
+		var kc: Key = (event as InputEventKey).keycode
+		if kc == KEY_ESCAPE:
+			var w := get_window()
+			if w != null and w != get_tree().root:
+				w.queue_free()
+		elif kc == KEY_SPACE:
+			_toggle_pause()
+
+func _toggle_pause() -> void:
+	paused = not paused
+	if _pause_btn != null:
+		_pause_btn.text = "▶ 继续" if paused else "⏸ 暂停"
+
+## 重置并从指定锚点帧起播（支持锚点全过期裁剪+进行中弹幕查表瞬时还原）
+func restart_from(anchor_f: int) -> void:
+	start_tick = maxi(anchor_f, 0)
+	_active_snaps.clear()
+	_chars.clear()
+	_op_log.clear()
+	_thr_fired.clear()
+	_missing_clips.clear()
+	_last_toast = ""
+	_toast_ttl = 0
+	_bg_name = ""
+	_flow_done_flag = false
+	_initialized_flow = false
+	if stage != null:
+		stage.snap_bullets.clear()
+		stage.bullets.clear()
 	_flow_start()
-	_resched()
+	_load_chapter_schedule(_current_row(), start_tick)
+	if start_tick > 0:
+		_sync_flow_to_anchor(start_tick)
+	_initialized_flow = true
+	_render_snap_frame()
+	_update_info()
+
+func _current_row() -> Dictionary:
+	if flow != null and not (flow.get("run") as Array).is_empty():
+		return (flow.get("run") as Array)[0] as Dictionary
+	if cur_ri >= 0 and cur_ri < rows.size():
+		return rows[cur_ri] as Dictionary
+	return {}
 
 func _flow_start() -> void:
-	## ChapterFlow 真实驱动（触发器/流转并行走——v1 不接宿主信号，v2 接）
-	var cf_cls: GDScript = load("res://addons/thx_gamekit/core/flow/chapter_flow.gd")
+	if flow != null and is_instance_valid(flow):
+		flow.queue_free()
+		flow = null
+	var cf_cls: GDScript = load(THXKit.kpath("res://addons/thx_gamekit/core/flow/chapter_flow.gd"))
+	if cf_cls == null:
+		return
 	flow = cf_cls.new()
 	add_child(flow)
-	flow.start_rows(rows.duplicate(true))
+	## 全量宿主信号接线（专案三.3）
+	flow.op_requested.connect(_on_flow_op)
+	flow.entrance.connect(_on_flow_entrance)
+	flow.char_entered.connect(_on_char_enter)
+	flow.char_exited.connect(_on_char_exit)
+	flow.char_driven.connect(_on_char_drive)
+	flow.background_changed.connect(_on_bg_changed)
+	flow.chapter_started.connect(_on_ch_started)
+	flow.chapter_ended.connect(_on_ch_ended)
+	flow.flow_finished.connect(_on_flow_finished)
+	## 从选定章 cur_ri 开始切片喂入 ChapterFlow（解决"与章节对接不对"根因）
+	var sub_rows: Array = []
+	if cur_ri >= 0 and cur_ri < rows.size():
+		sub_rows = rows.slice(cur_ri)
+	flow.start_rows(sub_rows.duplicate(true))
 
-func _resched() -> void:
-	## 当前章 entrance_clips → 调度表
-	_sched.clear()
-	lt = 0
-	if cur_ri < 0 or cur_ri >= rows.size():
+## 将 ChapterFlow 的帧时基与角色状态快速对齐至锚点（不重演历史弹幕，零卡顿）
+func _sync_flow_to_anchor(anchor_f: int) -> void:
+	if flow == null or anchor_f <= 0:
 		return
-	var ch: Dictionary = rows[cur_ri]
+	var run_arr: Array = flow.get("run") as Array
+	if run_arr.is_empty():
+		return
+	flow.set("frames", anchor_f)
+	for mem0 in run_arr:
+		var mem: Dictionary = mem0 as Dictionary
+		var ch_id := str(mem.get("id", ""))
+		## 1. 先计算在 anchor_f 时刻已在场的角色（enter <= anchor_f 且未 exit）
+		for ce in ChapterData.parse_char_entries(str(mem.get("chars", ""))):
+			var enter_t: int = int(ce["enter"])
+			var exit_t: int = int(ce["exit"])
+			var nm := str(ce["name"])
+			if enter_t <= anchor_f and (exit_t < 0 or anchor_f < exit_t):
+				var key := ch_id + "|" + nm
+				var cstate: Dictionary = flow.get("chars_state") as Dictionary
+				cstate[key] = {"entered": true}
+				_on_char_enter(nm, ce["pos"] as Vector2)
+		## 2. 按当前 anchor_f 直接求值 moves 贝塞尔位置（或 phy 当前段）
+		if flow.has_method("moves_tick"):
+			flow.moves_tick(mem, anchor_f, ch_id)
+
+func _resolve_event(ev_name: String) -> DanmakuEventData:
+	var e: DanmakuEventData = GameGlobals.get_event(ev_name)
+	if e != null:
+		return e
+	return THXKit.get_event(ev_name)
+
+func _resolve_clip(clip_name: String) -> ClipData:
+	for c in GameGlobals.editor_clips:
+		if str(c.clip_name) == clip_name:
+			return c as ClipData
+	return THXKit.resolve_clip(clip_name)
+
+func _current_fire_origin() -> Vector2:
+	## 角色出场则以首位活跃角色为火力点参考（角色移动只改发射点绝对偏移，快照零重建）
+	for nm in _chars:
+		var st: Dictionary = _chars[nm]
+		if bool(st.get("active", false)):
+			return st["pos"] as Vector2
+	return C_DEFAULT_ORIGIN
+
+## 装载当前章 entrance_clips → 调度表（附快照缓存 + 全过期裁剪 + 锚点进行中还原）
+func _load_chapter_schedule(ch: Dictionary, anchor_f: int) -> void:
+	_sched.clear()
+	_active_snaps.clear()
+	_missing_clips.clear()
+	_pruned_count = 0
+	lt = anchor_f
+	_active_ch_id = str(ch.get("id", "?"))
+	if _cap_lbl != null:
+		_cap_lbl.text = "章节运行预览（A7 v2.2）—— %s（%s）" % [_active_ch_id, str(ch.get("name", ""))]
+	var max_end := 1200
+	var ev_resolver := Callable(self, "_resolve_event")
 	for seg in str(ch.get("entrance_clips", "")).split(";", false):
-		var at := seg.find("@")
-		var nm := seg.substr(0, at).strip_edges() if at >= 0 else seg.strip_edges()
-		var tk := seg.substr(at + 1).to_int() if at >= 0 else 0
-		_sched.append({"name": nm, "tick": tk, "fired": false})
-	info.text = "章 %s｜lt=%d" % [str(ch.get("id", "?")), lt]
+		var s := seg.strip_edges()
+		if s == "":
+			continue
+		var at := s.find("@")
+		var nm := s.substr(0, at).strip_edges() if at >= 0 else s
+		var tk: int = s.substr(at + 1).to_int() if at >= 0 else 0
+		var cd: ClipData = _resolve_clip(nm)
+		var snap_d: Dictionary = {}
+		var exp_f := 0
+		if cd != null:
+			snap_d = cd.ensure_snap(ev_resolver)
+			exp_f = int(snap_d.get("expire_frame", 0))
+		else:
+			if not _missing_clips.has(nm):
+				_missing_clips.append(nm)
+		max_end = maxi(max_end, tk + exp_f + 120)
+		var entry := {
+			"name": nm, "tick": tk, "clip": cd, "snap": snap_d,
+			"expire_frame": exp_f, "fired": false, "pruned": false,
+		}
+		## 【全过期时间裁剪（作者架构定稿）】锚点前所有弹幕已完全过期 → 忽略跳过
+		if tk + exp_f <= anchor_f:
+			entry["fired"] = true
+			entry["pruned"] = true
+			_pruned_count += 1
+		elif tk <= anchor_f and cd != null and exp_f > 0:
+			## 【锚点进行中瞬时还原】无须逐帧重算，直接按当前 rel_f 查快照表还原
+			entry["fired"] = true
+			_spawn_snap_instance(nm, tk, snap_d, exp_f, _current_fire_origin(), "entrance_seek")
+		_sched.append(entry)
+	_loop_len = max_end
+
+func _spawn_snap_instance(nm: String, start_f: int, snap_d: Dictionary, exp_f: int, origin: Vector2, src_tag: String) -> void:
+	if exp_f <= 0 or snap_d.is_empty():
+		return
+	while _active_snaps.size() >= MAX_ACTIVE_SNAPS:
+		_active_snaps.pop_front()
+	_active_snaps.append({
+		"name": nm,
+		"start_frame": start_f,
+		"snap": snap_d,
+		"expire_frame": exp_f,
+		"origin": origin,
+		"source": src_tag,
+	})
+
+## 从脚本操作或外部按片段名即刻触发快照播放（与 entrance_clips 同轨）
+func trigger_play_clip(clip_name: String, origin: Vector2 = Vector2.INF, src_tag: String = "op_playclips") -> bool:
+	var nm := clip_name.strip_edges()
+	var cd := _resolve_clip(nm)
+	if cd == null:
+		if not _missing_clips.has(nm):
+			_missing_clips.append(nm)
+		return false
+	var snap_d := cd.ensure_snap(Callable(self, "_resolve_event"))
+	var exp_f: int = int(snap_d.get("expire_frame", 0))
+	var orig: Vector2 = origin if origin != Vector2.INF else _current_fire_origin()
+	_spawn_snap_instance(nm, lt, snap_d, exp_f, orig, src_tag)
+	return true
 
 func _physics_process(_delta: float) -> void:
+	if paused:
+		return
+	if _toast_ttl > 0:
+		_toast_ttl -= 1
+	## F1 唯一时基：flow.tick 与 lt 严格 1:1 同频推进
 	if flow != null and flow.has_method("tick"):
 		flow.tick()
 	lt += 1
-	## 片段调度（到点实弹播放一轮）——【m163 v2】锚点裁剪+防重入
-	for s in _sched:
+
+	## 到点发射（并发实例，彻底告别 set_clip 清场与重入卡死）
+	for s0 in _sched:
+		var s: Dictionary = s0 as Dictionary
 		if bool(s["fired"]):
 			continue
-		var eff: int = int(lengths.get(str(s["name"]), 100))
-		var st9 := int(s["tick"])
-		if st9 + eff <= start_tick:
-			s["fired"] = true ## 【锚点裁剪】锚点前已完结片段——忽略（作者：多余弹幕渲染）
-			continue
-		if lt >= st9:
-			if stage != null and bool(stage.get("_clip_playing")):
-				continue ## 【F2 防重入】播放中推迟到空闲（fired 不置真）
+		var st_f: int = int(s["tick"])
+		if lt >= st_f:
 			s["fired"] = true
-			var cd: ClipData = null
-			for c in GameGlobals.editor_clips:
-				if str(c.clip_name) == str(s["name"]):
-					cd = c
-					break
-			if cd != null and stage != null:
-				stage.set_clip(cd)
-				stage._play_clip(cd) ## 实弹播放一轮（片段逐 tick 发射链）
+			var cd: ClipData = s["clip"] as ClipData
+			if cd != null:
+				## 若参数刚被改过导致 snap_ver 递增，自动惰性重建
+				var snap_d: Dictionary = cd.ensure_snap(Callable(self, "_resolve_event"))
+				var exp_f: int = int(snap_d.get("expire_frame", 0))
+				s["snap"] = snap_d
+				s["expire_frame"] = exp_f
+				_spawn_snap_instance(str(s["name"]), lt, snap_d, exp_f, _current_fire_origin(), "entrance")
+
+	## 渲染本帧所有活跃快照实例（并剔除已达全过期时间的实例）
+	_render_snap_frame()
+
+	## F5 回卷演示：单章播放到达估算尾帧且已完结或仍在演示循环 → 回到锚点重演
+	if lt >= _loop_len:
+		restart_from(start_tick)
+		return
+
+	if lt % 15 == 0:
+		_update_info()
+
+func _render_snap_frame() -> void:
+	var out: Array = []
+	for i in range(_active_snaps.size() - 1, -1, -1):
+		var inst: Dictionary = _active_snaps[i] as Dictionary
+		var rel_f: int = lt - int(inst["start_frame"])
+		var exp_f: int = int(inst["expire_frame"])
+		if rel_f < 0:
+			continue
+		if rel_f >= exp_f:
+			_active_snaps.remove_at(i)
+			continue
+		var snap_d: Dictionary = inst["snap"] as Dictionary
+		var frames_map: Dictionary = snap_d.get("frames", {}) as Dictionary
+		if not frames_map.has(rel_f):
+			continue
+		var origin: Vector2 = inst["origin"] as Vector2
+		for item0 in (frames_map[rel_f] as Array):
+			if out.size() >= MAX_SNAP_BULLETS:
+				break
+			var item: Dictionary = item0 as Dictionary
+			if item.has("laser"):
+				var src_pts: PackedVector2Array = item["laser"]
+				var abs_pts := PackedVector2Array()
+				for pt in src_pts:
+					abs_pts.append(origin + pt)
+				out.append({"laser": abs_pts, "lw": float(item.get("lw", 2.0)), "col": item["col"]})
 			else:
-				if info != null:
-					info.text = "⚠ 片段 %s 不在工作集（素材库双击加载后重试）" % str(s["name"])
-	if lt >= 1200: ## 20 秒一轮回卷（演示循环）
-		_resched()
-	if info != null and lt % 30 == 0:
-		var ch: Dictionary = rows[cur_ri] if cur_ri < rows.size() else {}
-		info.text = "章 %s｜lt=%d｜flow=%s" % [str(ch.get("id", "?")), lt, "运行中" if flow != null else "未接"]
+				out.append({
+					"pos": origin + (item["rel"] as Vector2),
+					"rot": float(item["rot"]),
+					"tex": item["tex"],
+					"scale": float(item["scale"]),
+					"col": item["col"],
+				})
+		if out.size() >= MAX_SNAP_BULLETS:
+			break
+	if stage != null:
+		stage.snap_bullets = out
+		if stage._mm_layer != null:
+			stage._mm_layer.queue_redraw()
+		stage.queue_redraw()
+	if _overlay != null:
+		_overlay.queue_redraw()
+
+## =============================================================
+## ChapterFlow 宿主信号消费（专案三.3 + 三.4）
+## =============================================================
+func _on_flow_op(script_or_op: String, arg_extra: String, where: String) -> void:
+	var raw := script_or_op.strip_edges()
+	if raw == "":
+		return
+	## threshold 触发器：chapter_flow 遵循"上下沿消费方管理"，章内同一规则上升沿触发一次（防 chaptertime>=N 每帧雪崩）
+	if where == "threshold":
+		var tkey := _active_ch_id + "|" + raw + "|" + arg_extra
+		if _thr_fired.has(tkey):
+			return
+		_thr_fired[tkey] = true
+	var op := ""
+	var arg := ""
+	if arg_extra != "":
+		## 两参直发格式（如 chapter_flow 音乐提示：op="toast", arg="【章节音乐】..."）
+		op = raw.to_lower()
+		arg = arg_extra
+	else:
+		var lp := raw.find("(")
+		if lp > 0 and raw.ends_with(")"):
+			op = raw.substr(0, lp).strip_edges().to_lower()
+			arg = raw.substr(lp + 1, raw.length() - lp - 2).strip_edges()
+		else:
+			op = raw.to_lower()
+	_log_op(op, arg, where)
+	match op:
+		"toast":
+			_show_toast(arg)
+		"print":
+			_show_toast("[print] " + arg)
+		"playclips":
+			if not trigger_play_clip(arg, Vector2.INF, "op:" + where):
+				_show_toast("⚠ playclips 未找到片段：%s" % arg)
+		"cancel":
+			_active_snaps.clear()
+			_show_toast("cancel：已清空进行中片段")
+		"letenemy", "letchara":
+			_exec_preview_let(arg, where)
+
+func _exec_preview_let(arg: String, where: String) -> void:
+	var bi := arg.find("{")
+	if bi < 0 or not arg.ends_with("}"):
+		return
+	var sel := arg.substr(0, bi).strip_edges()
+	var body := arg.substr(bi + 1, arg.length() - bi - 2)
+	var orig := _current_fire_origin()
+	if _chars.has(sel) and bool((_chars[sel] as Dictionary).get("active", false)):
+		orig = (_chars[sel] as Dictionary)["pos"] as Vector2
+	for seg in body.split(";", false):
+		var s := seg.strip_edges()
+		var pl := s.find("(")
+		if pl <= 0 or not s.ends_with(")"):
+			continue
+		var sub_op := s.substr(0, pl).strip_edges().to_lower()
+		var sub_arg := s.substr(pl + 1, s.length() - pl - 2).strip_edges()
+		if sub_op == "playclips" or sub_op == "loopclips":
+			trigger_play_clip(sub_arg, orig, "let:" + where)
+
+func _log_op(op: String, arg: String, where: String) -> void:
+	_op_log.append({"lt": lt, "op": op, "arg": arg, "where": where})
+	if _op_log.size() > 64:
+		_op_log.pop_front()
+
+func _show_toast(msg: String) -> void:
+	_last_toast = msg
+	_toast_ttl = 180
+
+func _on_flow_entrance(_mem: Dictionary) -> void:
+	## 首次启动的调度已在 restart_from 中带 start_tick 完成；后续流转切章在 _on_ch_started 重调度
+	pass
+
+func _on_ch_started(mem: Dictionary) -> void:
+	var nid := str(mem.get("id", "?"))
+	if _initialized_flow and nid != _active_ch_id:
+		## 章节真实流转进入下一章：自动重置章内局部帧并加载新章调度
+		_chars.clear()
+		_thr_fired.clear()
+		_load_chapter_schedule(mem, 0)
+		_show_toast("流转进入章：%s" % nid)
+
+func _on_ch_ended(mem: Dictionary) -> void:
+	_log_op("chapter_ended", str(mem.get("id", "")), "flow")
+
+func _on_flow_finished() -> void:
+	_flow_done_flag = true
+	_show_toast("章节链完结（the_fin）——到尾自动回卷")
+
+func _on_char_enter(ent_name: String, pos: Vector2) -> void:
+	var p := pos.clamp(Vector2.ZERO, Vector2(STAGE_SIZE, STAGE_SIZE))
+	_chars[ent_name] = {"pos": p, "active": true, "trail": PackedVector2Array([p])}
+
+func _on_char_exit(ent_name: String) -> void:
+	if _chars.has(ent_name):
+		(_chars[ent_name] as Dictionary)["active"] = false
+
+func _on_char_drive(ent_name: String, pos: Vector2) -> void:
+	var p := pos.clamp(Vector2.ZERO, Vector2(STAGE_SIZE, STAGE_SIZE))
+	if not _chars.has(ent_name):
+		_chars[ent_name] = {"pos": p, "active": true, "trail": PackedVector2Array([p])}
+	else:
+		var st: Dictionary = _chars[ent_name] as Dictionary
+		st["pos"] = p
+		st["active"] = true
+		var tr: PackedVector2Array = st["trail"]
+		if tr.is_empty() or tr[tr.size() - 1].distance_squared_to(p) > 4.0:
+			tr.append(p)
+			if tr.size() > 48:
+				tr.remove_at(0)
+			st["trail"] = tr
+
+func _on_bg_changed(path: String) -> void:
+	_bg_name = path.get_file() if path != "" else ""
+
+func _update_info() -> void:
+	if _info_lbl == null:
+		return
+	var bcnt: int = stage.snap_bullets.size() if stage != null else 0
+	var active_chars := 0
+	for nm in _chars:
+		if bool((_chars[nm] as Dictionary).get("active", false)):
+			active_chars += 1
+	var miss_txt := ""
+	if not _missing_clips.is_empty():
+		miss_txt = "｜⚠缺片段:%s" % ",".join(PackedStringArray(_missing_clips))
+	_info_lbl.text = "章 %s｜lt=%d（锚=%d·裁=%d）｜弹=%d｜角色=%d｜流=%s%s" % [
+		_active_ch_id, lt, start_tick, _pruned_count, bcnt, active_chars,
+		"完结" if _flow_done_flag else ("运行中" if flow != null else "未接"), miss_txt]
+
+## 辅助前景层：画边框、角色剪影/轨迹、背景标记、toast 浮条
+class _PreviewOverlay extends Node2D:
+	var host: Node2D = null
+
+	func _draw() -> void:
+		if host == null:
+			return
+		var sz := Vector2(STAGE_SIZE, STAGE_SIZE)
+		draw_rect(Rect2(Vector2.ZERO, sz), C_BORDER, false, 2.0)
+		var fnt: Font = ThemeDB.fallback_font
+		## 默认火力点准星（无出场角色时提示默认发射源）
+		var any_char := false
+		for nm in host._chars:
+			if bool((host._chars[nm] as Dictionary).get("active", false)):
+				any_char = true
+				break
+		if not any_char:
+			var o: Vector2 = C_DEFAULT_ORIGIN
+			draw_arc(o, 7.0, 0.0, TAU, 20, Color(0.7, 0.75, 0.9, 0.45), 1.2)
+			draw_line(o + Vector2(-10, 0), o + Vector2(10, 0), Color(0.7, 0.75, 0.9, 0.35), 1.0)
+			draw_line(o + Vector2(0, -10), o + Vector2(0, 10), Color(0.7, 0.75, 0.9, 0.35), 1.0)
+		## 角色运动轨迹与剪影
+		for nm2 in host._chars:
+			var st: Dictionary = host._chars[nm2] as Dictionary
+			if not bool(st.get("active", false)):
+				continue
+			var tr: PackedVector2Array = st["trail"]
+			if tr.size() >= 2:
+				draw_polyline(tr, C_TRAIL, 1.5)
+			var p: Vector2 = st["pos"] as Vector2
+			draw_circle(p, 7.0, Color(0.18, 0.35, 0.55, 0.75))
+			draw_arc(p, 9.0, 0.0, TAU, 24, C_CHAR, 1.8)
+			draw_arc(p, 4.0, 0.0, TAU, 16, C_CHAR_RING, 1.5)
+			if fnt != null:
+				draw_string(fnt, p + Vector2(-20, -13), str(nm2), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.92, 0.96, 1.0, 0.95))
+		## 背景名标注
+		if host._bg_name != "" and fnt != null:
+			draw_rect(Rect2(Vector2(6, 6), Vector2(160, 18)), Color(0.08, 0.08, 0.12, 0.72))
+			draw_string(fnt, Vector2(10, 19), "BG: " + host._bg_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.75, 0.88, 1.0))
+		## toast 浮条
+		if host._toast_ttl > 0 and host._last_toast != "" and fnt != null:
+			var alpha: float = minf(1.0, float(host._toast_ttl) / 30.0)
+			draw_rect(Rect2(Vector2(8, STAGE_SIZE - 28), Vector2(STAGE_SIZE - 16, 22)), Color(0.06, 0.08, 0.14, 0.82 * alpha))
+			draw_string(fnt, Vector2(14, STAGE_SIZE - 13), host._last_toast, HORIZONTAL_ALIGNMENT_LEFT, STAGE_SIZE - 28, 11, Color(1.0, 0.92, 0.65, alpha))
