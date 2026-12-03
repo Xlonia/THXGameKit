@@ -171,10 +171,17 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _drag_rule >= 0:
 		var mm := event as InputEventMouseMotion ## 【m149 修】mb 为 if 分支局部——此处不可见（解析炸=画布从未建成）
 		var row: Dictionary = rows[_drag_rule]
+		## 【m160 作者令】Ctrl=复原为拖动开始前数值（_drag_box0 快照）
+		if Input.is_key_pressed(KEY_CTRL):
+			row["box"] = _drag_box0
+			box_written.emit(_drag_rule, _drag_box0)
+			queue_redraw()
+			return
 		var parts := _drag_box0.split(",")
 		while parts.size() < 4:
 			parts.append("")
-		var dfield := (_to_field(mm.position) - _to_field(_drag_from))
+		var damp2 := 0.2 if Input.is_key_pressed(KEY_SHIFT) else 1.0 ## 【m160】Shift=微调 1/5
+		var dfield := (_to_field(mm.position) - _to_field(_drag_from)) * damp2
 		if _drag_corner == 4:
 			for axis in [0, 1]:
 				if parts[axis * 2].strip_edges() != "":

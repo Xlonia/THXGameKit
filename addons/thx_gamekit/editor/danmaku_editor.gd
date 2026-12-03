@@ -3137,6 +3137,31 @@ func _open_help_panel() -> void:
 	_help_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_help_panel.reset_size()
 
+func _make_tool_mini(cat: int) -> Control:
+	## 【m160】底坞迷你工具窗（原浮窗常驻化——分类+搜索+双击插入）
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 2)
+	var cap := Label.new()
+	cap.text = TOOL_CATS[cat] if cat >= 0 and cat < TOOL_CATS.size() else "?"
+	cap.add_theme_font_size_override("font_size", 11)
+	v.add_child(cap)
+	var lst := ItemList.new()
+	lst.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lst.custom_minimum_size = Vector2(170, 90)
+	v.add_child(lst)
+	var rebuild := func():
+		lst.clear()
+		for entry in _tool_entries(cat, ""):
+			lst.add_item(entry)
+	rebuild.call()
+	lst.item_activated.connect(func(i: int):
+		if i >= 0 and i < lst.item_count:
+			var txt := lst.get_item_text(i)
+			var pi3 := txt.find("→ ")
+			_expr_insert(txt.substr(pi3 + 2) if pi3 >= 0 else txt))
+	return v
+
 func _tool_entries(cat: int, kw: String) -> Array:
 	## 【m158 A4】工具目录条目（真实数据源：VAR_SYSTEMS/RUNTIME_VARS/OP_TOOLS）
 	var out: Array = []
@@ -3221,11 +3246,15 @@ func _build_dm_dock_bottom() -> Control:
 	evbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	brow.add_child(evbox)
 	evbox.add_child(_shell_cls_v2.make_label("事件选取走左坞素材库「弹幕」类别（双击跳转）——此处为参数与运算引入工具", true, 10))
-	var ql := Label.new()
-	ql.text = "常用变量：t=帧时刻　emit=发射帧　· 常用运算：sin/cos/abs/min/max/rnd/rnd_range/deg_to_rad"
-	ql.add_theme_font_size_override("font_size", 11)
-	ql.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	evbox.add_child(ql)
+	## 【m160 作者令】变量窗口与运算窗口（原两浮窗常驻化——替换一段字速查）
+	var winrow := HBoxContainer.new()
+	winrow.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	winrow.add_theme_constant_override("separation", 8)
+	evbox.add_child(winrow)
+	winrow.add_child(_make_tool_mini(0)) ## 变量引用
+	winrow.add_child(_make_tool_mini(1)) ## 运行时返回变量
+	winrow.add_child(_make_tool_mini(2)) ## 算数方法
+	winrow.add_child(_make_tool_mini(3)) ## godot 原生拓展运算
 	## 符卡列表
 	var spbox := VBoxContainer.new()
 	spbox.custom_minimum_size = Vector2(220, 0)
@@ -3889,6 +3918,9 @@ func _make_form_page(tab_name: String, schema: Array, ev: DanmakuEventData) -> S
 			label.tooltip_text = row[1] ## 兜底=标签自身（悬停仍有反馈）
 		grid.add_child(label)
 		var w: Control = _make_widget(row, ev)
+		## 【m160 作者令】每个能填写/修改的参数文字框=悬停注释（参数名+策划案解释）
+		w.tooltip_text = "%s
+%s" % [str(row[1]), str(_PARAM_DOCS.get(row[0], "（策划案解释待补）"))]
 		## 表达式输入框旁挂"参/运"小按钮（BoardBasic2：工具紧邻输入框，
 		## 变量用按钮点选代替键盘输入）
 		if row[2] == "expr" or row[2] == "expr_num":

@@ -15,6 +15,7 @@ var chara_name := "" ## 当前角色键名
 var row: Dictionary = {} ## CharaDB 行副本（拖拽中改，松手落盘）
 var _drag := "" ## "" / "main" / "sub_l" / "sub_r"
 var _drag_off := Vector2.ZERO
+var _drag_snap := {} ## 【m160】拖动开始前数值快照（Ctrl=复原为草稿值）
 var on_saved: Callable = Callable() ## 落盘后回调（检查器刷新用）
 
 func set_chara(nm: String) -> void:
@@ -90,18 +91,32 @@ func _gui_input(event: InputEvent) -> void:
 			_drag = _hit(mb.position)
 			if _drag != "":
 				_drag_off = mb.position - _main_pos() if _drag == "main" else mb.position - _sub_pos(-1 if _drag == "sub_l" else 1)
+				## 【m160】快照（Ctrl 复原基准）
+				_drag_snap = {"main_y": str(row.get("main_y", "")), "sub_x": str(row.get("sub_x", "")), "sub_y": str(row.get("sub_y", ""))}
 		elif _drag != "":
 			_save_row()
 			_drag = ""
 			queue_redraw()
 	elif event is InputEventMouseMotion and _drag != "":
 		var mm := event as InputEventMouseMotion
+		## 【m160 作者令】Shift=微调（位移 1/5）｜Ctrl=复原为拖动开始前数值
+		if Input.is_key_pressed(KEY_CTRL):
+			row["main_y"] = str(_drag_snap.get("main_y", row["main_y"]))
+			row["sub_x"] = str(_drag_snap.get("sub_x", row["sub_x"]))
+			row["sub_y"] = str(_drag_snap.get("sub_y", row["sub_y"]))
+			queue_redraw()
+			return
+		var damp := 0.2 if Input.is_key_pressed(KEY_SHIFT) else 1.0
 		var local := (mm.position - _drag_off - _pt()) / _sc()
 		if _drag == "main":
-			row["main_y"] = str(int(round(-local.y)))
+			var ny := -local.y
+			var base := float(_drag_snap.get("main_y", "0"))
+			row["main_y"] = str(int(round(base + (ny - base) * damp)))
 		else:
-			row["sub_x"] = str(int(round(absf(local.x))))
-			row["sub_y"] = str(int(round(-local.y)))
+			var bx := float(_drag_snap.get("sub_x", "0"))
+			var by := float(_drag_snap.get("sub_y", "0"))
+			row["sub_x"] = str(int(round(bx + (absf(local.x) - bx) * damp)))
+			row["sub_y"] = str(int(round(by + (-local.y - by) * damp)))
 		queue_redraw()
 
 func _save_row() -> void:
