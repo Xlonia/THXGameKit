@@ -81,6 +81,11 @@ static func resolve(rel: String) -> String:
 				push_error("[ContentFS] ⚠ 共用数据包 public.thxe 损坏或被覆盖——请恢复该文件或将冲突的关卡包改名（public 为保留名）")
 			else:
 				zpub.close()
+	## 【m159 A9①】public.thxe 铺底（作者定稿：共用数据优先于关卡包——引用态
+	## 索引调用共用解压文件；关卡包成员在后=覆盖自己的内容）
+	for fp in _thxe_files():
+		if fp.get_file().to_lower() == "public.thxe" and _zip_has(fp, rel2):
+			return _zip_member(fp, rel2)
 	for fp in _thxe_files():
 		if _zip_has(fp, rel2):
 			return _zip_member(fp, rel2)

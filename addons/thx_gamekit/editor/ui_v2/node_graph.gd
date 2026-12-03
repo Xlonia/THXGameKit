@@ -51,6 +51,8 @@ const PORT_COLORS := {
 	"str": Color("e8e8e8"), "any": Color("ff4d4d"),
 }
 
+## 【m159 A12 作者批复】函数节点：导入外部函数读取形参自动分配——输入形参=左输入口
+## （节点内输入框组件=v2 待）；op 选自流程函数目录（FLOW_OPS）
 const TYPE_TITLE := {
 	"trig": "触发器的信号", "prop": "命题嵌套",
 	"tsel": "目标选择器", "flow": "流程",
@@ -63,7 +65,7 @@ func _ready() -> void:
 	clip_contents = true
 
 func _node_w(n: Dictionary) -> float:
-	return 226.0 if n["type"] == "tsel" else 263.0
+	return 226.0 if n["type"] == "tsel" else 263.0 ## func 节点宽=随形参数（_node_h 自适应）
 
 func _node_h(n: Dictionary) -> float:
 	var ps: Array = n.get("params", [])
@@ -81,6 +83,10 @@ func add_node(type: String, pos: Vector2) -> String:
 	var params: Array = []
 	var out_dtype := "flow"
 	match type:
+		"func":
+			## 【m159 A12】形参由编辑器侧注入（FlowSignature.params_of——外供左输入口；
+			## 节点内输入框组件=v2 待）
+			params = []
 		"trig":
 			params = [{"name": "信号", "kind": "value", "value": "starter"}]
 		"prop":

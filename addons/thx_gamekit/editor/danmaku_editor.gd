@@ -647,6 +647,33 @@ func _open_project_settings(_id: int = 0) -> void:
 		_proj_tabs.add_child(pb)
 		## 【m148 验收#7】插件启用/关闭分区（内容域插件列表——keshinozo 等）
 		var pg := VBoxContainer.new()
+		## 【m159 A9③ 作者定稿】模块归属标记（游戏数据/关卡数据——解压界线判定，
+		## 导出/解压按标记分流——分流执行随 public.thxe 实装轮）
+		var og := VBoxContainer.new()
+		og.name = "归属"
+		og.add_theme_constant_override("separation", 6)
+		og.add_child(_shell_cls_v2.make_label("模块归属：每个模块=游戏数据（public.thxe 共用）还是关卡数据（各关卡 thxe）", true, 11))
+		var mo: Dictionary = THXKit.scenario_cfg.get("module_owner", {})
+		for mod in ["事件分表", "片段", "符卡", "角色", "场地规则", "章节链", "背景音乐"]:
+			var hb9 := HBoxContainer.new()
+			hb9.add_theme_constant_override("separation", 8)
+			og.add_child(hb9)
+			var l9 := Label.new()
+			l9.text = mod
+			l9.custom_minimum_size = Vector2(90, 0)
+			hb9.add_child(l9)
+			var ob9 := OptionButton.new()
+			ob9.add_item("游戏数据")
+			ob9.add_item("关卡数据")
+			ob9.select(int(mo.get(mod, 0)))
+			var modc: String = mod
+			ob9.item_selected.connect(func(i9: int):
+				var mo9: Dictionary = THXKit.scenario_cfg.get("module_owner", {})
+				mo9[modc] = i9
+				THXKit.scenario_cfg["module_owner"] = mo9
+				ContentFS.write_json("gameAssetBase/thx_kernel_cfg.json", THXKit.scenario_cfg))
+			hb9.add_child(ob9)
+		_proj_tabs.add_child(og)
 		pg.name = "插件"
 		pg.add_theme_constant_override("separation", 6)
 		pg.add_child(_shell_cls_v2.make_label("内容域插件（关闭=对应功能域不注册，重启后生效）", true, 11))
@@ -1833,7 +1860,13 @@ func _build_logic_page() -> Control:
 	_refresh_ng_chaps()
 	_ng_flow_pick.item_selected.connect(func(_i: int): _ng_flow_load())
 	tools.add_child(_ng_flow_pick)
-	for tn in [["+ 触发器信号", "trig"], ["+ 命题嵌套", "prop"], ["+ 目标选择器", "tsel"], ["+ 流程", "flow"]]:
+	var func_o := OptionButton.new()
+	for fop in FLOW_OPS.keys():
+		func_o.add_item(str(fop))
+	func_o.select(0)
+	_ng_func_o = func_o
+	tools.add_child(func_o) ## 【m159 A12】函数目录选栏（FLOW_OPS）
+	for tn in [["+ 触发器信号", "trig"], ["+ 命题嵌套", "prop"], ["+ 目标选择器", "tsel"], ["+ 流程", "flow"], ["+ 函数", "func"]]:
 		var b := Button.new()
 		b.text = tn[0]
 		b.focus_mode = Control.FOCUS_NONE
@@ -1900,7 +1933,32 @@ func _ng_flow_save() -> void:
 	else:
 		_set_status("流程保存失败（content 不可写）")
 
+var _ng_func_o: OptionButton = null
+
+func _ng_func_op_selected() -> String:
+	## 【m159 A12】逻辑工具条函数选栏当前 op
+	if _ng_func_o != null and _ng_func_o.item_count > 0:
+		return _ng_func_o.get_item_text(_ng_func_o.selected)
+	return "danmaku"
+
 func _ng_add(type: String) -> void:
+	if type == "func" and _ng != null:
+		## 【m159 A12 作者批复】外部函数节点：读形参自动分配（FlowSignature.params_of）
+		var op: String = str(_ng_func_op_selected())
+		var nid: String = _ng.add_node("func", Vector2(80, 60 + randi() % 200))
+		var n12: Dictionary = _ng.get_node_by_id(nid)
+		if not n12.is_empty():
+			n12["func_op"] = op
+			n12["title"] = "函数：" + op
+			var ps: Array = []
+			for spec in FlowSignature.params_of(op):
+				ps.append({"name": str(spec.get("name", "参数")), "kind": "conn",
+					"value": "", "from": "", "dtype": "value",
+					"hint": str(spec.get("hint", "")), "dflt": str(spec.get("dflt", ""))})
+			n12["params"] = ps
+			_ng.queue_redraw()
+			_set_status("已添加函数节点 %s（%d 形参=左输入口外供——节点内输入框组件=v2 待）" % [op, ps.size()])
+		return
 	if _ng != null:
 		var base: Vector2 = _ng.size / 2.0 - Vector2(130, 40)
 		_ng.add_node(type, base + Vector2(randf_range(-40, 40), randf_range(-30, 30)))
@@ -2964,6 +3022,21 @@ func _build_dm_tool_tab() -> Control:
 			_expr_insert(txt.substr(pi2 + 2) if pi2 >= 0 else txt))
 	return v
 
+## 【m159 A10 延伸（作者令）】参数解释表（策划案口径——悬停参数文字显示注释标签，
+## Label tooltip_text=引擎原生悬停显示/离开关闭；随字段扩充）
+const _PARAM_DOCS := {
+	"event_name": "弹幕事件命名——弹幕变量：在此命名后可被片段/角色槽位引用",
+	"timeline_frame": "时间轴帧：-1=火控循环（随火力点节拍触发）；正数=时间轴定点帧触发",
+	"texture": "材质名：弹幕贴图（粒子=2 的次方、方向朝右；激光=单像素线）",
+	"spin_x": "旋转-运动中心 X（像素，默认 0）：贴图旋转与运动参考点",
+	"spin_y": "旋转-运动中心 Y（像素，默认 0）：贴图旋转与运动参考点",
+	"hitbox": "判定盒图（黑白 PNG）：白像素=判定区——所见即所判",
+	"color_adv": "颜色（#hex）·高级 RGB：支持 A/B 面双颜色（color_ab 命题切换）",
+	"dmg": "伤害（整式）：命中时结算的伤害值，支持表达式",
+	"hue": "色相偏移（-256~256，相对 color 的偏移量）",
+	"saturation": "饱和度（0~256 浮点，支持表达式）",
+	"alarm": "预警时长（帧）：瞬时类弹幕出现前的预警显示帧数",
+}
 const _HELP_WS := {
 	"danmaku": "弹幕工作区：中央=参数面板（通用参数/弹幕表达/使用者）；右坞=色板（含事件颜色 AB 面）/展示/工具；底坞=表达式速查。",
 	"clip": "剪辑工作区：中央=剪辑预览/片段管理；右坞=片段属性三标签；底坞=总剪辑时间轴（锚点楔形旗=播放起点·空格播放/暂停·⏹停止·播放坞点击=锚点+播放头齐动·拖片段块锚定 tick·Ctrl+拖=复制·右键=锚点空降·素材拖入=落点幽灵预览）。",
@@ -2972,6 +3045,59 @@ const _HELP_WS := {
 	"logic": "逻辑工作区：节点图——右键划过连线=切断；左键点线±5px=抓起重连；左键端口=引线。",
 	"field": "场地工作区：场地画布（框线拖拽改范围）+规则表单+排布。",
 }
+func _open_project_lib() -> void:
+	## 【m159 A9②】工程资源库面板——PROJECTS_DIR/*.thxp + content/*.thxe（排除 public）
+	var win := Window.new()
+	win.title = "工程资源库（本地部署侧——打开哪个改哪个）"
+	win.size = Vector2i(560, 480)
+	_dialog_reparent(win)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	win.add_child(v)
+	var cap := Label.new()
+	cap.text = "双击条目=载入工程/发布包"
+	v.add_child(cap)
+	var lst := ItemList.new()
+	lst.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(lst)
+	var refresh := func():
+		lst.clear()
+		var da := DirAccess.open(THXKit.PROJECTS_DIR)
+		if da != null:
+			da.list_dir_begin()
+			var f9 := da.get_next()
+			while f9 != "":
+				if f9.ends_with(".thxp"):
+					lst.add_item("〔工程〕" + f9)
+					lst.set_item_metadata(lst.item_count - 1, String(THXKit.PROJECTS_DIR).path_join(f9))
+				f9 = da.get_next()
+		var cr := ContentFS.content_root()
+		var da2 := DirAccess.open(cr)
+		if da2 != null:
+			da2.list_dir_begin()
+			var f10 := da2.get_next()
+			while f10 != "":
+				if f10.ends_with(".thxe") and f10.get_basename().to_lower() != "public":
+					lst.add_item("〔发布〕" + f10)
+					lst.set_item_metadata(lst.item_count - 1, cr.path_join(f10))
+				f10 = da2.get_next()
+	refresh.call()
+	var rb := Button.new()
+	rb.text = "刷新"
+	rb.focus_mode = Control.FOCUS_NONE
+	rb.pressed.connect(refresh)
+	v.add_child(rb)
+	lst.item_activated.connect(func(i: int):
+		var p10: String = str(lst.get_item_metadata(i))
+		if p10 != "" and FileAccess.file_exists(p10):
+			_load_package(p10)
+			if p10.ends_with(".thxp"):
+				_project_path = p10
+			_recent_write(p10)
+			win.queue_free())
+	add_child(win)
+	win.popup_centered()
+
 func _open_help_panel() -> void:
 	## 【m158 A10】指引窗（可关闭——作者批复"双击'/'呼出可以关闭的介绍窗口"）
 	if _help_panel != null and is_instance_valid(_help_panel):
@@ -3329,11 +3455,11 @@ func _build_menubar() -> MenuBar:
 		## 窗口模式（独立进程=本进程主场景）：退出=关窗=get_tree().quit（标题进程仍在）
 		## 【m69 作者裁定】部署态=thxp 存档语义是「另存」——按钮名随之
 		var save_label := "另存项目(.thxp)" if _is_project_env() else "保存(.thxp 工程)"
-		items = ["新建", "打开(.thxp/.thx/.thxe)", "导入材质", save_label, "另存为(.thxp)", "导出拓展(.thx)", "导出发布包(.thxe)", "关闭编辑器窗口"]
+		items = ["新建", "工程资源库", "打开(.thxp/.thx/.thxe)", "导入材质", save_label, "另存为(.thxp)", "导出拓展(.thx)", "导出发布包(.thxe)", "关闭编辑器窗口"]
 	else:
 		## 嵌入宿主进程（遗留路径）：退出=回宿主标题
 		var save_label2 := "另存项目(.thxp)" if _is_project_env() else "保存(.thxp 工程)"
-		items = ["新建", "打开(.thxp/.thx/.thxe)", "导入材质", save_label2, "另存为(.thxp)", "导出拓展(.thx)", "导出发布包(.thxe)", "返回游戏标题"]
+		items = ["新建", "工程资源库", "打开(.thxp/.thx/.thxe)", "导入材质", save_label2, "另存为(.thxp)", "导出拓展(.thx)", "导出发布包(.thxe)", "返回游戏标题"]
 	if _is_project_env():
 		## 【m129c 两键拆分（作者裁定）】保存官方数据=保存项目原位（写基线/
 		## 发布环境写 content/）；导出官方数据(.thxe)=打包成游戏数据文件——
@@ -3428,6 +3554,8 @@ func _on_menu_file(item: String) -> void:
 			_refresh_list()
 			_select(0)
 			_set_status("已新建")
+		"工程资源库":
+			_open_project_lib() ## 【m159 A9② 作者定稿：本地部署侧 thxp 资源库——打开哪个改哪个】
 		"打开(.thxp/.thx/.thxe)":
 			_pending_action = "load_thx"
 			_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -3547,10 +3675,11 @@ func _append_common_preview(page: Control, ev: DanmakuEventData) -> void:
 		ov.spin_center = Vector2(ev.spin_x, ev.spin_y)
 		ov.queue_redraw()
 	refresh.call()
-	## 【作者 20261111】画布旁两按钮：判定盒显示 / 旋转中心显示
-	var btns := VBoxContainer.new()
+	## 【m159 A4 作者令】画布旁两按钮→**下方横排**（右坞宽度不够——垂直改水平，
+	## 不需要左右拖动窗口）
+	var btns := HBoxContainer.new()
 	btns.add_theme_constant_override("separation", 6)
-	row.add_child(btns)
+	box.add_child(btns)
 	var hb_b := Button.new()
 	hb_b.text = "判定盒显示：开"
 	hb_b.toggle_mode = true
@@ -3755,6 +3884,9 @@ func _make_form_page(tab_name: String, schema: Array, ev: DanmakuEventData) -> S
 		var key: String = row[0]
 		var label := Label.new()
 		label.text = row[1]
+		label.tooltip_text = str(_PARAM_DOCS.get(row[0], _PARAM_DOCS.get(row[1], "")))
+		if label.tooltip_text == "":
+			label.tooltip_text = row[1] ## 兜底=标签自身（悬停仍有反馈）
 		grid.add_child(label)
 		var w: Control = _make_widget(row, ev)
 		## 表达式输入框旁挂"参/运"小按钮（BoardBasic2：工具紧邻输入框，
