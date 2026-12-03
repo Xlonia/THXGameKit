@@ -246,6 +246,9 @@ static func make_label(text: String, dim := false, size := 12) -> Label:
 	l.text = text
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", C_TEXT_DIM if dim else C_TEXT)
+	if dim:
+		l.modulate.a = 0.55 ## 【m163 A10 二段（作者批复）】提示行透明化——纯可交给
+		## UI 悬停的冗余提示降存在感（悬停 tooltip 承载细节；状态数据不受影响）
 	return l
 
 static func make_field_placeholder(text: String) -> PanelContainer:

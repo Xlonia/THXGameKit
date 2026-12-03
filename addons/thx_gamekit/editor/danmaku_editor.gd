@@ -3086,9 +3086,10 @@ func _open_chapter_preview() -> void:
 	if _chapter_preview_win != null and is_instance_valid(_chapter_preview_win):
 		_chapter_preview_win.queue_free()
 	var ri: int = _chap_insp_pick.selected if _chap_insp_pick != null and _chap_insp_pick.item_count > 0 else 0
+	var anchor: int = _tl_canvas.playhead_frame if _tl_canvas != null else 0
 	var cp_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/chapter_preview.gd")
 	var cp: Node2D = cp_cls.new()
-	cp.setup(_ch_rows, ri, _clip_lengths_map())
+	cp.setup(_ch_rows, ri, _clip_lengths_map(), anchor) ## 【m163 v2】锚点=播放头（裁剪基准）
 	_chapter_preview_win = Window.new()
 	_chapter_preview_win.title = "章节运行预览（A7）——%s" % str(_ch_rows[ri].get("id", ""))
 	_chapter_preview_win.size = Vector2i(430, 500)

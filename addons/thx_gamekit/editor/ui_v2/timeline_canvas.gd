@@ -143,6 +143,8 @@ func _draw() -> void:
 		f += 100
 	## 章块
 	for ri in rows.size():
+		if ri >= _row_offsets.size():
+			continue ## 【m163 防越界】rows/offsets 同步窗口期（外部直改 _ch_rows 未 set_rows）
 		var ro: Dictionary = _row_offsets[ri]
 		var x0: float = ro["x0"]
 		var x1: float = ro["x1"]

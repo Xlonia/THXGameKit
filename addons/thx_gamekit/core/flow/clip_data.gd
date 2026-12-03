@@ -21,6 +21,16 @@ var group := ""
 ## 将会顶天25.6秒"）】终止符=片段必有的标识——代替媒体规定片段时长；
 ## -1=未设（回退 length_ticks 最低长度语义）
 var end_tick := -1
+## 【m163 快照缓存（作者架构定稿）】弹幕表现快照——首次预览/参数验证时构建；
+## frames=相对火力点位置序列（与角色运动解耦）；snap_ver 变化=失效重建。
+## v2.1=框架+锚点裁剪调度；v2.2=事件 spawn 轨迹逐帧采样入 frames
+var snap := {} ## {ver: int, frames: Array}
+var snap_ver := 0
+
+func bump_snap() -> void:
+	## 参数改动失效钩子（ticks/终止符/长度变化处调用）
+	snap_ver += 1
+	snap = {}
 
 func effective_length() -> int:
 	## 权威时长源：终止符优先（时间轴块宽/预演/帧格条统一走此）
@@ -42,12 +52,14 @@ func events_at(tick: int) -> Array:
 	return ticks.get(tick, [])
 
 func add_event(tick: int, ev_name: String) -> void:
+	bump_snap() ## 【m163】快照失效
 	var arr: Array = ticks.get(tick, [])
 	if not arr.has(ev_name):
 		arr.append(ev_name)
 	ticks[tick] = arr
 
 func set_events(tick: int, names: Array) -> void:
+	bump_snap() ## 【m163】快照失效
 	if names.is_empty():
 		ticks.erase(tick)
 	else:
