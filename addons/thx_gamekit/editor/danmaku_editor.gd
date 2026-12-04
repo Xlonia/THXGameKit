@@ -732,8 +732,10 @@ var _clip_rsel := -1 ## 右坞选片段 idx（editor_clips）
 var _trig_sel := -1 ## 触发器标签选章节 idx（_ch_rows）
 var _clip_prop_pick: OptionButton = null
 var _kf_box: VBoxContainer = null
+var _kf_pick: OptionButton = null ## 【m166 A4 重构】运动走向=章节维度（选章联动）
 var _trig_pick: OptionButton = null
 var _trig_list: VBoxContainer = null
+var _trig_scope := 0 ## 【m166 A4】触发器作用域 0=局部章节(local_triggers) 1=全局章节(globe_triggers)
 
 ## —— 中央：剪辑预览骨架（章节演练画面位——播放接线随二段）——
 func _build_clipview_page() -> Control:
@@ -1202,16 +1204,23 @@ func _build_clip_right_dock() -> Control:
 	mg.pressed.connect(_clip_prop_manage)
 	pa.add_child(mg)
 	tabs.add_child(pa)
-	## —— 运动走向 ——
+	## —— 运动走向（【m166 A4 作者排查令重构】策划案运动=moves=章节维度——
+	## 旧版挂片段事件位=名不符+只读不刷新+remove_child 泄漏）——
 	var kf := VBoxContainer.new()
 	kf.name = "运动走向"
 	kf.add_theme_constant_override("separation", 4)
+	_kf_pick = OptionButton.new()
+	for i in _ch_rows.size():
+		_kf_pick.add_item("%s（%s）" % [_ch_rows[i].get("name", ""), _ch_rows[i].get("id", "")])
+	_kf_pick.item_selected.connect(func(_i: int): _refresh_kf())
+	kf.add_child(_kf_pick)
 	_kf_box = VBoxContainer.new()
 	_kf_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	kf.add_child(_shell_cls_v2.make_label("关键帧序列（◆=tick 事件位——金菱形手柄可拖随二段）", true, 10))
+	kf.add_child(_shell_cls_v2.make_label("moves 关键帧（名@tick:目标点｜弯曲点·phy(x速度式,y速度式)=积分段）+chars 出场位——时间轴金菱形=拖动编辑", true, 10))
 	kf.add_child(_kf_box)
 	tabs.add_child(kf)
-	## —— 触发器（可折叠两段式列表）——
+	## —— 触发器（【m166 A4 重构】可编辑两段式+作用域 local/globe+真删选中——
+	## 旧版只读 Label+模板缺类型前缀（parse 落 ticker 兜底=每帧雪崩族）+删除只删末条）——
 	var tr := VBoxContainer.new()
 	tr.name = "触发器"
 	tr.add_theme_constant_override("separation", 4)
@@ -1220,23 +1229,26 @@ func _build_clip_right_dock() -> Control:
 		_trig_pick.add_item("%s（%s）" % [_ch_rows[i].get("name", ""), _ch_rows[i].get("id", "")])
 	_trig_pick.item_selected.connect(_trig_pick_changed)
 	tr.add_child(_trig_pick)
+	var scope_o := OptionButton.new()
+	scope_o.add_item("局部章节（local_triggers）")
+	scope_o.add_item("全局章节（globe_triggers——globe_ 前缀语义/所有章节）")
+	scope_o.item_selected.connect(func(i: int):
+		_trig_scope = i
+		_refresh_trigger_list())
+	tr.add_child(scope_o)
 	var tbtns := HBoxContainer.new()
 	tbtns.add_theme_constant_override("separation", 2)
 	tr.add_child(tbtns)
 	var addt := Button.new()
 	addt.text = "＋添加"
 	addt.focus_mode = Control.FOCUS_NONE
+	addt.tooltip_text = "追加合法模板：threshold:chaptertime>=60=toast(到位)（类型:条件=执行——勿删类型前缀，否则按逐帧 ticker 兜底执行）"
 	addt.pressed.connect(_trig_add)
 	tbtns.add_child(addt)
-	var delt := Button.new()
-	delt.text = "−删除选中"
-	delt.focus_mode = Control.FOCUS_NONE
-	delt.pressed.connect(_trig_del)
-	tbtns.add_child(delt)
 	_trig_list = VBoxContainer.new()
 	_trig_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tr.add_child(_trig_list)
-	tr.add_child(_shell_cls_v2.make_label("编辑落章节副本——章节页「保存」后落盘（数据同源提示）", true, 10))
+	tr.add_child(_shell_cls_v2.make_label("条件/执行框回车或失焦=写回章节副本（保留类型前缀）——章节页「保存」后落盘", true, 10))
 	tabs.add_child(tr)
 	_refresh_clip_prop()
 	_refresh_trigger_list()
@@ -1263,27 +1275,63 @@ func _refresh_clip_prop() -> void:
 	for pair in [["clip_name", cd.clip_name], ["length_ticks", str(cd.length_ticks)], ["group", cd.group], ["事件位", "%d 处" % cd.ticks.size()]]:
 		info.add_child(_shell_cls_v2.make_label("%s = %s" % [pair[0], pair[1]], false, 11))
 
-## —— 运动走向（选中片段关键帧 ◆ 序列）——
+## —— 运动走向（【m166 A4 重构】当前选中章的 moves 关键帧+chars 出场位——
+## 策划案口径：运动关键帧=名@tick:目标点|贝塞尔弯曲点；phy=函数积分段）——
 func _refresh_kf() -> void:
 	if _kf_box == null:
 		return
 	for c in _kf_box.get_children():
-		_kf_box.remove_child(c)
-	if _clip_rsel < 0 or _clip_rsel >= GameGlobals.editor_clips.size():
+		(c as Node).queue_free()
+	if _kf_pick != null and _kf_pick.item_count > 0 and _kf_pick.selected < 0:
+		_kf_pick.select(0)
+	var ri: int = _kf_pick.selected if _kf_pick != null else -1
+	if ri < 0 or ri >= _ch_rows.size():
+		_kf_box.add_child(_shell_cls_v2.make_label("（无章节——先新建章节）", false, 11))
 		return
-	var cd = GameGlobals.editor_clips[_clip_rsel]
-	var keys: Array = cd.ticks.keys()
-	keys.sort()
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	for k in keys:
-		var l := Label.new()
-		l.text = "◆ %d" % int(k)
-		l.add_theme_color_override("font_color", _shell_cls_v2.C_ACCENT2)
-		row.add_child(l)
-	_kf_box.add_child(row)
+	var ch: Dictionary = _ch_rows[ri]
+	## chars 出场位（运动基准点）
+	var ent_map := {}
+	for ce in ChapterData.parse_char_entries(str(ch.get("chars", ""))):
+		ent_map[str(ce["name"])] = ce["pos"] as Vector2
+		_kf_box.add_child(_shell_cls_v2.make_label("□ %s 出场 @%d→%d (%.0f, %.0f)" % [
+			str(ce["name"]), int(ce["enter"]), int(ce["exit"]), (ce["pos"] as Vector2).x, (ce["pos"] as Vector2).y], false, 11))
+	## moves 关键帧（贝塞尔/phy 分形态）
+	var mvs: Array = ChapterData.parse_moves(str(ch.get("moves", "")))
+	if mvs.is_empty() and ent_map.is_empty():
+		_kf_box.add_child(_shell_cls_v2.make_label("（本章无 chars/moves——章节属性页填写后保存）", false, 11))
+		return
+	for mv0 in mvs:
+		var mv: Dictionary = mv0
+		var head := str(mv["name"]) + " @" + str(int(mv["tick"])) + " → "
+		var lab: Label
+		if mv.has("phy"):
+			lab = _shell_cls_v2.make_label(head + "phy(" + str(mv["phy"]) + ")", false, 11)
+			lab.add_theme_color_override("font_color", _shell_cls_v2.C_ACCENT2)
+		else:
+			var txt := head + "(%.0f, %.0f)" % [(mv["pos"] as Vector2).x, (mv["pos"] as Vector2).y]
+			if bool(mv.get("has_ctrl", false)):
+				txt += "｜弯曲(%.0f, %.0f)" % [(mv["ctrl"] as Vector2).x, (mv["ctrl"] as Vector2).y]
+			lab = _shell_cls_v2.make_label(txt, false, 11)
+			lab.add_theme_color_override("font_color", _shell_cls_v2.C_INFO)
+		_kf_box.add_child(lab)
 
-## —— 触发器（可折叠两段式：条件紫框+执行绿框——裸等号分段）——
+## —— 触发器（【m166 A4 重构】可编辑两段式行：条件/执行框写回副本+逐条删除）——
+func _trig_cell() -> String:
+	## 当前作用域单元格原文（local/globe）
+	if _trig_sel < 0 or _trig_sel >= _ch_rows.size():
+		return ""
+	var key := "globe_triggers" if _trig_scope == 1 else "local_triggers"
+	return String(_ch_rows[_trig_sel].get(key, ""))
+
+func _trig_cell_write(entries: PackedStringArray) -> void:
+	if _trig_sel < 0 or _trig_sel >= _ch_rows.size():
+		return
+	var key := "globe_triggers" if _trig_scope == 1 else "local_triggers"
+	_ch_rows[_trig_sel][key] = ";".join(entries)
+	_refresh_trigger_list()
+	if _tl_canvas != null:
+		_tl_canvas.set_rows(_ch_rows)
+
 func _trig_pick_changed(i: int) -> void:
 	_trig_sel = i
 	_refresh_trigger_list()
@@ -1299,63 +1347,69 @@ func _refresh_trigger_list() -> void:
 	if _trig_list == null:
 		return
 	for c in _trig_list.get_children():
-		_trig_list.remove_child(c)
-	if _trig_sel < 0 or _trig_sel >= _ch_rows.size():
-		return
-	var entries: PackedStringArray = String(_ch_rows[_trig_sel].get("local_triggers", "")).split(";", false)
+		(c as Node).queue_free() ## 【m166】remove_child 泄漏修
+	if _trig_pick != null and _trig_pick.item_count > 0 and _trig_sel < 0:
+		_trig_pick.select(0)
+		_trig_sel = 0
+	var entries: PackedStringArray = _trig_cell().split(";", false)
+	var scope_tag := "globe" if _trig_scope == 1 else "local"
 	for i in entries.size():
 		var e := entries[i].strip_edges()
 		var two := _split_trigger(e)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 4)
-		var fold := Button.new()
-		fold.text = "▾"
-		fold.custom_minimum_size = Vector2(26, 0)
-		fold.focus_mode = Control.FOCUS_NONE
-		row.add_child(fold)
-		var body := VBoxContainer.new()
-		body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(body)
-		var cond := Label.new()
-		cond.text = "条件: " + two[0]
-		cond.add_theme_color_override("font_color", _shell_cls_v2.C_TRIG)
-		cond.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		body.add_child(cond)
-		var act := Label.new()
-		act.text = "执行: " + two[1]
-		act.add_theme_color_override("font_color", _shell_cls_v2.C_OK)
-		act.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		body.add_child(act)
-		fold.pressed.connect(_trig_toggle.bind(fold, body))
-		_trig_list.add_child(row)
+		var box := VBoxContainer.new()
+		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 2)
+		## 删除（逐条真删——旧版"删除选中"实删末条）
+		var del := Button.new()
+		del.text = "−"
+		del.focus_mode = Control.FOCUS_NONE
+		del.tooltip_text = "删除第 %d 条触发器" % (i + 1)
+		del.pressed.connect(func():
+			var cur: PackedStringArray = _trig_cell().split(";", false)
+			if int(del.get_meta("ti", -1)) < cur.size():
+				cur.remove_at(int(del.get_meta("ti")))
+				_trig_cell_write(cur)
+				_set_status("已删触发器第 %d 条（%s）——章节页「保存」后落盘" % [int(del.get_meta("ti")) + 1, scope_tag]))
+		del.set_meta("ti", i)
+		hb.add_child(del)
+		var cond := LineEdit.new()
+		cond.text = two[0]
+		cond.placeholder_text = "类型:条件（starter:/ticker:/threshold:/feedback:…——勿删前缀）"
+		cond.tooltip_text = "两段式=类型前缀+条件表达式；threshold/feedback 下段=执行。类型前缀缺失=按逐帧 ticker 兜底执行（雪崩源）"
+		cond.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var act := LineEdit.new()
+		act.text = two[1]
+		act.placeholder_text = "执行脚本 toast(…)/playclips(…)/cancel()/letenemy(…){…}"
+		act.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cond.text_submitted.connect(func(_t: String): _trig_row_write(int(cond.get_meta("ti")), cond.text, act.text))
+		cond.focus_exited.connect(func(): _trig_row_write(int(cond.get_meta("ti")), cond.text, act.text))
+		act.text_submitted.connect(func(_t: String): _trig_row_write(int(act.get_meta("ti")), cond.text, act.text))
+		act.focus_exited.connect(func(): _trig_row_write(int(act.get_meta("ti")), cond.text, act.text))
+		cond.set_meta("ti", i)
+		act.set_meta("ti", i)
+		hb.add_child(cond)
+		hb.add_child(act)
+		box.add_child(hb)
+		_trig_list.add_child(box)
 
-func _trig_toggle(fold: Button, body: VBoxContainer) -> void:
-	var show := body.visible
-	body.visible = not show
-	fold.text = "▸" if show else "▾"
+func _trig_row_write(ti: int, cond_t: String, act_t: String) -> void:
+	## 条件/执行框写回第 ti 条（保留类型前缀——条件框含原前缀原文）
+	var cur: PackedStringArray = _trig_cell().split(";", false)
+	if ti < 0 or ti >= cur.size():
+		return
+	var c := cond_t.strip_edges()
+	var a := act_t.strip_edges()
+	var merged := (c + "=" + a) if a != "" else c
+	cur[ti] = merged
+	_trig_cell_write(cur)
 
 func _trig_add() -> void:
-	if _trig_sel < 0 or _trig_sel >= _ch_rows.size():
-		return
-	var cur := String(_ch_rows[_trig_sel].get("local_triggers", ""))
-	_ch_rows[_trig_sel]["local_triggers"] = (cur + (";" if cur != "" else "") + "chaptertime>=0>>toast()").strip_edges()
-	_refresh_trigger_list()
-	if _tl_canvas != null:
-		_tl_canvas.set_rows(_ch_rows)
-	_set_status("已加触发器（模板）——章节页「保存」后落盘")
-
-func _trig_del() -> void:
-	if _trig_sel < 0 or _trig_sel >= _ch_rows.size():
-		return
-	var cur: PackedStringArray = String(_ch_rows[_trig_sel].get("local_triggers", "")).split(";", false)
-	if cur.is_empty():
-		return
-	cur.remove_at(cur.size() - 1)
-	_ch_rows[_trig_sel]["local_triggers"] = ";".join(cur)
-	_refresh_trigger_list()
-	if _tl_canvas != null:
-		_tl_canvas.set_rows(_ch_rows)
-	_set_status("已删末条触发器——章节页「保存」后落盘")
+	var cur: PackedStringArray = _trig_cell().split(";", false)
+	## 【m166 A4】合法模板（旧版 chaptertime>=0>>toast() 缺类型前缀+>>转义=解析落 ticker 兜底每帧雪崩族）
+	cur.append("threshold:chaptertime>=60=toast(到位)")
+	_trig_cell_write(cur)
+	_set_status("已加触发器（合法模板 threshold:条件=执行）——章节页「保存」后落盘")
 
 ## =============================================================
 ## 【m142 关卡工作区批（解答案 §4.4 板04）】右坞=章节属性检查器：
@@ -3642,6 +3696,11 @@ func _build_menubar() -> MenuBar:
 		## 整目录树解压在游戏导出 exe 同级被直接读取（引用态+压缩包态都可用）
 		items.append("保存官方数据")
 		items.append("导出官方数据(.thxe 到游戏同级)")
+	else:
+		## 【m166 模板模式（作者定稿）】直接环境官方数据=模板——保存=工程快照
+		## my_templates.thxp；导出=项目名_templates.thxe（单文件·role=template）
+		items.append("保存模板数据(my_templates.thxp)")
+		items.append("导出模板(.thxe)")
 	for i in items.size():
 		file_menu.add_item(items[i], i)
 	file_menu.id_pressed.connect(func(id): _on_menu_file(items[id]))
@@ -3716,10 +3775,35 @@ func _on_menu_edit(_id: int, items: Array) -> void:
 		"查找":
 			_open_find()
 
-## 工程环境检测（【m129 B3 收口②】判据改 content/ 可写——豆包改造点②：
-## 发布环境外置可写=真，"导出为官方数据"按钮不再隐藏；语义="写回 content/"）
+## 工程环境检测（【m165→m166 作者裁定简化版】只查项目名，兜底撤除——作者令：
+## 是 THXGameKit=直接环境（模板模式·false）；否=部署环境（项目模式·true）。
+## ProjectSettings API 只读内存零 m125 风险；FileAccess 手解析 project.godot 禁用）
 func _is_project_env() -> bool:
-	return ContentFS.content_writable()
+	return str(ProjectSettings.get_setting("application/config/name", "")).to_lower() != "thxgamekit"
+
+func _template_project_name() -> String:
+	return str(ProjectSettings.get_setting("application/config/name", "THXGameKit"))
+
+## 模板数据保存（直接环境官方数据=模板——作者实现案第二节）：
+## 保存=my_templates.thxp（全量工作集工程快照）
+func _save_template_data() -> void:
+	_collect_form()
+	_save_package(String(THXKit.PROJECTS_DIR).path_join("my_templates.thxp"), "thxp")
+	_set_status("已保存模板数据：my_templates.thxp（直接环境=模板模式——打开后另存即成常规工程）")
+
+## 模板包导出：项目名_templates.thxe（单文件全量·role=template——不走模块归属分流）
+func _export_template_thxe(out_path: String = "") -> void:
+	_collect_form()
+	_draft_stash()
+	var payload: Dictionary = _assemble_package_payload("thxe")
+	payload["manifest.json"] = JSON.stringify({"format": 2, "role": "template",
+		"plugins": THXKit.scenario_cfg.get("plugin_enabled", {}),
+		"module_owner": THXKit.scenario_cfg.get("module_owner", _MODULE_OWNER_DEFAULTS)}, "\t").to_utf8_buffer()
+	var out: String = out_path if out_path != "" else String(THXKit.PROJECTS_DIR).path_join(_template_project_name() + "_templates.thxe")
+	if _write_signed_zip(out, "thxe", payload):
+		_set_status("已导出模板包（%d 项·role=template）：%s" % [payload.size() - 1, out])
+	else:
+		_set_status("模板包导出失败：%s" % out)
 
 func _on_menu_file(item: String) -> void:
 	_collect_form()
@@ -3763,6 +3847,10 @@ func _on_menu_file(item: String) -> void:
 			_file_dialog.popup_centered(Vector2i(900, 600))
 		"保存官方数据":
 			_on_export_official() ## 【m129c 改名——写基线原位/content/（双环境）】
+		"保存模板数据(my_templates.thxp)":
+			_save_template_data() ## 【m166 模板模式——作者实现案】
+		"导出模板(.thxe)":
+			_export_template_thxe() ## 【m166 模板模式——项目名_templates.thxe·role=template】
 		"导出官方数据(.thxe 到游戏同级)":
 			## 【m129c】thxe 直接落游戏 exe 同级（游戏 exe 启动时 ContentFS
 			## 自动发现装载——引用态与压缩包态都可用）
