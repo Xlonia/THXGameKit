@@ -1958,7 +1958,8 @@ func _ng_func_op_selected() -> String:
 
 func _ng_add(type: String) -> void:
 	if type == "func" and _ng != null:
-		## 【m159 A12 作者批复】外部函数节点：读形参自动分配（FlowSignature.params_of）
+		## 【m159→m165 A12 v2 作者批复】外部函数节点：形参自动分配——
+		## value 槽=节点内输入框（双击编辑，预填 dflt）；连线外供仍可用（手改即清线）
 		var op: String = str(_ng_func_op_selected())
 		var nid: String = _ng.add_node("func", Vector2(80, 60 + randi() % 200))
 		var n12: Dictionary = _ng.get_node_by_id(nid)
@@ -1967,12 +1968,12 @@ func _ng_add(type: String) -> void:
 			n12["title"] = "函数：" + op
 			var ps: Array = []
 			for spec in FlowSignature.params_of(op):
-				ps.append({"name": str(spec.get("name", "参数")), "kind": "conn",
-					"value": "", "from": "", "dtype": "value",
+				ps.append({"name": str(spec.get("name", "参数")), "kind": "value",
+					"value": str(spec.get("dflt", "")), "from": "", "dtype": "any",
 					"hint": str(spec.get("hint", "")), "dflt": str(spec.get("dflt", ""))})
 			n12["params"] = ps
 			_ng.queue_redraw()
-			_set_status("已添加函数节点 %s（%d 形参=左输入口外供——节点内输入框组件=v2 待）" % [op, ps.size()])
+			_set_status("已添加函数节点 %s（%d 形参——节点内双击输入框编辑；也可拉线外供，手改即清线）" % [op, ps.size()])
 		return
 	if _ng != null:
 		var base: Vector2 = _ng.size / 2.0 - Vector2(130, 40)
@@ -3071,6 +3072,34 @@ const _PARAM_DOCS := {
 	"is_phy": "物弹选取：启用友伤并参与双方弹幕图，父类渲染自动加 24×getChara(normal) 跳过遮罩",
 	"is_cannon": "火炮选取：启用单独释放——按重复时间/频率按时序生成重复频率为 0 的弹幕粒子节点",
 	"rotate_range": "旋转散布范围（弧度，浮点式）：≥π=全圆散布",
+	## 【m165 A10 备忘续扩（作者令：输入框注释扩充留清单备忘——策划案逐字段）】
+	"rotate_div": "旋转散布分割数（整式）：散布扇内均分的副本数量（0=不分割）",
+	"rotate_rate": "旋转速率（浮点式）：整扇随时间旋转的角速度（弧度/帧）",
+	"rotate_offset": "旋转偏移（浮点式）：散布整体朝向的偏转角",
+	"rotate_sequence": "旋转序列（序列式）：副本角度的自定义序列（替代均分）",
+	"rotate_pingpong": "旋转往复：散布角随时间来回摆动（开/关）",
+	"rotate_delay": "旋转延时（帧）：各分割副本间错峰出现的间隔帧数",
+	"speed": "初速度（浮点式）：弹幕出膛初速（像素/帧）",
+	"x": "x 速度/运动式（浮点式）：物弹/Functed 类的 x 方向速度表达式",
+	"y": "y 速度/运动式（浮点式）：物弹/Functed 类的 y 方向速度表达式",
+	"acc": "加速度（浮点式）：速度随时间的变化率（Functed 积分项）",
+	"turn_arg": "转向参数（浮点式）：点向/弯曲类转向的速率或半径参数",
+	"speed_max": "速度上限（浮点式）：加速度积分不得超过的最大速度",
+	"lost_max": "失控上限（浮点式）：lost_if 失锁后航程/时间的最大值",
+	"lost_min": "失控下限（浮点式）：lost_if 失锁前必须保持锁定的最小值",
+	"lost_if": "失锁条件（命题）：为真时暂时脱离目标锁定转直线飞行（点向类）",
+	"explode_condit": "消弹条件（命题）：为真时弹幕消亡（结算爆炸/消弹特效）",
+	"release_condit": "释放条件（命题）：为真时触发子事件（release 列）释放",
+	"explode": "消弹事件：消弹时承接的子弹幕事件（空=直接消失）",
+	"release": "释放事件：释放条件满足时承接的子弹幕事件",
+	"can_destroy": "可摧毁（对撞）：命题为真时本弹可被对方弹幕摧毁",
+	"laser_n_step": "激光采样步（整数）：n(k) 换元遍历的采样密度",
+	"alarm_shader_alpha": "预警透明度：预警期激光线的显示透明度",
+	"laser_render_scale": "激光渲染规模：激光宽度的渲染倍乘（表达式可变，6 帧一拍）",
+	"clash_ddm": "对撞名单（对撞域）：可被摧毁的来源弹幕族（ddms/ddme/ddmp 系，空=敌侧）",
+	"clash": "对撞（命题）：真=参与对撞检测——可被物弹/敌弹摧毁（NodesB 间互推）",
+	"active": "激活（命题）：真=任何弹幕接触即跳过释放条件触发释放事件",
+	"targe": "点向目标（目标选择器式）：Nodes/点向类的追踪目标",
 }
 const _HELP_WS := {
 	"danmaku": "弹幕工作区：中央=参数面板（通用参数/弹幕表达/使用者）；右坞=色板（含事件颜色 AB 面）/展示/工具；底坞=表达式速查。",
@@ -5028,6 +5057,17 @@ func _build_chain_page() -> Control:
 	jk.tooltip_text = "仿东方习惯的测试章节（后置——A7 预览 v2 修复后再启用验证）：clip_jike_test 挂 chapter_jike_test@30/150" ## 测试章按钮后置提示（作者令：移到后面——新 UI 未完善）
 	jk.pressed.connect(_gen_jike_test)
 	atools.add_child(jk)
+	var cthx := Button.new()
+	cthx.text = "💾 导出章节 .thx"
+	cthx.focus_mode = Control.FOCUS_NONE
+	cthx.tooltip_text = "章节链保存为 .thx 资源（thxp/thxe 下属文件——含 chapters.csv+所依赖片段/事件，SHA-256 签名）；他人的可直接被「打开」载入合并" ## 【m165 作者令：章节也保存为 .thx 资源】
+	cthx.pressed.connect(func():
+		_pending_action = "save_thx"
+		_file_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+		_file_dialog.filters = PackedStringArray(["*.thx ; THX拓展包(章节链+弹幕各类)"])
+		_file_dialog.current_dir = ProjectSettings.globalize_path(THXKit.PROJECTS_DIR)
+		_file_dialog.popup_centered(Vector2i(900, 600)))
+	atools.add_child(cthx)
 	v.add_child(_shell_cls_v2.make_label("章块=章节（底色 next=青/continue=灰）｜goto/skip=块间标注（条件表达式）｜点选章块→右坞章节属性", true, 10))
 	return v
 

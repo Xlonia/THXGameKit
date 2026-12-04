@@ -36,6 +36,7 @@ var _cut_active := false ## 【m150】右键切断手势进行中
 var _cut_moved := false
 var _cut_from := Vector2.ZERO
 var _cut_last := Vector2.ZERO
+var _param_edit: Dictionary = {} ## 【m165 A12 v2】节点内形参输入框 {"le", "id", "pi"}（空=未开）
 
 const TYPE_COLOR := {
 	"trig": Color("c887ff"), "prop": Color("3bc5ff"),
@@ -171,7 +172,8 @@ func try_connect(from_id: String, to_id: String, pi: int) -> bool:
 	if src.is_empty() or dst.is_empty() or pi >= dst["params"].size():
 		return false
 	var p: Dictionary = dst["params"][pi]
-	if p["kind"] != "conn":
+	## 【m165 A12 v2】value 形参槽也可接外供线（输入框与连线双形态——手改文本即清线）
+	if p["kind"] != "conn" and p["kind"] != "value":
 		return false
 	var sd: String = str(src.get("out_dtype", "flow"))
 	var dd: String = str(p.get("dtype", "flow"))
@@ -342,9 +344,19 @@ func _draw_node(n: Dictionary) -> void:
 			draw_string(ThemeDB.fallback_font, inner.position + Vector2(4, 12), txt,
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TRIG if src != "" else C_TEXT_DIM)
 		else:
-			draw_string(ThemeDB.fallback_font, inner.position + Vector2(4, 12),
-				"%s = %s" % [p["name"], str(p.get("value", ""))],
-				HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TEXT)
+			## 【m165 A12 v2】value 槽=节点内输入框位（双击编辑）——接了外供线时显示线来源
+			var src2: String = str(p.get("from", ""))
+			if src2 != "":
+				draw_string(ThemeDB.fallback_font, inner.position + Vector2(4, 12),
+					"%s ← %s" % [p["name"], src2],
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TRIG)
+			else:
+				draw_string(ThemeDB.fallback_font, inner.position + Vector2(4, 12),
+					"%s = %s" % [p["name"], str(p.get("value", ""))],
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TEXT)
+				## 输入框提示角标（右侧三点——可编辑暗示）
+				draw_string(ThemeDB.fallback_font, Vector2(inner.end.x - 16.0, inner.end.y - 4.0),
+					"…", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TEXT_DIM)
 
 ## —— 交互 ——
 func _hit_node(p: Vector2) -> Dictionary:
@@ -353,6 +365,61 @@ func _hit_node(p: Vector2) -> Dictionary:
 		if Rect2(n["pos"], Vector2(_node_w(n), _node_h(n))).has_point(p):
 			return n
 	return {}
+
+## 【m165 A12 v2】节点内形参输入框：双击 value 槽=LineEdit 覆盖槽位，
+## 提交（回车/失焦）写回参数值并清除外供线（输入框优先）；Esc=取消。
+func _param_slot_rect(n: Dictionary, pi: int) -> Rect2:
+	var w := _node_w(n)
+	return Rect2(n["pos"].x + 12.0, n["pos"].y + 30.0 + pi * 20.0, w - 24.0, 16.0)
+
+func _open_param_editor(n: Dictionary, pi: int) -> void:
+	_close_param_editor(true)
+	if pi >= (n["params"] as Array).size():
+		return
+	var le := LineEdit.new()
+	le.text = str((n["params"][pi] as Dictionary).get("value", ""))
+	le.position = _param_slot_rect(n, pi).position
+	le.size = _param_slot_rect(n, pi).size
+	le.add_theme_font_size_override("font_size", 10)
+	le.tooltip_text = str((n["params"][pi] as Dictionary).get("hint", ""))
+	add_child(le)
+	_param_edit = {"le": le, "id": str(n["id"]), "pi": pi}
+	le.text_submitted.connect(func(_t: String): _commit_param_editor())
+	le.focus_exited.connect(func(): _commit_param_editor())
+	le.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventKey and (ev as InputEventKey).pressed and (ev as InputEventKey).keycode == KEY_ESCAPE:
+			_close_param_editor(false))
+	le.grab_focus()
+	le.select_all()
+	queue_redraw()
+
+func _commit_param_editor() -> void:
+	if _param_edit.is_empty():
+		return
+	var le: LineEdit = _param_edit["le"]
+	var n := get_node_by_id(str(_param_edit["id"]))
+	if not n.is_empty():
+		var ps: Array = n["params"]
+		var pi: int = int(_param_edit["pi"])
+		if pi < ps.size():
+			var p: Dictionary = ps[pi]
+			p["value"] = le.text
+			if str(p.get("from", "")) != "":
+				p["from"] = "" ## 手改清除外供线（输入框优先——双形态取一）
+	queue_redraw()
+	le.queue_free()
+	_param_edit = {}
+
+func _close_param_editor(apply: bool) -> void:
+	if _param_edit.is_empty():
+		return
+	var le: LineEdit = _param_edit["le"]
+	_param_edit = {} ## 先清状态防 focus_exited 递归
+	if apply:
+		_commit_param_editor()
+	else:
+		le.queue_free()
+		queue_redraw()
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
@@ -375,6 +442,14 @@ func _gui_input(event: InputEvent) -> void:
 				_rewire_pos = mb.position
 				queue_redraw()
 				return
+			## 【m165 A12 v2】双击 value 形参槽=节点内输入框
+			if mb.double_click and not hitn.is_empty():
+				var ps0: Array = hitn.get("params", [])
+				for pi0 in ps0.size():
+					var p0: Dictionary = ps0[pi0]
+					if p0["kind"] != "conn" and _param_slot_rect(hitn, pi0).has_point(mb.position):
+						_open_param_editor(hitn, pi0)
+						return
 			if hitn.is_empty():
 				sel_id = ""
 				queue_redraw()
