@@ -3267,8 +3267,22 @@ func _gen_sample_set() -> void:
 	cd2.ticks = {0: ["demo_aimed"], 6: ["demo_aimed"], 12: ["demo_aimed"]}
 	cd2.bump_snap()
 	var jid := "chapter_jike_test"
+	## 右坞章选同步（预览 ri 取 _chap_insp_pick.selected——不同步=切片不含测试章=预览空转）
+	var jidx := -1
+	for i in _ch_rows.size():
+		if str(_ch_rows[i].get("id", "")) == jid:
+			jidx = i
+			break
+	if _chap_insp_pick != null and jidx >= 0:
+		if _chap_insp_pick.item_count != _ch_rows.size():
+			_chap_insp_pick.clear()
+			for i in _ch_rows.size():
+				_chap_insp_pick.add_item("%s（%s）" % [_ch_rows[i].get("name", ""), _ch_rows[i].get("id", "")])
+		_chap_insp_pick.select(jidx)
+		_chap_insp_changed(jidx)
+	var jid2: String = jid
 	for ch in _ch_rows:
-		if str(ch.get("id", "")) == jid:
+		if str(ch.get("id", "")) == jid2:
 			ch["entrance_clips"] = "clip_jike_test@30;clip_jike_test@150;clip_sample_multi@240"
 			ch["chars"] = "boss_jike:0:600:200,90:stay"
 			ch["moves"] = "boss_jike@90:130,110;boss_jike@180:270,110|200,60"
