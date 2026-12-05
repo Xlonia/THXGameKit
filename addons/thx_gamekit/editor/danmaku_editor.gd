@@ -3685,11 +3685,11 @@ func _build_menubar() -> MenuBar:
 		## 窗口模式（独立进程=本进程主场景）：退出=关窗=get_tree().quit（标题进程仍在）
 		## 【m69 作者裁定】部署态=thxp 存档语义是「另存」——按钮名随之
 		var save_label := "另存项目(.thxp)" if _is_project_env() else "保存(.thxp 工程)"
-		items = ["新建", "工程资源库", "打开(.thxp/.thx/.thxe)", "导入材质", save_label, "另存为(.thxp)", "导出拓展(.thx)", "导出发布包(.thxe)", "关闭编辑器窗口"]
+		items = ["新建", "工程资源库", "打开(.thxp/.thx/.thxe)", "导入材质", save_label, "另存为(.thxp)", "导出拓展(.thx)", "导出发布包(.thxe)", "导出事件集(.thx 代码态)", "关闭编辑器窗口"]
 	else:
 		## 嵌入宿主进程（遗留路径）：退出=回宿主标题
 		var save_label2 := "另存项目(.thxp)" if _is_project_env() else "保存(.thxp 工程)"
-		items = ["新建", "工程资源库", "打开(.thxp/.thx/.thxe)", "导入材质", save_label2, "另存为(.thxp)", "导出拓展(.thx)", "导出发布包(.thxe)", "返回游戏标题"]
+		items = ["新建", "工程资源库", "打开(.thxp/.thx/.thxe)", "导入材质", save_label2, "另存为(.thxp)", "导出拓展(.thx)", "导出发布包(.thxe)", "导出事件集(.thx 代码态)", "返回游戏标题"]
 	if _is_project_env():
 		## 【m129c 两键拆分（作者裁定）】保存官方数据=保存项目原位（写基线/
 		## 发布环境写 content/）；导出官方数据(.thxe)=打包成游戏数据文件——
@@ -3712,6 +3712,7 @@ func _build_menubar() -> MenuBar:
 	settings_menu.add_item("旋转-运动中心偏移显示", 2)
 	settings_menu.add_item("导入标题背景（PNG）", 3)
 	settings_menu.add_item("导入关卡背景（PNG）", 4)
+	settings_menu.add_item("🖌 绘制判定盒（放大画布·左键画/右键擦）", 5)
 	mb.add_child(settings_menu)
 	## 【m134→m135 作者终裁：场景/设置/探针=“项目”菜单→“项目设置…”项弹出的
 	## **配置子窗口**三子分区（不再切换主编辑面——编辑器恒为主面）】
@@ -3743,7 +3744,9 @@ func _build_menubar() -> MenuBar:
 				fd.queue_free())
 			fd.canceled.connect(func(): fd.queue_free())
 			_dialog_reparent(fd)
-			fd.popup_centered(Vector2i(560, 420)))
+			fd.popup_centered(Vector2i(560, 420))
+		elif id == 5:
+			_open_hitbox_painter()) ## 【m167 判定盒放大绘制子窗——lambda+connect 尾挂闭合】
 	var edit_menu := PopupMenu.new()
 	edit_menu.name = "编辑"
 	var edit_items := ["撤销", "重做", "项目信息", "查找"]
@@ -3805,6 +3808,247 @@ func _export_template_thxe(out_path: String = "") -> void:
 	else:
 		_set_status("模板包导出失败：%s" % out)
 
+## =============================================================
+## 【m167 .thx 代码态（作者批复 20261204/05：非压缩子文件——原文保存+
+## 自描述类型头防"剪辑/片段混淆"；自包含引用链；并入防重名自动 _1 后缀）】
+## 格式：首行 "THX1" + JSON 信封 {fmt, role, name, payload}——
+##   role=clips    弹幕片段（payload.clips_csv=[行], events_csv={tag:csv 全文}）
+##   role=timeline 剪辑/时间轴（payload.timelines_gd=[to_gd() 全文]）
+##   role=events   独立事件集（payload.events_csv={tag:csv 全文}）
+## =============================================================
+const THX1_EVENT_REF_FIELDS := ["explode", "release"] ## 引用链采集字段（逗号分隔事件名列表——_fire_event_list 同源）
+
+func _ev_collect_refs(ev0: DanmakuEventData, out_set: Dictionary) -> void:
+	for f in THX1_EVENT_REF_FIELDS:
+		var v := str(ev0.get(f)).strip_edges()
+		if v == "" or v in ["（空）", "<null>", "null"]:
+			continue
+		for seg in v.split(",", false):
+			var s := seg.strip_edges()
+			if s != "":
+				out_set[s] = true
+
+func _thx_bfs_events(seed_names: Array) -> Dictionary:
+	## 引用链闭合 BFS：返回 {事件名: DanmakuEventData}（缺失事件响亮拒绝由调用方报）
+	## 解析序=官方池→内核池→当前工作集（af 探针/未保存事件并入导出）
+	var collected := {}
+	var queue: Array = []
+	for n0 in seed_names:
+		var nm := str(n0).strip_edges()
+		if nm != "" and not collected.has(nm):
+			collected[nm] = null ## 占位（含未命中）
+			queue.append(nm)
+	while not queue.is_empty():
+		var nm2: String = queue.pop_front()
+		var e0: DanmakuEventData = GameGlobals.get_event(nm2)
+		if e0 == null:
+			e0 = THXKit.get_event(nm2)
+		if e0 == null:
+			for e9 in events:
+				if str(e9.event_name) == nm2:
+					e0 = e9
+					break
+		if e0 == null:
+			continue ## 缺失由调用方检查 collected[nm]==null 判
+		collected[nm2] = e0
+		var refs := {}
+		_ev_collect_refs(e0, refs)
+		for r in refs:
+			if not collected.has(str(r)):
+				collected[str(r)] = null
+				queue.append(str(r))
+	return collected
+
+func _thx_events_csv(collected: Dictionary) -> Dictionary:
+	## 按五分表分组 build_csv（role 载荷复用既有 parse 序）
+	var by_tag: Dictionary = {}
+	for nm in collected:
+		var e1: Variant = collected[nm]
+		if e1 is DanmakuEventData:
+			var tg := str((e1 as DanmakuEventData).tag)
+			if not by_tag.has(tg):
+				by_tag[tg] = []
+			(by_tag[tg] as Array).append(e1)
+	var out := {}
+	for tg2 in by_tag:
+		var typed: Array[DanmakuEventData] = []
+		for e2 in by_tag[tg2]:
+			typed.append(e2)
+		out[tg2] = DanmakuEventData.build_csv(typed)
+	return out
+
+func _export_thx_code(path: String, role: String, main_name: String, clip: ClipData = null, seed_events: Array = []) -> void:
+	_collect_form()
+	var payload := {}
+	var missing: Array = []
+	if role == "clips":
+		## 自包含：片段 ticks 引用事件 BFS 一并入包（作者批复：默认自包含）
+		var seed: Array = seed_events.duplicate()
+		if clip != null:
+			for ent in clip.flat_entries():
+				var en := str(ent["name"]).strip_edges()
+				if en != "" and not seed.has(en):
+					seed.append(en)
+		var got := _thx_bfs_events(seed)
+		for k in got:
+			if got[k] == null:
+				missing.append(str(k))
+		payload["clips_csv"] = [clip.to_csv_row()] if clip != null else []
+		payload["events_csv"] = _thx_events_csv(got)
+	elif role == "events":
+		var got2 := _thx_bfs_events(seed_events)
+		for k2 in got2:
+			if got2[k2] == null:
+				missing.append(str(k2))
+		payload["events_csv"] = _thx_events_csv(got2)
+	elif role == "timeline":
+		var tl_found: TimelineData = null
+		for tl0 in GameGlobals.editor_timelines:
+			if str(tl0.tl_name) == main_name:
+				tl_found = tl0
+				break
+		if tl_found == null:
+			_set_status("导出取消：剪辑 %s 不在工作集" % main_name)
+			return
+		payload["timelines_gd"] = [tl_found.to_gd()]
+	else:
+		_set_status("导出取消：未知 .thx 类型 %s（clips/timeline/events）" % role)
+		return
+	if not missing.is_empty():
+		_set_status("❌ 引用链不闭合——缺失事件：%s（请先补齐或改用官方库事件）" % ", ".join(PackedStringArray(missing)))
+		return
+	var doc := {"fmt": "THX1", "role": role, "name": main_name, "payload": payload}
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		_set_status(".thx 写盘失败：%s" % path)
+		return
+	f.store_string("THX1\n" + JSON.stringify(doc, "\t"))
+	f.close()
+	_set_status("已导出 .thx（代码态·%s·%s·自包含引用链）：%s" % [role, main_name, path])
+
+func _unique_merge_name(base: String, taken: Dictionary) -> String:
+	## 【作者批复③】并入防重名：撞名自动 _1、_2…（作者原话"_1 _0 等后缀"）
+	if not taken.has(base):
+		return base
+	var i := 1
+	while taken.has("%s_%d" % [base, i]):
+		i += 1
+	return "%s_%d" % [base, i]
+
+func _import_thx_code(path: String) -> void:
+	var text := FileAccess.get_file_as_string(path)
+	if not text.begins_with("THX1"):
+		_set_status("不是 THX1 代码态 .thx：%s" % path)
+		return
+	var body := text.substr(5).strip_edges()
+	var doc: Variant = JSON.parse_string(body)
+	if not (doc is Dictionary) or str((doc as Dictionary).get("fmt", "")) != "THX1":
+		_set_status(".thx 头解析失败：%s" % path)
+		return
+	var d: Dictionary = doc
+	var role := str(d.get("role", ""))
+	var pl: Dictionary = d.get("payload", {}) as Dictionary
+	var renamed := 0
+	var n_clips := 0
+	var n_evs := 0
+	var n_tls := 0
+	var ev_rename: Dictionary = {} ## 事件重命名映射（片段/剪辑 ticks 引用同步重写——防断链）
+	## ① 事件并入（防重名 _1 后缀+映射记录）
+	var ev_csv: Dictionary = pl.get("events_csv", {}) as Dictionary
+	var taken_ev := {}
+	for e0 in events:
+		taken_ev[str(e0.event_name)] = true
+	for tg in ev_csv:
+		var rows: Array = DanmakuEventData.parse_csv_text(str(ev_csv[tg])) ## build_csv 输出自带表头
+		for row0 in rows:
+			var e1: DanmakuEventData = row0
+			var old_nm := str(e1.event_name)
+			var new_nm := _unique_merge_name(old_nm, taken_ev)
+			if new_nm != old_nm:
+				ev_rename[old_nm] = new_nm
+				renamed += 1
+			e1.event_name = new_nm
+			taken_ev[new_nm] = true
+			events.append(e1)
+			n_evs += 1
+	## ② 片段并入（ticks 引用按映射重写）
+	var clip_rows: Array = pl.get("clips_csv", []) as Array
+	var taken_cl := {}
+	for c0 in GameGlobals.editor_clips:
+		taken_cl[str(c0.clip_name)] = true
+	for row1 in clip_rows:
+		var cd: ClipData = ClipData.parse_csv("clip_name,length,ticks,group,end_tick,dialogic\n" + str(row1))[0]
+		var old_cl := str(cd.clip_name)
+		var new_cl := _unique_merge_name(old_cl, taken_cl)
+		if new_cl != old_cl:
+			renamed += 1
+		cd.clip_name = new_cl
+		## ticks 引用重写（事件改名→防断链）
+		for k in cd.ticks.keys():
+			var arr: Array = cd.ticks[k]
+			for i in arr.size():
+				if ev_rename.has(str(arr[i])):
+					arr[i] = ev_rename[str(arr[i])]
+		taken_cl[new_cl] = true
+		GameGlobals.editor_clips.append(cd)
+		THXKit.clips[new_cl] = cd
+		n_clips += 1
+	## ③ 剪辑（时间轴）并入
+	var tl_gd: Array = pl.get("timelines_gd", []) as Array
+	var taken_tl := {}
+	for t0 in GameGlobals.editor_timelines:
+		taken_tl[str(t0.tl_name)] = true
+	for g in tl_gd:
+		var tl: TimelineData = TimelineData.parse_gd(str(g))
+		var old_tl := str(tl.tl_name)
+		var new_tl := _unique_merge_name(old_tl, taken_tl)
+		if new_tl != old_tl:
+			renamed += 1
+		tl.tl_name = new_tl
+		taken_tl[new_tl] = true
+		GameGlobals.editor_timelines.append(tl)
+		n_tls += 1
+	_set_events(events) ## 工作集统一回挂（分表同步既有机制）
+	var rep_tail := "｜防重名改名 %d（引用已同步重写）" % renamed if renamed > 0 else ""
+	_set_status("已并入 .thx（%s）：片段 %d｜事件 %d｜剪辑 %d%s" % [role, n_clips, n_evs, n_tls, rep_tail])
+	_refresh_list()
+	if n_clips > 0:
+		_refresh_clip_list()
+
+func _open_hitbox_painter() -> void:
+	var win := Window.new()
+	win.title = "判定盒绘制（白=判定区·左键画/右键擦）"
+	win.size = Vector2i(560, 520)
+	_dialog_reparent(win)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	win.add_child(v)
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 6)
+	v.add_child(name_row)
+	name_row.add_child(_shell_cls_v2.make_label("判定盒名", false, 12))
+	var nm := LineEdit.new()
+	nm.text = "hitbox_custom"
+	nm.custom_minimum_size = Vector2(180, 0)
+	nm.tooltip_text = "保存后填入弹幕「判定盒」参数即可引用（hitbox_name 同材质机制）"
+	name_row.add_child(nm)
+	var painter_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/hitbox_painter.gd")
+	var painter: Control = painter_cls.new()
+	painter.setup(32, "hitbox_custom", func(nm_: String, bytes: PackedByteArray, px: int):
+		if bytes.is_empty():
+			return
+		if DanmakuTex.load_from_bytes(nm_, bytes):
+			GameGlobals.editor_textures[nm_] = bytes
+			_set_status("判定盒 %s 已存材质池（%d×%d）——弹幕「判定盒」参数填 %s 即引用" % [nm_, px, px, nm_])
+		else:
+			_set_status("判定盒保存失败（PNG 无效）"))
+	nm.text_changed.connect(func(t: String): painter.box_name = t)
+	v.add_child(painter.build_toolbar())
+	v.add_child(painter)
+	add_child(win)
+	win.popup_centered()
+	_set_status("判定盒绘制已开：左键=画白（判定区）右键=擦——保存后弹幕判定盒参数填名引用")
+
 func _on_menu_file(item: String) -> void:
 	_collect_form()
 	match item:
@@ -3845,6 +4089,20 @@ func _on_menu_file(item: String) -> void:
 			_file_dialog.filters = PackedStringArray(["*.thxe ; THX发布包(签名·不可修改)"])
 			_file_dialog.current_dir = ProjectSettings.globalize_path(THXKit.PROJECTS_DIR)
 			_file_dialog.popup_centered(Vector2i(900, 600))
+		"导出事件集(.thx 代码态)":
+			## 【m167 .thx 代码态（作者批复）】当前选中事件+BFS 引用链自包含
+			if selected_idx < 0 or selected_idx >= events.size():
+				_set_status("导出事件集：请先在列表选中一个事件")
+				return
+			var seed_ev: Array = [str(events[selected_idx].event_name)]
+			var sd_thx := FileDialog.new()
+			sd_thx.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+			sd_thx.filters = PackedStringArray(["*.thx ; THX 子文件（代码态）"])
+			sd_thx.current_dir = ProjectSettings.globalize_path(THXKit.PROJECTS_DIR)
+			sd_thx.file_selected.connect(func(p: String):
+				_export_thx_code(p if p.ends_with(".thx") else p + ".thx", "events", str(events[selected_idx].event_name), null, seed_ev))
+			add_child(sd_thx)
+			sd_thx.popup_centered(Vector2i(900, 600))
 		"保存官方数据":
 			_on_export_official() ## 【m129c 改名——写基线原位/content/（双环境）】
 		"保存模板数据(my_templates.thxp)":
@@ -5015,11 +5273,20 @@ func _save_package(path: String, fmt: String) -> void:
 		_set_status("✓ 可行性检查：%d 事件全部编译通过" % events.size())
 
 func _load_package(path: String, assume_ok: bool = false) -> bool:
+	## 【m167】.thx 双态分流：THX1 代码态=并入工作集（作者批复）；PK zip=旧包态照旧
 	## 【m149 #7】打开校验：包 manifest.json 声明的启用插件 vs 当前启用——
 	## 不符=自绘警告面板（仍要打开/取消）；assume_ok=警告后放行
 	## 【0.0.9·装载+完整性校验（作者 20261111）】
 	##   .thxe：**必须**带有效 manifest（不可修改）；.thx：有清单则校验，
 	##   无清单=旧包兼容装载（告警）；校验失败一律拒载（防恶意代码注入）
+	if path.to_lower().ends_with(".thx") and FileAccess.file_exists(path):
+		var hf := FileAccess.open(path, FileAccess.READ)
+		if hf != null:
+			var hb := hf.get_buffer(2)
+			hf.close()
+			if not (hb.size() >= 2 and hb[0] == 0x50 and hb[1] == 0x4B):
+				_import_thx_code(path)
+				return true
 	var zr := ZIPReader.new()
 	if zr.open(path) != OK:
 		_set_status("读取失败：%s" % path)
@@ -7019,6 +7286,34 @@ func _refresh_clip_detail() -> void:
 			_refresh_clip_detail()
 			_set_status("终止符已设至 tick %d（片段时长 %dtick）" % [_clip_sel_tick, cd.effective_length()]))
 	edit.add_child(sfb)
+	## 【m167 .thx 代码态（作者批复）】片段导出子文件（自包含引用链）
+	var xthx := Button.new()
+	xthx.text = "📦 导出 .thx(自包含)"
+	xthx.focus_mode = Control.FOCUS_NONE
+	xthx.tooltip_text = "代码态 .thx（THX1 头+原文 JSON·非压缩）——片段+引用链事件自包含；他人「打开」即并入（撞名自动 _1 后缀）"
+	xthx.pressed.connect(func():
+		var sd := FileDialog.new()
+		sd.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+		sd.filters = PackedStringArray(["*.thx ; THX 子文件（代码态）"])
+		sd.current_dir = ProjectSettings.globalize_path(THXKit.PROJECTS_DIR)
+		sd.file_selected.connect(func(p: String):
+			_export_thx_code(p if p.ends_with(".thx") else p + ".thx", "clips", str(cd.clip_name), cd, []))
+		add_child(sd)
+		sd.popup_centered(Vector2i(900, 600)))
+	edit.add_child(xthx)
+	## 【m167 对话链条占位（作者：对话剪辑=剪辑中出现的对话链条——剧情移交专门引擎）】
+	var dg := HBoxContainer.new()
+	dg.add_theme_constant_override("separation", 6)
+	edit.add_child(dg)
+	dg.add_child(_shell_cls_v2.make_label("对话链条", true, 11))
+	var dg_e := LineEdit.new()
+	dg_e.text = str(cd.dialogic)
+	dg_e.placeholder_text = "dialogic 时间线名（占位——运行时消费随剧情桥批）"
+	dg_e.tooltip_text = "对话剪辑引用：填 Dialogic 时间线名（本批=数据面占位）"
+	dg_e.text_submitted.connect(func(t: String):
+		cd.dialogic = t.strip_edges()
+		_set_status("片段 %s 对话链条=%s（占位列已存——CSV 第 6 列随包）" % [cd.clip_name, cd.dialogic if cd.dialogic != "" else "（空）"]))
+	dg.add_child(dg_e)
 	var add := HBoxContainer.new()
 	edit.add_child(add)
 	var ev_o := OptionButton.new()
