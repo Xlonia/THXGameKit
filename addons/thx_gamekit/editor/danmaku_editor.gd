@@ -954,6 +954,8 @@ func _build_timeline_panel() -> Control:
 	_tl_canvas.chapter_picked.connect(_tl_on_pick_chapter)
 	_tl_canvas.clip_moved.connect(_tl_on_clip_moved)
 	_tl_canvas.clip_lengths = _clip_lengths_map()
+	if not _tl_canvas.thx_dropped.is_connected(_import_thx_code):
+		_tl_canvas.thx_dropped.connect(_import_thx_code) ## 【m168】📥 .thx 拖入=并入
 	if not _tl_canvas.playhead_moved.is_connected(_cp_refresh):
 		_tl_canvas.playhead_moved.connect(_cp_refresh) ## 【m149 #4】演练画面随播放头
 	if not _tl_canvas.clip_dropped.is_connected(_tl_on_clip_dropped):
@@ -1134,7 +1136,23 @@ func _asset_cat(cat: String) -> void:
 				if not seen.has(str(k)):
 					_assets.add_item("▸ %s（%dtick）" % [str(k), THXKit.clips[k].length_ticks])
 					_assets.set_item_metadata(_assets.item_count - 1, str(k)) ## 【m162②】兜底循环漏 metadata=拖入 null 实锤
-			_asset_cap.text = "片敠3— %d 项（双击跳转片段管理）" % _assets.item_count
+			## 【m168 作者令】.thx 池分区（固定目录+模板库——双击/拖入=并入工作集·只要能用就能拖）
+			_thx_pool.clear()
+			for d8 in [_thx_export_dir(), THXKit.kpath("res://addons/thx_gamekit/data/clips_thx"),
+					ContentFS.content_root().path_join("gameAssetBase/clips_thx")]:
+				var da8 := DirAccess.open(ProjectSettings.globalize_path(d8))
+				if da8 == null:
+					continue
+				da8.list_dir_begin()
+				var f8 := da8.get_next()
+				while f8 != "":
+					if f8.to_lower().ends_with(".thx"):
+						var p8: String = ProjectSettings.globalize_path(d8).path_join(f8)
+						_assets.add_item("📥 %s" % f8.get_basename())
+						_assets.set_item_metadata(_assets.item_count - 1, f8.get_basename())
+						_thx_pool[f8.get_basename()] = p8
+					f8 = da8.get_next()
+			_asset_cap.text = "片段— %d 项（双击跳转片段管理；📥=.thx 子文件——双击/拖入时间轴=并入）" % _assets.item_count
 		"符卡":
 			for k in THXKit.spell_cards:
 				_assets.add_item("▸ %s" % str(k))
@@ -3189,6 +3207,7 @@ func _open_chapter_preview() -> void:
 	_chapter_preview_win.title = "章节运行预览（A7 v2.2）——%s" % str(_ch_rows[ri].get("id", ""))
 	_chapter_preview_win.size = Vector2i(430, 512)
 	_chapter_preview_win.add_child(cp)
+	_chapter_preview_win.close_requested.connect(func(): _chapter_preview_win.queue_free()) ## 【m168 窗口关闭信号铁则】X 按钮≠自动关窗
 	add_child(_chapter_preview_win) ## 随编辑器释放（空转教训范式）
 	_chapter_preview_win.popup_centered()
 	_set_status("章节运行预览已开（锚点帧=%d）：快照缓存+全信号+角色剪影（Space 暂停 / Esc 关窗）" % ch_anchor)
@@ -3234,6 +3253,7 @@ func _open_project_lib() -> void:
 	var win := Window.new()
 	win.title = "工程资源库（本地部署侧——打开哪个改哪个）"
 	win.size = Vector2i(560, 480)
+	win.close_requested.connect(func(): win.queue_free()) ## 【m168 窗口关闭信号铁则】
 	_dialog_reparent(win)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
@@ -3623,6 +3643,9 @@ func _asset_payload(idx: int) -> Dictionary:
 				var pp := fb2.find("（")
 				nm = fb2.substr(0, pp).strip_edges() if pp >= 0 else fb2
 			if nm != "" and nm != "null":
+				## 【m168】.thx 池条目（📥 前缀）=拖出 thx 代码态文件（落点=并入工作集）
+				if _assets.get_item_text(idx).begins_with("📥") and _thx_pool.has(nm):
+					return {"kind": "thx", "path": str(_thx_pool[nm])}
 				return {"kind": "clip", "name": nm}
 		"符卡":
 			return {"kind": "spell", "name": txt}
@@ -3713,6 +3736,7 @@ func _build_menubar() -> MenuBar:
 	settings_menu.add_item("导入标题背景（PNG）", 3)
 	settings_menu.add_item("导入关卡背景（PNG）", 4)
 	settings_menu.add_item("🖌 绘制判定盒（放大画布·左键画/右键擦）", 5)
+	settings_menu.add_item("🔍 .thx 文件头查看 / 引用者反查", 6)
 	mb.add_child(settings_menu)
 	## 【m134→m135 作者终裁：场景/设置/探针=“项目”菜单→“项目设置…”项弹出的
 	## **配置子窗口**三子分区（不再切换主编辑面——编辑器恒为主面）】
@@ -3746,7 +3770,9 @@ func _build_menubar() -> MenuBar:
 			_dialog_reparent(fd)
 			fd.popup_centered(Vector2i(560, 420))
 		elif id == 5:
-			_open_hitbox_painter()) ## 【m167 判定盒放大绘制子窗——lambda+connect 尾挂闭合】
+			_open_hitbox_painter() ## 【m167 判定盒放大绘制子窗】
+		elif id == 6:
+			_open_ref_lookup()) ## 【m168 .thx 文件头查看+引用者反查合一工具窗——lambda+connect 尾挂闭合】
 	var edit_menu := PopupMenu.new()
 	edit_menu.name = "编辑"
 	var edit_items := ["撤销", "重做", "项目信息", "查找"]
@@ -3924,7 +3950,30 @@ func _export_thx_code(path: String, role: String, main_name: String, clip: ClipD
 		return
 	f.store_string("THX1\n" + JSON.stringify(doc, "\t"))
 	f.close()
+	## 【m168 作者建议】导出后自动打开资源管理器（方便覆盖保存/另存）
+	OS.shell_open(ProjectSettings.globalize_path(path.get_base_dir()))
 	_set_status("已导出 .thx（代码态·%s·%s·自包含引用链）：%s" % [role, main_name, path])
+
+## .thx 固定导出/交换目录（作者令：所有 thx 保存在固定位置）
+const THX_EXPORT_DIR := "thx_export"
+
+var _thx_pool: Dictionary = {} ## 【m168】素材库 .thx 池条目（显示名→绝对路径）
+
+func _thx_export_dir() -> String:
+	var d: String = String(THXKit.PROJECTS_DIR).path_join(THX_EXPORT_DIR)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(d))
+	return d
+
+## 【m168 作者令】批量转换：工作集全部片段→独立 .thx 代码态（自包含）落 dir
+## 返回写出数（探针/批量转换两用——THX75 官方片段与 GameKit 模板同法转换）
+func _convert_clips_to_thx(dir: String) -> int:
+	var n := 0
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
+	for c7 in GameGlobals.editor_clips:
+		var p: String = ProjectSettings.globalize_path(dir).path_join("%s.thx" % str(c7.clip_name))
+		_export_thx_code(p, "clips", str(c7.clip_name), c7, [])
+		n += 1
+	return n
 
 func _unique_merge_name(base: String, taken: Dictionary) -> String:
 	## 【作者批复③】并入防重名：撞名自动 _1、_2…（作者原话"_1 _0 等后缀"）
@@ -4015,10 +4064,13 @@ func _import_thx_code(path: String) -> void:
 	if n_clips > 0:
 		_refresh_clip_list()
 
+## 判定盒绘制子窗（作者构思：放大数十倍·左键画/右键擦——弹幕材质不做绘制，
+## 用户用专业绘图软件）
 func _open_hitbox_painter() -> void:
 	var win := Window.new()
 	win.title = "判定盒绘制（白=判定区·左键画/右键擦）"
 	win.size = Vector2i(560, 520)
+	win.close_requested.connect(func(): win.queue_free()) ## 【m168 窗口关闭信号铁则——作者实测不能关根因】
 	_dialog_reparent(win)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
@@ -4048,6 +4100,120 @@ func _open_hitbox_painter() -> void:
 	add_child(win)
 	win.popup_centered()
 	_set_status("判定盒绘制已开：左键=画白（判定区）右键=擦——保存后弹幕判定盒参数填名引用")
+
+## 【m168 作者令】.thx 文件头查看 + 引用者反查（合一工具窗）
+## 上半：扫固定目录/工程目录全部 .thx 的 THX1 头（role/name/载荷摘要——剪辑/片段
+## 划分一眼分清）；下半：选资源→反查引用者（事件←片段/事件链；片段←章节；材质←事件）
+func _open_ref_lookup() -> void:
+	var win := Window.new()
+	win.title = "🔍 .thx 头查看 / 引用者反查"
+	win.size = Vector2i(620, 640)
+	win.close_requested.connect(func(): win.queue_free()) ## 【m168 窗口关闭信号铁则】
+	_dialog_reparent(win)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	win.add_child(v)
+	## —— 上半：.thx 头扫描 ——
+	v.add_child(_shell_cls_v2.make_label("〔.thx 文件头〕扫描固定导出目录/工程目录/内核模板目录", true, 12))
+	var hdr_lst := ItemList.new()
+	hdr_lst.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	hdr_lst.custom_minimum_size = Vector2(0, 150)
+	v.add_child(hdr_lst)
+	## —— 下半：引用者反查 ——
+	v.add_child(_shell_cls_v2.make_label("〔引用者反查〕已引用资源到底给谁用了（作者令）", true, 12))
+	var kind_o := OptionButton.new()
+	kind_o.add_item("弹幕事件 ← 片段 ticks/事件引用链")
+	kind_o.add_item("弹幕片段 ← 章节 entrance_clips")
+	kind_o.add_item("材质 ← 事件 texture/判定盒")
+	v.add_child(kind_o)
+	var res_o := OptionButton.new()
+	v.add_child(res_o)
+	var out_lst := ItemList.new()
+	out_lst.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	out_lst.custom_minimum_size = Vector2(0, 150)
+	v.add_child(out_lst)
+	## 刷新函数：头扫描+资源名填充
+	var refresh := func():
+		hdr_lst.clear()
+		var dirs: Array = [_thx_export_dir(), String(THXKit.PROJECTS_DIR),
+			THXKit.kpath("res://addons/thx_gamekit/data/clips_thx"),
+			ContentFS.content_root().path_join("gameAssetBase/clips_thx")]
+		for d in dirs:
+			var da := DirAccess.open(ProjectSettings.globalize_path(d))
+			if da == null:
+				continue
+			da.list_dir_begin()
+			var f := da.get_next()
+			while f != "":
+				if f.to_lower().ends_with(".thx"):
+					var txt := FileAccess.get_file_as_string(ProjectSettings.globalize_path(d).path_join(f))
+					var summ := "?"
+					if txt.begins_with("THX1"):
+						var doc: Variant = JSON.parse_string(txt.substr(5).strip_edges())
+						if doc is Dictionary:
+							var dd: Dictionary = doc
+							var pl: Dictionary = dd.get("payload", {}) as Dictionary
+							var nc: int = (pl.get("clips_csv", []) as Array).size()
+							var ntl: int = (pl.get("timelines_gd", []) as Array).size()
+							var nev: int = (pl.get("events_csv", {}) as Dictionary).size()
+							summ = "%s｜%s｜片段%d 剪辑%d 事件组%d" % [str(dd.get("role", "?")), str(dd.get("name", "?")), nc, ntl, nev]
+					else:
+						summ = "非 THX1（旧 zip 态或外部文件）"
+					hdr_lst.add_item("%s｜%s" % [f, summ])
+				f = da.get_next()
+		res_o.clear()
+		var ki: int = kind_o.selected
+		if ki == 0:
+			for e5 in events:
+				res_o.add_item(str(e5.event_name))
+		elif ki == 1:
+			for c5 in GameGlobals.editor_clips:
+				res_o.add_item(str(c5.clip_name))
+		else:
+			for t5 in DanmakuTex.list_names():
+				res_o.add_item(str(t5))
+	refresh.call()
+	kind_o.item_selected.connect(func(_i: int): refresh.call())
+	## 反查执行
+	var lookup := func():
+		out_lst.clear()
+		var nm := res_o.get_item_text(res_o.selected) if res_o.selected >= 0 else ""
+		if nm == "":
+			return
+		var ki2: int = kind_o.selected
+		if ki2 == 0:
+			for c6 in GameGlobals.editor_clips:
+				if c6.uses_event(nm):
+					out_lst.add_item("片段：%s（tick %s）" % [c6.clip_name, ",".join(PackedStringArray(c6.ticks.keys().map(func(k): str(k))))])
+			for e6 in events:
+				if str(e6.event_name) == nm:
+					continue
+				if str(e6.explode).contains(nm) or str(e6.release).contains(nm):
+					out_lst.add_item("事件引用链：%s（explode/release）" % e6.event_name)
+			if out_lst.item_count == 0:
+				out_lst.add_item("（无引用者——自由事件）")
+		elif ki2 == 1:
+			for ch in _ch_rows:
+				var ec := str(ch.get("entrance_clips", ""))
+				for seg in ec.split(";", false):
+					if seg.strip_edges().begins_with(nm + "@") or seg.strip_edges() == nm:
+						out_lst.add_item("章节：%s（%s）@ %s" % [str(ch.get("id")), str(ch.get("name")), seg.strip_edges()])
+			if out_lst.item_count == 0:
+				out_lst.add_item("（无章节挂载——自由片段）")
+		else:
+			for e7 in events:
+				if str(e7.texture) == nm or str(e7.hitbox_name) == nm:
+					out_lst.add_item("事件：%s（%s）" % [e7.event_name, "材质" if str(e7.texture) == nm else "判定盒"])
+			if out_lst.item_count == 0:
+				out_lst.add_item("（无事件使用——自由材质）")
+	var lk_b := Button.new()
+	lk_b.text = "🔍 反查引用者"
+	lk_b.focus_mode = Control.FOCUS_NONE
+	lk_b.pressed.connect(lookup)
+	v.add_child(lk_b)
+	add_child(win)
+	win.popup_centered()
+	_set_status("已开 .thx 头查看/引用者反查：上半=各目录 .thx 类型划分；下半=选资源反查引用者")
 
 func _on_menu_file(item: String) -> void:
 	_collect_form()
@@ -4098,7 +4264,7 @@ func _on_menu_file(item: String) -> void:
 			var sd_thx := FileDialog.new()
 			sd_thx.file_mode = FileDialog.FILE_MODE_SAVE_FILE
 			sd_thx.filters = PackedStringArray(["*.thx ; THX 子文件（代码态）"])
-			sd_thx.current_dir = ProjectSettings.globalize_path(THXKit.PROJECTS_DIR)
+			sd_thx.current_dir = ProjectSettings.globalize_path(_thx_export_dir()) ## 【m168】固定位置
 			sd_thx.file_selected.connect(func(p: String):
 				_export_thx_code(p if p.ends_with(".thx") else p + ".thx", "events", str(events[selected_idx].event_name), null, seed_ev))
 			add_child(sd_thx)
@@ -6408,7 +6574,10 @@ func _dialog_reparent(dlg: Window, center_size: Vector2i = Vector2i(), do_popup 
 		dlg.call_deferred("popup_centered")
 
 func _set_status(t: String) -> void:
-	_status.text = t
+	if _status != null: ## 【m168】裸实例（探针/批量转换）无 UI 判空
+		_status.text = t
+	else:
+		print("[状态] " + t)
 
 ## =============================================================
 ## 角色页（设计 BoardBasic 四节；20261003 起支持**编辑并写回 Characters.csv**）
@@ -7295,24 +7464,25 @@ func _refresh_clip_detail() -> void:
 		var sd := FileDialog.new()
 		sd.file_mode = FileDialog.FILE_MODE_SAVE_FILE
 		sd.filters = PackedStringArray(["*.thx ; THX 子文件（代码态）"])
-		sd.current_dir = ProjectSettings.globalize_path(THXKit.PROJECTS_DIR)
+		sd.current_dir = ProjectSettings.globalize_path(_thx_export_dir()) ## 【m168 作者令】默认固定位置
 		sd.file_selected.connect(func(p: String):
 			_export_thx_code(p if p.ends_with(".thx") else p + ".thx", "clips", str(cd.clip_name), cd, []))
 		add_child(sd)
 		sd.popup_centered(Vector2i(900, 600)))
 	edit.add_child(xthx)
-	## 【m167 对话链条占位（作者：对话剪辑=剪辑中出现的对话链条——剧情移交专门引擎）】
+	## 【m168 场内对话链（作者语义纠正：Dialogic=关卡外对话不做联动；本列=GameKit
+	## 自有场内对话——东方原作式对话框，策划案草稿随 m168 专案）】
 	var dg := HBoxContainer.new()
 	dg.add_theme_constant_override("separation", 6)
 	edit.add_child(dg)
-	dg.add_child(_shell_cls_v2.make_label("对话链条", true, 11))
+	dg.add_child(_shell_cls_v2.make_label("场内对话链", true, 11))
 	var dg_e := LineEdit.new()
-	dg_e.text = str(cd.dialogic)
-	dg_e.placeholder_text = "dialogic 时间线名（占位——运行时消费随剧情桥批）"
-	dg_e.tooltip_text = "对话剪辑引用：填 Dialogic 时间线名（本批=数据面占位）"
+	dg_e.text = str(cd.dialog)
+	dg_e.placeholder_text = "场内对话链引用（占位——对话系统批实现）"
+	dg_e.tooltip_text = "关卡场内对话（自机×对战目标、Z 推进——GameKit 自有对话框，非 Dialogic）；对话链条引用名，随对话系统批实现"
 	dg_e.text_submitted.connect(func(t: String):
-		cd.dialogic = t.strip_edges()
-		_set_status("片段 %s 对话链条=%s（占位列已存——CSV 第 6 列随包）" % [cd.clip_name, cd.dialogic if cd.dialogic != "" else "（空）"]))
+		cd.dialog = t.strip_edges()
+		_set_status("片段 %s 场内对话链=%s（占位列已存——CSV 第 6 列随包）" % [cd.clip_name, cd.dialog if cd.dialog != "" else "（空）"]))
 	dg.add_child(dg_e)
 	var add := HBoxContainer.new()
 	edit.add_child(add)

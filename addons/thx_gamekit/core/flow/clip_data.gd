@@ -17,10 +17,12 @@ var ticks := {}       ## int tick -> Array[String 事件名]（升序求值）
 ## 打包组；空=未分组）。完整"多 csv 文件+目录树"资源分组=资源管理大功能
 ## （后续版本），本字段先行占位——列表按此分组显示、CSV 第 4 列持久化
 var group := ""
-## 【m167 剪辑对话链条（作者 20261204：剧情移交专门引擎——对话剪辑=thxp/thxe
-## 中"剪辑中出现的对话链条"）】dialogic 时间线名引用（占位——运行时消费随剧情桥批；
-## 编辑器片段属性可填，随包 CSV 第 6 列持久化）
-var dialogic := ""
+## 【m167→m168 语义纠正（作者裁定：Dialogic=关卡之外的对话（NPC 对话等）——
+## 不做插件内支持/联动；本字段=THXGameKit 自有的**关卡场内对话链**引用——
+## 东方原作式对话框：自机×对战目标角色、Z 推进——策划案草稿见
+## aiTest/0.2.0/问题专案/20261205_m168_场内对话系统策划案草稿.md】
+## dialog=场内对话链条引用（占位——运行时消费随对话系统批；CSV 第 6 列）
+var dialog := ""
 ## 【m154 A1 终止符（作者批复+策划案"终止符：整个片段的结束，要不然它的长度
 ## 将会顶天25.6秒"）】终止符=片段必有的标识——代替媒体规定片段时长；
 ## -1=未设（回退 length_ticks 最低长度语义）
@@ -326,21 +328,21 @@ static func parse_csv(text: String) -> Array:
 		if cells.size() > 4 and cells[4].strip_edges() != "" and cells[4].strip_edges().is_valid_int():
 			cd.end_tick = clampi(cells[4].strip_edges().to_int(), 1, 256) ## 【m154 A1】第 5 列终止符（4 列旧文件兼容）
 		if cells.size() >= 6:
-			cd.dialogic = cells[5].strip_edges() ## 【m167】第 6 列对话链条（dialogic 时间线名引用）
+			cd.dialog = cells[5].strip_edges() ## 【m168】第 6 列场内对话链（dialog 引用）
 		out.append(cd)
 	return out
 
 func to_csv_row() -> String:
-	## 六列：名/长度/ticks(JSON)/分组/终止符/对话链条——JSON 格含逗号需引号包裹（RFC4180 双写）
+	## 六列：名/长度/ticks(JSON)/分组/终止符/场内对话链——JSON 格含逗号需引号包裹（RFC4180 双写）
 	var j := _cell_json(ticks)
-	var dg := dialogic.replace('"', '""')
+	var dg := dialog.replace('"', '""')
 	if dg != "" and (dg.contains(",") or dg.contains('"')):
 		dg = '"%s"' % dg
 	return "%s,%d,\"%s\",%s,%d,%s" % [clip_name, length_ticks, j.replace("\"", "\"\""), group, end_tick, dg]
 
 ## danmaku_clip.csv 全文（表头+逐行）——编辑器包保存/导出官方数据用
 static func save_csv(clips: Array) -> String:
-	var lines: Array[String] = ["clip_name,length,ticks,group,end_tick,dialogic"] ## 【m154 A1】5 列→【m167】6 列（对话链条）
+	var lines: Array[String] = ["clip_name,length,ticks,group,end_tick,dialog"] ## 【m154 A1】5 列→【m168】6 列（场内对话链）
 	for c in clips:
 		lines.append((c as ClipData).to_csv_row())
 	return "\n".join(lines) + "\n"

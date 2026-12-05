@@ -32,6 +32,7 @@ var _drop_hover := Vector2.ZERO ## 【m157 拖放落点实时预览（作者"可
 var _drop_active := false
 var _drop_ri := -1
 signal chapter_added() ## 【m147 ＋轨道=新建章节】
+signal thx_dropped(path: String) ## 【m168 作者令】.thx 子文件拖入=并入工作集（只要能用就能拖）
 
 var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
 var px_per_frame := 0.35
@@ -437,6 +438,13 @@ func _notification(what: int) -> void:
 
 func _can_drop_data(pos: Vector2, data: Variant) -> bool:
 	## 【m151 #6】素材库片段素材落点（章节横带内）——【m157】记录悬停=落点实时预览
+	## 【m168 作者令】.thx 子文件（📥）也可拖入=并入工作集（全时间轴可落）
+	if data is Dictionary and str((data as Dictionary).get("kind", "")) == "thx":
+		_drop_hover = pos
+		_drop_active = true
+		_drop_ri = -1
+		queue_redraw()
+		return true
 	if not (data is Dictionary) or str((data as Dictionary).get("kind", "")) != "clip":
 		_drop_active = false
 		queue_redraw()
@@ -457,6 +465,10 @@ func _can_drop_data(pos: Vector2, data: Variant) -> bool:
 func _drop_data(pos: Vector2, data: Variant) -> void:
 	_drop_active = false
 	queue_redraw() ## 【m157】落定清除落点预览
+	## 【m168】.thx 子文件拖入=并入工作集（并入=全局动作，不落轨）
+	if data is Dictionary and str((data as Dictionary).get("kind", "")) == "thx":
+		thx_dropped.emit(str((data as Dictionary).get("path", "")))
+		return
 	for ri in _row_offsets.size():
 		var ro: Dictionary = _row_offsets[ri]
 		if pos.x >= float(ro["x0"]) and pos.x <= float(ro["x1"]):
