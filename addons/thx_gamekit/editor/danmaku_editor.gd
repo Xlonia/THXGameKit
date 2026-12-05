@@ -527,7 +527,7 @@ func _build_ui() -> void:
 		else:
 			_on_asset_cat_activated(idx)) ## 【m147 类别双击跳转】
 	left.add_child(_assets)
-	left.add_child(shell_cls.make_label("引用反查（选中材质→使用者）", true, 10))
+	left.add_child(shell_cls.make_label("引用反查（选中任意素材→引用者·超5折叠）", true, 10))
 	_asset_users = ItemList.new()
 	_asset_users.custom_minimum_size = Vector2(0, 64)
 	left.add_child(_asset_users)
@@ -969,6 +969,18 @@ func _build_timeline_panel() -> Control:
 		_tl_canvas.music_dur_written.connect(_tl_on_music_dur) ## 【m152】音乐结尾拖动=改播放时长
 	if not _tl_canvas.moves_moved.is_connected(_tl_on_moves_moved):
 		_tl_canvas.moves_moved.connect(_tl_on_moves_moved) ## 【m154 #10】关键帧菱形拖动
+	if not _tl_canvas.chara_moved.is_connected(_tl_on_chara_moved):
+		_tl_canvas.chara_moved.connect(_tl_on_chara_moved) ## 【m171 轨道树】角色出场块平移
+	if not _tl_canvas.cclip_moved.is_connected(_tl_on_cclip_moved):
+		_tl_canvas.cclip_moved.connect(_tl_on_cclip_moved) ## 【m171】角色片段子轨拖 tick
+	if not _tl_canvas.cclip_len_written.is_connected(_tl_on_cclip_len):
+		_tl_canvas.cclip_len_written.connect(_tl_on_cclip_len) ## 【m171】角色片段右缘拖长度
+	if not _tl_canvas.trig_moved.is_connected(_tl_on_trig_moved):
+		_tl_canvas.trig_moved.connect(_tl_on_trig_moved) ## 【m171】触发器楔形旗拖 tick
+	if not _tl_canvas.bg_moved.is_connected(_tl_on_bg_moved):
+		_tl_canvas.bg_moved.connect(_tl_on_bg_moved) ## 【m171】背景换装点拖 tick
+	if not _tl_canvas.chara_clip_dropped.is_connected(_tl_on_chara_clip_dropped):
+		_tl_canvas.chara_clip_dropped.connect(_tl_on_chara_clip_dropped) ## 【m171】素材片段拖到角色轨=搭载
 	_tl_canvas.set_rows(_ch_rows)
 	v.add_child(_tl_canvas)
 	return v
@@ -1070,6 +1082,124 @@ func _tl_on_music_dur(ri: int, dur: int) -> void:
 	_ch_rows[ri]["music_dur"] = str(dur)
 	_set_status("音乐播放时长已调至 %dtick（章节 %s）——章节页「保存」后落盘" % [dur, _ch_rows[ri].get("id", "")])
 
+## =============================================================
+## 【m171 轨道树一期写回（作者实现案批复——角色块平移/角色片段 tick+长度/
+## 触发器旗 tick/背景换装点 tick/片段拖到角色轨=搭载）】
+## =============================================================
+func _tl_on_chara_moved(ri: int, chara_name: String, seg_i: int, old_enter: int, old_exit: int, new_enter: int) -> void:
+	## 角色出场块拖动=出场/离场整体平移（时长不变；exit=-1 不离场只动出场）
+	if ri < 0 or ri >= _ch_rows.size():
+		return
+	var d := new_enter - old_enter
+	if d == 0:
+		return
+	var parts: PackedStringArray = String(_ch_rows[ri].get("chars", "")).split(";", false)
+	if seg_i < 0 or seg_i >= parts.size():
+		return
+	var seg := parts[seg_i].strip_edges()
+	var pp := seg.split(":")
+	if pp.size() < 3 or pp[0].strip_edges() != chara_name:
+		return
+	pp[1] = str(maxi(new_enter, 0))
+	if old_exit >= 0:
+		pp[2] = str(maxi(old_exit + d, 0))
+	parts[seg_i] = ":".join(pp)
+	_ch_rows[ri]["chars"] = ";".join(parts)
+	if _chain_cv != null:
+		_chain_cv.set_rows(_ch_rows)
+	_tl_canvas.set_rows(_ch_rows)
+	_set_status("角色出场 %s 平移至 tick %d（章节页「保存」后落盘）" % [chara_name, maxi(new_enter, 0)])
+
+func _cc_cell(entries: Array) -> String:
+	## chara_clips 单元重建（角色:片段@tick[:长度];…——解析→序列化忠实回写）
+	var parts: PackedStringArray = []
+	for e in entries:
+		var tail := ""
+		if int(e.get("len", -1)) > 0:
+			tail = ":%d" % int(e["len"])
+		parts.append("%s:%s@%d%s" % [str(e["chara"]), str(e["clip"]), int(e["tick"]), tail])
+	return ";".join(parts)
+
+func _tl_on_cclip_moved(ri: int, chara: String, clip: String, old_tick: int, new_tick: int) -> void:
+	## 角色片段子轨拖动=锚定 tick（长度保留）
+	if ri < 0 or ri >= _ch_rows.size():
+		return
+	var entries := ChapterData.parse_chara_clips(String(_ch_rows[ri].get("chara_clips", "")))
+	var changed := false
+	for e in entries:
+		if str(e["chara"]) == chara and str(e["clip"]) == clip and int(e["tick"]) == old_tick:
+			e["tick"] = maxi(new_tick, 0)
+			changed = true
+	if not changed:
+		return
+	_ch_rows[ri]["chara_clips"] = _cc_cell(entries)
+	_tl_canvas.set_rows(_ch_rows)
+	_set_status("角色片段 %s→%s 已锚定至 tick %d（章节页「保存」后落盘）" % [chara, clip, maxi(new_tick, 0)])
+
+func _tl_on_cclip_len(ri: int, chara: String, clip: String, tick: int, len_ticks: int) -> void:
+	## 角色片段右缘拖长度（:len——宿主按此截断播放；=自身长度等长时可回 -1 缺省）
+	if ri < 0 or ri >= _ch_rows.size():
+		return
+	var entries := ChapterData.parse_chara_clips(String(_ch_rows[ri].get("chara_clips", "")))
+	var changed := false
+	for e in entries:
+		if str(e["chara"]) == chara and str(e["clip"]) == clip and int(e["tick"]) == tick:
+			e["len"] = maxi(len_ticks, 1)
+			changed = true
+	if not changed:
+		return
+	_ch_rows[ri]["chara_clips"] = _cc_cell(entries)
+	_tl_canvas.clip_lengths = _clip_lengths_map()
+	_tl_canvas.set_rows(_ch_rows)
+	_set_status("角色片段 %s→%s 长度已定 %dtick（章节页「保存」后落盘）" % [chara, clip, maxi(len_ticks, 1)])
+
+func _tl_on_trig_moved(ri: int, scope: String, idx: int, old_tick: int, new_tick: int) -> void:
+	## 触发器旗拖动=改写条目首个两位数字（与画布摆放同一约定——精确编辑在章节页）
+	if ri < 0 or ri >= _ch_rows.size():
+		return
+	var field := "local_triggers" if scope == "local" else "globe_triggers"
+	var parts: PackedStringArray = String(_ch_rows[ri].get(field, "")).split(";", false)
+	if idx < 0 or idx >= parts.size():
+		return
+	parts[idx] = _renum_nth(parts[idx], new_tick)
+	_ch_rows[ri][field] = ";".join(parts)
+	_tl_canvas.set_rows(_ch_rows)
+	_set_status("触发器已移至 tick %d（%s·章节页「保存」后落盘）" % [maxi(new_tick, 0), field])
+
+func _renum_nth(text: String, new_tick: int) -> String:
+	var re := RegEx.new()
+	re.compile("\\d{2,}")
+	var m := re.search(text)
+	if m == null:
+		return text
+	return text.substr(0, m.get_start()) + str(maxi(new_tick, 0)) + text.substr(m.get_end())
+
+func _tl_on_bg_moved(ri: int, idx: int, old_tick: int, new_tick: int) -> void:
+	## 背景换装点拖动=tick（名保留——单目无 @ 拖动即成 名@tick 换装列）
+	if ri < 0 or ri >= _ch_rows.size():
+		return
+	var parts: PackedStringArray = String(_ch_rows[ri].get("background", "")).split(";", false)
+	if idx < 0 or idx >= parts.size():
+		return
+	var nm := parts[idx]
+	var ai := nm.find("@")
+	if ai >= 0:
+		nm = nm.substr(0, ai)
+	parts[idx] = "%s@%d" % [nm.strip_edges(), maxi(new_tick, 0)]
+	_ch_rows[ri]["background"] = ";".join(parts)
+	_tl_canvas.set_rows(_ch_rows)
+	_set_status("背景换装点已移至 tick %d（章节页「保存」后落盘）" % maxi(new_tick, 0))
+
+func _tl_on_chara_clip_dropped(ri: int, chara: String, clip: String, tick: int) -> void:
+	## 【m171 策划案"角色承接弹幕片段"】素材片段拖到角色轨行=搭载（chara_clips）
+	if ri < 0 or ri >= _ch_rows.size() or chara == "" or clip == "":
+		return
+	var cur := String(_ch_rows[ri].get("chara_clips", ""))
+	_ch_rows[ri]["chara_clips"] = (cur + ";" if cur != "" else "") + "%s:%s@%d" % [chara, clip, maxi(tick, 0)]
+	_tl_canvas.clip_lengths = _clip_lengths_map()
+	_tl_canvas.set_rows(_ch_rows)
+	_set_status("已搭载 %s←%s@%d（角色片段子轨双击角色行展开查看——章节页「保存」后落盘）" % [chara, clip, maxi(tick, 0)])
+
 func _tl_toggle_snap() -> void:
 	if _tl_canvas == null:
 		return
@@ -1118,7 +1248,7 @@ func _tl_add_chapter() -> void:
 	var row := {"id": "chapter_%d" % (_ch_rows.size() + 1), "name": "新章节", "order": str(_ch_rows.size() + 1),
 		"entrance_clips": "", "local_triggers": "", "globe_triggers": "", "moves": "", "background": "",
 		"music_plan": "", "music_track": "", "music_start": "", "loop": "", "goto": "", "skip": "",
-		"select": "", "fix": "", "midboss": "", "enemypcs": "", "boss_data": ""}
+		"select": "", "fix": "", "midboss": "", "enemypcs": "", "boss_data": "", "chars": "", "chara_clips": ""}
 	_ch_rows.append(row)
 	if _tl_canvas != null:
 		_tl_canvas.set_rows(_ch_rows)
@@ -2954,6 +3084,12 @@ func _build_chapter_page() -> ScrollContainer:
 	var e_chars := LineEdit.new()
 	e_chars.custom_minimum_size = Vector2(430, 0)
 	grid.add_child(e_chars)
+	var l_ccl := Label.new()
+	l_ccl.text = "角色片段（角色:片段@tick[:长度];…——轨道树角色行双击展开/拖块编排）"
+	grid.add_child(l_ccl)
+	var e_cclips := LineEdit.new()
+	e_cclips.custom_minimum_size = Vector2(430, 0)
+	grid.add_child(e_cclips)
 	var l2 := Label.new()
 	l2.text = "入场片段（分号=片段名序列）"
 	grid.add_child(l2)
@@ -2991,6 +3127,7 @@ func _build_chapter_page() -> ScrollContainer:
 			(editors[cf[0]] as LineEdit).text = str(r.get(cf[0], ""))
 		(e_clips as LineEdit).text = str(r.get("entrance_clips", ""))
 		(e_chars as LineEdit).text = str(r.get("chars", ""))
+		(e_cclips as LineEdit).text = str(r.get("chara_clips", ""))
 		(e_loc as LineEdit).text = str(r.get("local_triggers", ""))
 		(e_glb as LineEdit).text = str(r.get("globe_triggers", ""))
 
@@ -3043,7 +3180,8 @@ func _build_chapter_page() -> ScrollContainer:
 		_ch_rows.append({"id": "chapter_%d" % (_ch_rows.size() + 1), "name": "新章节", "order": str(_ch_rows.size() + 1),
 			"transition": "next", "loop": "flow", "goto": "", "skip": "", "select": "", "fix": "",
 			"music_plan": "", "music_track": "", "music_start": "", "enemypcs": "", "boss_data": "",
-			"entrance_clips": "", "local_triggers": "", "globe_triggers": "", "background": "", "moves": "", "midboss": ""})
+			"entrance_clips": "", "local_triggers": "", "globe_triggers": "", "background": "", "moves": "", "midboss": "",
+			"chars": "", "chara_clips": ""})
 		refresh_list.call()
 		_ch_list.select(_ch_rows.size() - 1)
 		load_from_row.call(_ch_rows.size() - 1))
@@ -3078,6 +3216,7 @@ func _build_chapter_page() -> ScrollContainer:
 					_ch_rows[idx][cf[0]] = (editors[cf[0]] as LineEdit).text.strip_edges()
 				_ch_rows[idx]["entrance_clips"] = (e_clips as LineEdit).text.strip_edges()
 				_ch_rows[idx]["chars"] = (e_chars as LineEdit).text.strip_edges()
+				_ch_rows[idx]["chara_clips"] = (e_cclips as LineEdit).text.strip_edges()
 				_ch_rows[idx]["local_triggers"] = (e_loc as LineEdit).text.strip_edges()
 				_ch_rows[idx]["globe_triggers"] = (e_glb as LineEdit).text.strip_edges()
 		## 【m162 A9 分流（作者定稿）】模块归属：章节链=关卡数据→不写官方基线
@@ -3293,6 +3432,17 @@ func _gen_sample_set() -> void:
 	cd2.dialog = "dialog_sample_intro"
 	cd2.ticks = {0: ["demo_aimed"], 6: ["demo_aimed"], 12: ["demo_aimed"]}
 	cd2.bump_snap()
+	## 示例背景两张（【m171】背景换装点演示——缺则生成纯色图，免 toast 噪声）
+	for bgn in [["bg_sample_a", Color("1a2438")], ["bg_sample_b", Color("381a20")]]:
+		var bdir := THXKit.kpath("res://addons/thx_gamekit/data/bg")
+		DirAccess.make_dir_recursive_absolute(bdir)
+		var bpath := bdir + "/" + str(bgn[0]) + ".png"
+		if not FileAccess.file_exists(bpath):
+			var img := Image.create(160, 120, false, Image.FORMAT_RGB8)
+			img.fill(bgn[1] as Color)
+			for px in 8:
+				img.set_pixel(px * 20, 60, Color(1, 1, 1, 1))
+			img.save_png(bpath)
 	var jid := "chapter_jike_test"
 	## 右坞章选同步（预览 ri 取 _chap_insp_pick.selected——不同步=切片不含测试章=预览空转）
 	var jidx := -1
@@ -3312,17 +3462,23 @@ func _gen_sample_set() -> void:
 		if str(ch.get("id", "")) == jid2:
 			ch["entrance_clips"] = "clip_jike_test@30;clip_jike_test@150;clip_sample_multi@240"
 			ch["chars"] = "boss_jike:0:600:200,90:stay"
+			ch["chara_clips"] = "boss_jike:clip_sample_multi@60:80" ## 【m171】角色搭载（:80=截断长度——轨道树子轨展示）
 			ch["moves"] = "boss_jike@90:130,110;boss_jike@180:270,110|200,60"
 			ch["local_triggers"] = "starter:toast(自机狙测试章启动);threshold:chaptertime>=90=toast(90帧到位)"
-			_set_status("示例套件已重置（章节-片段-事件一套·含多 tick 片段/出场/运动/触发器全特征）——「保存」后「▶ 章节运行预览」验证")
+			ch["background"] = "bg_sample_a@200;bg_sample_b@420" ## 【m171】背景换装点（轨道树背景轨展示）
+			_set_status("示例套件已重置（章节-片段-事件一套·含角色搭载片段/背景换装点/多 tick 片段全特征）——「保存」后「▶ 章节运行预览」验证；时间轴双击角色行展开片段子轨")
 			if _chain_cv != null:
 				_chain_cv.set_rows(_ch_rows)
+			if _tl_canvas != null:
+				_tl_canvas.set_rows(_ch_rows)
 			return
 	_ch_rows.append({"id": jid, "name": "自机狙测试", "order": str(_ch_rows.size() + 1),
 		"transition": "next", "entrance_clips": "clip_jike_test@30;clip_jike_test@150;clip_sample_multi@240",
 		"chars": "boss_jike:0:600:200,90:stay",
+		"chara_clips": "boss_jike:clip_sample_multi@60:80",
 		"moves": "boss_jike@90:130,110;boss_jike@180:270,110|200,60",
-		"local_triggers": "starter:toast(自机狙测试章启动);threshold:chaptertime>=90=toast(90帧到位)"})
+		"local_triggers": "starter:toast(自机狙测试章启动);threshold:chaptertime>=90=toast(90帧到位)",
+		"background": "bg_sample_a@200;bg_sample_b@420"})
 	if _chain_cv != null:
 		_chain_cv.set_rows(_ch_rows)
 	_chain_cv.select(_ch_rows.size() - 1)
@@ -3747,7 +3903,8 @@ func _on_asset_double(i: int) -> void:
 	_set_status("材质 %s：%d×%d（粒子=2的次方、方向朝右；激光=单像素线）｜被 %d 处引用" % [
 		_assets.get_item_text(i), sz.x, sz.y, users])
 
-## 引用反查：该材质被哪些角色通过哪些事件使用
+## 引用反查（m169 作者令升级：任一类别素材被引用→左坞底部显示引用者。
+## 约束=超 5 条折叠+最多半个左坞高+滚轮查看（ItemList 内建滚动）——防遮挡素材查找）
 func _refresh_asset_users() -> void:
 	if _asset_users == null:
 		return
@@ -3755,21 +3912,91 @@ func _refresh_asset_users() -> void:
 	var sel := _assets.get_selected_items()
 	if sel.is_empty():
 		return
-	var tex_name := _assets.get_item_text(sel[0])
-	var all: Array = []
-	all.append_array(events)
-	for pool in [GameGlobals.mod_events, GameGlobals.official_events]:
-		for e in pool.values():
-			all.append(e)
-	var seen := {}
-	for e in all:
-		var ev: DanmakuEventData = e
-		if ev.texture.to_lower() != tex_name.to_lower():
-			continue
-		var line := "%s" % ev.event_name
-		if not seen.has(line):
-			seen[line] = true
-			_asset_users.add_item(line)
+	var txt := _assets.get_item_text(sel[0])
+	var nm := str(_assets.get_item_metadata(sel[0]))
+	if nm in ["", "null", "<null>"] or nm.begins_with("res:"):
+		nm = txt.trim_prefix("▸ ").trim_prefix("▹ ").trim_prefix("📥 ")
+	var pp := nm.find("（")
+	if pp >= 0:
+		nm = nm.substr(0, pp).strip_edges()
+	var lines := _asset_ref_lines(_asset_mode, nm)
+	if lines.size() > 5:
+		for i in 5:
+			_asset_users.add_item(str(lines[i]))
+		_asset_users.add_item("…共 %d 处（超 5 折叠·全量见 设置→引用反查窗）" % lines.size())
+	elif not lines.is_empty():
+		for l in lines:
+			_asset_users.add_item(str(l))
+	else:
+		_asset_users.add_item("（无引用）")
+	var ph := 0.0
+	if _asset_users.get_parent() is Control:
+		ph = (_asset_users.get_parent() as Control).size.y
+	_asset_users.custom_minimum_size = Vector2(0,
+		clampf(minf(float(_asset_users.item_count) * 18.0 + 8.0, ph * 0.5), 64.0, 400.0)) ## 半坞限高+滚轮
+
+func _asset_ref_lines(mode: String, nm: String) -> Array:
+	## 各类别素材→引用者行集（纹理=事件材质/判定盒｜弹幕=片段 tick 引用｜
+	## 片段=章节出场序列/角色搭载/角色槽｜符卡=角色符卡槽｜角色=章节出场/搭载｜
+	## 运动=暂无消费点（运行面待接——响亮提示不静默））
+	var out: Array = []
+	var low := nm.to_lower()
+	match mode:
+		"纹理":
+			var all: Array = []
+			all.append_array(events)
+			for pool in [GameGlobals.mod_events, GameGlobals.official_events]:
+				for e in pool.values():
+					all.append(e)
+			var seen := {}
+			for e in all:
+				var ev: DanmakuEventData = e
+				if str(ev.texture).to_lower() == low or str(ev.hitbox_name).to_lower() == low:
+					var line := "事件 %s（%s）" % [ev.event_name, "判定盒" if str(ev.hitbox_name).to_lower() == low and str(ev.texture).to_lower() != low else "材质"]
+					if not seen.has(line):
+						seen[line] = true
+						out.append(line)
+		"弹幕":
+			for c in GameGlobals.editor_clips:
+				for tk in c.ticks:
+					for n2 in c.ticks[tk]:
+						if str(n2).strip_edges() == nm:
+							out.append("片段 %s（tick %s）" % [c.clip_name, str(tk)])
+			for k in THXKit.clips:
+				var kc: ClipData = THXKit.clips[k]
+				for tk2 in kc.ticks:
+					for n3 in kc.ticks[tk2]:
+						if str(n3).strip_edges() == nm:
+							out.append("片段 %s（内核·tick %s）" % [str(k), str(tk2)])
+		"片段":
+			for ch in _ch_rows:
+				for seg in str(ch.get("entrance_clips", "")).split(";", false):
+					if seg.split("@")[0].strip_edges() == nm:
+						out.append("章节 %s（出场@%s）" % [str(ch.get("id", "?")), seg.split("@")[1] if "@" in seg else "0"])
+				for cc in ChapterData.parse_chara_clips(str(ch.get("chara_clips", ""))):
+					if str(cc["clip"]) == nm:
+						out.append("章节 %s（%s 搭载@%d）" % [str(ch.get("id", "?")), str(cc["chara"]), int(cc["tick"])])
+			for d in CharaDB.load_all():
+				for sl in ["main_evs", "sub_evs", "rest_evs", "skill_evs", "spell_evs"]:
+					for n4 in String(d.get(sl, "")).split(";", false):
+						if n4.strip_edges() == nm:
+							out.append("角色 %s（%s 槽）" % [str(d.get("Name", "?")), sl])
+		"符卡":
+			for d2 in CharaDB.load_all():
+				for sl2 in ["skill_evs", "spell_s_evs", "spell_evs"]:
+					if str(d2.get(sl2, "")).strip_edges() == nm:
+						out.append("角色 %s（%s 槽）" % [str(d2.get("Name", "?")), sl2])
+		"角色":
+			for ch2 in _ch_rows:
+				for seg2 in str(ch2.get("chars", "")).split(";", false):
+					if seg2.split(":")[0].strip_edges() == nm:
+						out.append("章节 %s（出场条目）" % str(ch2.get("id", "?")))
+				for cc2 in ChapterData.parse_chara_clips(str(ch2.get("chara_clips", ""))):
+					if str(cc2["chara"]) == nm:
+						out.append("章节 %s（搭载 %s@%d）" % [str(ch2.get("id", "?")), str(cc2["clip"]), int(cc2["tick"])])
+		"运动":
+			out.append("（运动 thx 暂无消费点——角色运行面待接）")
+	return out
 
 ## 独立窗口模式检测（标题画面唤出时编辑器挂在 Window 下）
 func _in_window_mode() -> bool:

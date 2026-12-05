@@ -1326,6 +1326,8 @@ func _chapters_start() -> void:
 		_ch_flow.char_exited.connect(_ch_char_exit)
 		_ch_flow.char_driven.connect(_ch_char_drive)
 		_ch_flow.background_changed.connect(_ch_bg_changed)
+		_ch_flow.char_clip_due.connect(_ch_char_clip_due) ## 【m171】角色搭载片段到点
+		_ch_flow.chapter_ended.connect(_ch_chapter_ended) ## 【m171】章界清 setclip 片段槽
 		_ch_flow.music_search = "res://addons/thxgamekit/music/" ## 作者音乐位（THX75theme 等——20261122 放置）
 	_ch_flow.start_from_csv(THXKit.kpath("res://addons/thx_gamekit/data/chapters.csv"))
 
@@ -1335,6 +1337,7 @@ func _chapters_tick() -> void:
 	_ch_bg_video_tick() ## 视频背景首帧适配
 	_ent_mods_tick() ## 【m120】角色修饰操作（stop/setspeed/itemget 轮询+modifiremove 解除）
 	_ch_flow.tick()
+	_clip_slots_scan() ## 【m171】setclip 登记的片段槽到点消费（章内拍扫描）
 	if _ch_hud == null and hud != null:
 		_ch_hud = Label.new()
 		_ch_hud.position = Vector2(8, 24)
@@ -1851,6 +1854,57 @@ func _ch_char_drive(ent_name: String, pos: Vector2) -> void:
 		if e is BattleEntity and e.chara_name() == ent_name:
 			e.position = pos ## 运动关键帧编排接管（章内）
 			return
+
+## =============================================================
+## 【m171 角色片段消费（作者策划案"角色剪辑"定稿+实现案四点草案）】
+## 两条来源同一出口（锚=该角色自身起片段 run——释放者实时位置展开）：
+##   ①chara_clips 列（章节编排面——内核 clips_tick 上升沿发 char_clip_due）
+##   ②setclip/removeclip 角色操作（运行面——clip_slots 元数据·宿主拍扫描）
+## len>0=按指定长度截断（until_frame 提前——停后续发射，弹幕不截断——草案 4）
+## =============================================================
+func _ch_char_clip_due(ent_name: String, clip_name: String, _tick: int, len_ticks: int) -> void:
+	for e in entities:
+		if e is BattleEntity and (e as BattleEntity).chara_name() == ent_name and not (e as BattleEntity).dead:
+			_ch_start_char_clip(e as BattleEntity, clip_name, len_ticks)
+			return
+	print("[章节] 角色片段无载体：%s（%s 不在场）" % [clip_name, ent_name])
+
+func _ch_start_char_clip(ent: BattleEntity, clip_name: String, len_ticks: int) -> void:
+	var cdx: ClipData = THXKit.resolve_clip(clip_name)
+	if cdx == null:
+		print("[章节] 角色片段未解析：%s（%s）" % [clip_name, ent.chara_name()])
+		return
+	var run := {"ent": ent, "tl": {"tl_name": "cc_" + ent.chara_name(), "ticks": {"0": []}, "flow_start": "", "flow_every": "", "steps_tick": []},
+		"start_frame": time_frames, "tick": -1, "svg": {}, "r": 80.0, "spell": null,
+		"steps_tick": [], "until_frame": time_frames + 3600}
+	if len_ticks > 0:
+		run["until_frame"] = time_frames + len_ticks * 6 ## tick=事件帧（6 帧）
+	_spell_runs.append(run)
+	_sched_clip_entries(run, cdx)
+
+func _clip_slots_scan() -> void:
+	## setclip(片段,帧) 登记→到点起播（章节局部时基=当前章 _start_frame 起；
+	## fired 上升沿防重发——removeclip 可摘除未到点条目）
+	if _ch_flow == null or _ch_flow.run.is_empty():
+		return
+	var mem: Dictionary = _ch_flow.run[0]
+	var ch_t: int = _ch_flow.frames - int(mem.get("_start_frame", _ch_flow.frames))
+	for e in entities:
+		if not (e is BattleEntity) or (e as BattleEntity).dead or not (e as BattleEntity).has_meta("clip_slots"):
+			continue
+		var ent := e as BattleEntity
+		for sl in ent.get_meta("clip_slots") as Array:
+			if bool(sl.get("fired", false)):
+				continue
+			if ch_t >= int(sl.get("tick", 0)):
+				sl["fired"] = true
+				_ch_start_char_clip(ent, str(sl.get("clip", "")), -1)
+
+func _ch_chapter_ended(_mem: Dictionary) -> void:
+	## 章界清：setclip 片段槽=章节作用域（removeclip 移除一次语义并存）
+	for e in entities:
+		if e is BattleEntity and (e as BattleEntity).has_meta("clip_slots"):
+			(e as BattleEntity).remove_meta("clip_slots")
 
 ## =============================================================
 ## 【m118→m120 背景画面（宿主渲染域——内核 background_changed 信号）】

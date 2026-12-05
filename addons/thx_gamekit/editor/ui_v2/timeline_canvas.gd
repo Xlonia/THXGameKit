@@ -1,9 +1,19 @@
 extends Control
 ## =============================================================
-## timeline_canvas —— v2 剪辑工作区·总剪辑时间轴（m136，解答案 §4.2 板02）
-## 章节链横排（每章一块）×泳道（角色/附属弹幕片段/音乐/背景/触发器）；
-## 时间刻度事件帧=10（px_per_frame 缩放）；片段块语义色；**标签旗楔形**
-## （触发器=竖杆+45°三角旗+底横杠，紫系）；播放头=红竖线+倒三角可拖。
+## timeline_canvas —— v2 剪辑工作区·总剪辑时间轴（m136→m171 轨道树一期）
+## 【m171 作者实现案批复落地】固定五泳道→**动态轨道树**：
+##   ├ 角色轨（chars 出场条目块+moves 关键帧菱形——双击行折叠/展开 ▸/▾；
+##   │        拖块=出场/离场整体平移）
+##   │  └ 片段子轨（chara_clips 角色搭载实例——仅展开出现；拖块=tick·
+##   │           右缘拖=长度[:len 截断播放]）
+##   ├ 附加轨（entrance_clips 无主片段装箱堆叠不重叠——自动出现/
+##   │        无任何片段自动消失；块交互=原片段块全量：拖/Ctrl 复制/点选删除）
+##   ├ 触发器轨（楔形旗——拖动=改写条目首个两位数字·时间轴位置）
+##   ├ 音乐轨（金条·右缘拖柄=播放时长——m152 已有）
+##   └ 背景轨（名@tick 换装块——拖动=tick；单目无 @=整章原样非拖）
+## 左侧 96px=轨道树标签列（点击标签行亦可折叠展开）；折叠态=纯编辑器
+## 视图态（不入 CSV）。素材片段拖到角色轨行=搭载（chara_clips）；
+## 拖到附加轨/空白=无主入场片段（entrance_clips）。
 ## 数据=章节编辑副本 rows（danmaku_editor._ch_rows 同源）；解析为可视化
 ## 近似（精确编辑在章节页——本画布=编排总览+选中联动）。
 ## 无 class_name（编辑器 load 自定位挂接）。
@@ -19,6 +29,9 @@ const C_CHAR_BG := Color("1e2c3d")
 const C_DM_BG := Color("3d1420")
 const C_MUS_BG := Color("33291a")
 const C_BG_BG := Color("1e2c3d")
+const C_CCLIP_TXT := Color("e8b0b8")
+const LABEL_W := 96.0  ## 轨道树标签列宽（m171——角色名/▸▾ 折叠标在此列）
+const ROWS_TOP := 36.0 ## 章名带之下轨道树起点
 
 signal chapter_picked(idx: int)
 signal playhead_moved(frame: int)
@@ -28,9 +41,12 @@ signal clip_copied(chapter_idx: int, clip_name: String, tick: int) ## 【m147 Ct
 signal clip_dropped(ri: int, clip_name: String, tick_rel: int) ## 【m151 #6 素材片段拖入落轨】
 signal music_dur_written(ri: int, dur: int) ## 【m152 音乐结尾拖动=改播放时长】
 signal moves_moved(ri: int, mv_name: String, old_tick: int, new_tick: int) ## 【m154 #10 关键帧拖动】
-var _drop_hover := Vector2.ZERO ## 【m157 拖放落点实时预览（作者"可视化冲突"正解）】
-var _drop_active := false
-var _drop_ri := -1
+signal chara_moved(ri: int, chara_name: String, seg_i: int, old_enter: int, old_exit: int, new_enter: int) ## 【m171 角色块拖动=出场/离场平移】
+signal cclip_moved(ri: int, chara: String, clip: String, old_tick: int, new_tick: int) ## 【m171 角色片段子轨拖 tick】
+signal cclip_len_written(ri: int, chara: String, clip: String, tick: int, len_ticks: int) ## 【m171 角色片段右缘拖长度】
+signal trig_moved(ri: int, scope: String, idx: int, old_tick: int, new_tick: int) ## 【m171 触发器楔形旗拖 tick】
+signal bg_moved(ri: int, idx: int, old_tick: int, new_tick: int) ## 【m171 背景换装点拖 tick】
+signal chara_clip_dropped(ri: int, chara: String, clip: String, tick: int) ## 【m171 素材片段拖到角色轨=搭载】
 signal chapter_added() ## 【m147 ＋轨道=新建章节】
 signal thx_dropped(path: String) ## 【m168 作者令】.thx 子文件拖入=并入工作集（只要能用就能拖）
 signal chara_dropped(ri: int, chara_name: String, tick: int) ## 【m169 作者纠正】角色拖入=chars 出场条目（角色进剪辑→再搭载片段）
@@ -57,10 +73,47 @@ var _clip_sel_ri := -1
 var _clip_sel_name := ""
 var _clip_sel_tick := -1
 var clip_lengths := {} ## 片段名→ticks（编辑器注入——块宽与拖动锚定用）
-var _clip_rects: Array = [] ## 每帧重建 [{ri,name,tick,rect}]
+var _clip_rects: Array = [] ## 每帧重建 [{ri,name,tick,rect}]（附加轨入场片段——交互全量保留）
 var _clip_drag := -1
 var _clip_drag_name := ""
 var _row_offsets: Array = [] ## [{x0, x1, dur}]（每章横段——点击命中用）
+## —— 【m171 轨道树】——
+var _vrows: Array = [] ## 动态行 [{kind:"chara"/"cclip"/"extra"/"trig"/"music"/"bg", name, chara, clip, idx}]
+var _expanded := {} ## 角色名→展开态（编辑器视图态——不入 CSV；缺省=折叠）
+var _ch_bars: Array = [] ## [{ri, seg_i, name, enter, exit, rect}]（角色出场块）
+var _cc_rects: Array = [] ## [{ri, chara, clip, tick, len, rect}]（角色片段块）
+var _trig_stamps: Array = [] ## [{ri, scope, idx, tick, x, drag}]（触发器旗）
+var _bg_blocks: Array = [] ## [{ri, idx, tick, rect}]（背景换装块）
+var _cc_drag := -1
+var _cc_drag_chara := ""
+var _cc_drag_clip := ""
+var _cc_drag_off := 0.0
+var _cc_len_drag := -1
+var _cc_len_chara := ""
+var _cc_len_clip := ""
+var _cc_len_tick := 0
+var _cc_len_old := -1
+var _cc_len_new := -1
+var _cc_len_x0 := 0.0
+var _ch_drag := -1
+var _ch_drag_seg := -1
+var _ch_drag_name := ""
+var _ch_drag_off := 0.0
+var _ch_drag_old := 0
+var _ch_drag_old_exit := 0
+var _ch_drag_new := 0
+var _tg_drag := -1
+var _tg_drag_scope := ""
+var _tg_drag_idx := -1
+var _tg_drag_old := 0
+var _tg_drag_tick := 0
+var _bg_drag := -1
+var _bg_drag_idx := -1
+var _bg_drag_old := 0
+var _bg_drag_tick := 0
+var _drop_hover := Vector2.ZERO ## 【m157 拖放落点实时预览（作者"可视化冲突"正解）】
+var _drop_active := false
+var _drop_ri := -1
 
 func set_rows(r: Array) -> void:
 	rows = r
@@ -80,7 +133,14 @@ func set_playhead(f: int) -> void:
 	playhead_frame = maxi(f, 0)
 	queue_redraw()
 
-## —— 章节时长估计（moves 最大 tick/片段长/触发器 chaptertime/缺省 600）——
+## —— 坐标换算（m171 标签列——帧↔x 全走这两个）——
+func _fx(f: float) -> float:
+	return LABEL_W + f * px_per_frame
+
+func _frame_at_x(x: float) -> int:
+	return maxi(int(round((x - LABEL_W) / px_per_frame)), 0)
+
+## —— 章节时长估计（moves 最大 tick/片段长/触发器 chaptertime/角色片段/缺省 600）——
 func _est_dur(row: Dictionary) -> int:
 	var dur := 600
 	var mv: String = str(row.get("moves", ""))
@@ -101,17 +161,97 @@ func _est_dur(row: Dictionary) -> int:
 	for seg in lt.split(";", false):
 		for m in re.search_all(seg):
 			dur = maxi(dur, m.get_string().to_int() + 60)
+	for cc in ChapterData.parse_chara_clips(str(row.get("chara_clips", ""))):
+		var cl := int(cc.get("len", -1)) if int(cc.get("len", -1)) > 0 else int(clip_lengths.get(str(cc["clip"]), 16))
+		dur = maxi(dur, int(cc["tick"]) + maxi(cl, 1) + 60)
 	return dur
+
+## —— 泳道 y 布局（顶=刻度带+章名带，ROWS_TOP 起轨道树）——
+func _lane_y(i: int) -> float:
+	return ROWS_TOP + i * (_lane_h + 4.0)
+
+func _vrow_at_y(y: float) -> int:
+	for i in _vrows.size():
+		if y >= _lane_y(i) and y < _lane_y(i) + _lane_h:
+			return i
+	return -1
+
+func _vrow_of_chara(cn: String) -> int:
+	for i in _vrows.size():
+		if str(_vrows[i].get("kind")) == "chara" and str(_vrows[i].get("name")) == cn:
+			return i
+	return -1
 
 func _relayout() -> void:
 	_row_offsets.clear()
 	_clip_rects.clear()
-	var x := 26.0 ## 【m162④ 作者令】起点留空——0 帧刻度文字不再与章块重叠
+	_ch_bars.clear()
+	_cc_rects.clear()
+	_trig_stamps.clear()
+	_bg_blocks.clear()
+	_rebuild_tracks()
+	var x := LABEL_W ## 【m171】标签列右起——0 帧刻度/章块不与轨道树标签重叠
 	for row in rows:
 		var dur := _est_dur(row)
 		var w := dur * px_per_frame
 		_row_offsets.append({"x0": x, "x1": x + w, "dur": dur})
 		x += w + 8.0
+	custom_minimum_size = Vector2(0, clampf(_lane_y(_vrows.size()) + 8.0, 200.0, 420.0)) ## 行数驱动高度（轨道树自动生长——上限防底坞撑爆）
+
+func _rebuild_tracks() -> void:
+	## 轨道树行序（m169 实现案批复树）：角色轨…（展开的带片段子轨）→附加轨→
+	## 触发器→音乐→背景。附加轨行数=入场片段装箱深度最大值（自动出现/消失）。
+	_vrows.clear()
+	var chara_order: Array = []
+	var chara_seen := {}
+	for row in rows:
+		for seg in str(row.get("chars", "")).split(";", false):
+			var cn := seg.split(":")[0].strip_edges()
+			if cn != "" and not chara_seen.has(cn):
+				chara_seen[cn] = true
+				chara_order.append(cn)
+	for cn in chara_order:
+		_vrows.append({"kind": "chara", "name": cn})
+		if bool(_expanded.get(cn, false)):
+			var seen_c := {}
+			for row2 in rows:
+				for cc in ChapterData.parse_chara_clips(str(row2.get("chara_clips", ""))):
+					if str(cc["chara"]) == cn and not seen_c.has(str(cc["clip"])):
+						seen_c[str(cc["clip"])] = true
+						_vrows.append({"kind": "cclip", "chara": cn, "clip": str(cc["clip"])})
+	for i in _extra_needed():
+		_vrows.append({"kind": "extra", "idx": i})
+	_vrows.append({"kind": "trig"})
+	_vrows.append({"kind": "music"})
+	_vrows.append({"kind": "bg"})
+
+## 入场片段装箱（附加轨行分配——cell 序稳定：行尾<=起点即复用该行）
+func _pack_entrances(row: Dictionary) -> Array:
+	var out: Array = []
+	var rows_last: Array = []
+	for seg in str(row.get("entrance_clips", "")).split(";", false):
+		var at := seg.find("@")
+		var nm := seg.substr(0, at) if at >= 0 else seg
+		var tk := seg.substr(at + 1).to_int() if at >= 0 else 0
+		var ln := maxi(int(clip_lengths.get(nm, 16)), 1)
+		var placed := false
+		for r in rows_last.size():
+			if int(rows_last[r]) <= tk:
+				rows_last[r] = tk + ln
+				out.append({"name": nm, "tick": tk, "lane": r})
+				placed = true
+				break
+		if not placed:
+			rows_last.append(tk + ln)
+			out.append({"name": nm, "tick": tk, "lane": rows_last.size() - 1})
+	return out
+
+func _extra_needed() -> int:
+	var need := 0
+	for row in rows:
+		for p in _pack_entrances(row):
+			need = maxi(need, int(p["lane"]) + 1)
+	return need
 
 func _total_w() -> float:
 	if _row_offsets.is_empty():
@@ -119,31 +259,50 @@ func _total_w() -> float:
 	var last: Dictionary = _row_offsets[_row_offsets.size() - 1]
 	return last["x1"] + 40.0
 
-## —— 泳道 y 布局（顶=刻度带）——
-func _lane_y(i: int) -> float:
-	return 20.0 + i * (_lane_h + 4.0)
-const LANES := ["角色", "片段", "音乐", "背景", "触发器"] ## 【m152 纠偏恢复】m148 误删——作者原意 #8=恶性输入框堆叠而非音乐轨数据
-
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), C_CANVAS)
+	## 交互矩形每帧重建（防 hover 重绘期累积陈旧条目——命中/拖动均读本帧新表）
+	_ch_bars.clear()
+	_cc_rects.clear()
+	_trig_stamps.clear()
+	_bg_blocks.clear()
 	if rows.is_empty():
 		draw_string(ThemeDB.fallback_font, Vector2(12, 30), "（无章节——在关卡工作区新建章节后回到此时间轴）", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, C_TEXT_DIM)
 		return
 	var w := _total_w()
-	## 泳道底+标签
-	for i in LANES.size():
+	## 轨道树行底+标签（▸ 折叠/▾ 展开——双击行切换；片段子轨=↳）
+	for i in _vrows.size():
+		var vr: Dictionary = _vrows[i]
 		var ly := _lane_y(i)
+		var kind := str(vr.get("kind"))
 		draw_rect(Rect2(0, ly, w, _lane_h), Color(1, 1, 1, 0.02))
-		draw_string(ThemeDB.fallback_font, Vector2(4, ly + _lane_h - 7), LANES[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TEXT_DIM)
+		var lbl := ""
+		var lc := C_TEXT_DIM
+		match kind:
+			"chara":
+				lbl = ("▾ " if bool(_expanded.get(str(vr["name"]), false)) else "▸ ") + str(vr["name"])
+				lc = Color("d8e8f8")
+			"cclip":
+				lbl = "  ↳ " + str(vr["clip"])
+			"extra":
+				lbl = "附加轨" if int(vr.get("idx", 0)) == 0 else "附加+%d" % int(vr.get("idx", 0))
+			"trig":
+				lbl = "触发器"
+			"music":
+				lbl = "音乐"
+			"bg":
+				lbl = "背景"
+		draw_string(ThemeDB.fallback_font, Vector2(4, ly + _lane_h - 8), lbl, HORIZONTAL_ALIGNMENT_LEFT, LABEL_W - 8.0, 10, lc)
+		draw_line(Vector2(LABEL_W - 2.0, ly), Vector2(LABEL_W - 2.0, ly + _lane_h), C_BORDER, 1.0)
 	## 时间刻度（事件帧=10 → 主刻度每 100 帧）
-	var total_frames := int(w / px_per_frame)
+	var total_frames := int((w - LABEL_W) / px_per_frame)
 	var f := 0
-	while f * px_per_frame < w:
-		var x := f * px_per_frame
-		draw_line(Vector2(x, 14), Vector2(x, _lane_y(LANES.size())), C_BORDER, 1.0)
+	while f <= total_frames:
+		var x := _fx(f)
+		draw_line(Vector2(x, 14), Vector2(x, _lane_y(_vrows.size())), C_BORDER, 1.0)
 		draw_string(ThemeDB.fallback_font, Vector2(x + 2, 11), str(f), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_TEXT_DIM)
 		f += 100
-	## 章块
+	## 章块（章名带=ROWS_TOP 之上）
 	for ri in rows.size():
 		if ri >= _row_offsets.size():
 			continue ## 【m163 防越界】rows/offsets 同步窗口期（外部直改 _ch_rows 未 set_rows）
@@ -152,105 +311,188 @@ func _draw() -> void:
 		var x1: float = ro["x1"]
 		var row: Dictionary = rows[ri]
 		var selc := C_ACCENT if ri == sel_row else C_BORDER
-		draw_rect(Rect2(x0, 16, x1 - x0, _lane_y(LANES.size()) - 16), Color(1, 1, 1, 0.03), false, 1.0)
-		draw_line(Vector2(x1, 14), Vector2(x1, _lane_y(LANES.size())), selc, 2.0)
-		draw_string(ThemeDB.fallback_font, Vector2(x0 + 4, 26), str(row.get("name", row.get("id", "?"))), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_ACCENT if ri == sel_row else C_TEXT_DIM)
-		## 角色轨条目（名:进:出）
-		var ly0 := _lane_y(0)
-		for seg in str(row.get("chars", "")).split(";", false):
-			var parts := seg.split(":")
-			if parts.size() >= 3:
-				var fin := parts[1].to_int()
-				var fout := parts[2].to_int() if parts.size() > 2 else fin + 300
-				var bx0 := x0 + fin * px_per_frame
-				var bw := maxf((fout - fin) * px_per_frame, 14.0)
-				draw_rect(Rect2(bx0, ly0 + 3, bw, _lane_h - 6), C_CHAR_BG)
-				draw_rect(Rect2(bx0, ly0 + 3, bw, _lane_h - 6), C_BORDER, false, 1.0)
-				draw_string(ThemeDB.fallback_font, Vector2(bx0 + 3, ly0 + _lane_h - 8), parts[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("e8e8e8"))
-		## 【m154 #10】运动关键帧菱形（moves——名匹配 chars 条目；独立遍历防作用域越界）
-		for segk in str(row.get("chars", "")).split(";", false):
-			var pk := segk.split(":")
-			if pk.is_empty():
-				continue
-			for mv in _moves_of(str(row.get("moves", "")), str(pk[0])):
-				var mx: float = x0 + mv * px_per_frame
-				var my := ly0 + _lane_h / 2.0
-				var hot: bool = (_kf_drag >= 0 and _kf_drag_name == str(pk[0]) and rows.find(row) == _kf_drag)
-				var mtx := (x0 + _kf_drag_tick * px_per_frame) if (hot and _kf_drag_tick >= 0) else mx
-				draw_colored_polygon(PackedVector2Array([
-					Vector2(mtx, my - 6), Vector2(mtx + 6, my), Vector2(mtx, my + 6), Vector2(mtx - 6, my)]),
-					Color("eeb30b") if hot else Color("eeb30b", 0.75))
-		## 附属弹幕片段子条（entrance_clips——块宽=片段长；拖动=锚定起始 tick）
-		var ly1 := _lane_y(1)
-		for seg in str(row.get("entrance_clips", "")).split(";", false):
-			var at := seg.find("@")
-			var nm := seg.substr(0, at) if at >= 0 else seg
-			var tk := seg.substr(at + 1).to_int() if at >= 0 else 0
-			var blen: float = float(clip_lengths.get(nm, 16)) * px_per_frame
-			var bx := x0 + tk * px_per_frame
-			var crect := Rect2(bx, ly1 + 5, maxf(blen, 18.0), _lane_h - 10)
-			_clip_rects.append({"ri": ri, "name": nm, "tick": tk, "rect": crect})
-			var ccol := C_ACCENT if (_clip_drag == ri and _clip_drag_name == nm) else C_DM_BG
-			draw_rect(crect, ccol)
-			draw_rect(crect, C_BORDER, false, 1.0)
-			draw_string(ThemeDB.fallback_font, Vector2(bx + 2, ly1 + _lane_h - 8), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("e8b0b8"))
-		## 音乐轨（金条+♪名+AB 竖线）——【m152 纠偏恢复】结尾拖柄=改播放时长
-		var ly2 := _lane_y(2)
-		var mtrack := str(row.get("music_track", ""))
-		if mtrack != "":
-			var mdur_s := str(row.get("music_dur", ""))
-			var mdur := -1
-			if mdur_s != "" and mdur_s.is_valid_int():
-				mdur = mdur_s.to_int()
-			var mus_w := (x1 - x0) if mdur < 0 else maxf(mdur * px_per_frame, 12.0)
-			var mrect := Rect2(x0, ly2 + 3, mus_w, _lane_h - 6)
-			draw_rect(mrect, C_MUS_BG)
-			draw_string(ThemeDB.fallback_font, Vector2(x0 + 3, ly2 + _lane_h - 8), "♪ " + mtrack, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_ACCENT2)
-			var loop := str(row.get("music_loop", row.get("music_start", "")))
-			for p in loop.split(","):
-				var pv := p.to_float()
-				if pv > 0:
-					var lx := x0 + pv * px_per_frame
-					draw_line(Vector2(lx, ly2 + 2), Vector2(lx, ly2 + _lane_h - 2), C_ACCENT2, 1.5)
-			## 结尾拖柄（作者 1201：拖动结尾=调整播放时长）——hover/拖动中金色竖条
-			var hend := Vector2(mrect.position.x + mrect.size.x, ly2 + _lane_h / 2.0)
-			draw_line(hend + Vector2(-1, -6), hend + Vector2(-1, 6),
-				C_ACCENT2 if (_mus_drag == ri or _mus_hover == ri) else Color(C_ACCENT2, 0.55), 2.0)
-		## 背景轨（ogv/png 章内整条）
-		var ly3 := _lane_y(3)
-		var bg := str(row.get("background", ""))
-		if bg != "":
-			draw_rect(Rect2(x0, ly3 + 3, x1 - x0, _lane_h - 6), C_BG_BG)
-			draw_string(ThemeDB.fallback_font, Vector2(x0 + 3, ly3 + _lane_h - 8), "▣ " + bg, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("9dc8e8"))
-		## 触发器楔形图章（竖杆+45°三角旗+底横杠——紫系）
-		var ly4 := _lane_y(4)
-		var re := RegEx.new()
-		re.compile("\\d{2,}")
-		var tcount := 0
-		for src in [str(row.get("local_triggers", "")), str(row.get("globe_triggers", ""))]:
-			for seg in src.split(";", false):
-				var nums := re.search_all(seg)
-				var tk := nums[0].get_string().to_int() if nums.size() > 0 else tcount * 120
-				var tx := x0 + tk * px_per_frame
-				_draw_pennant(Vector2(tx, ly4 + _lane_h - 4))
-				tcount += 1
+		draw_rect(Rect2(x0, 16, x1 - x0, _lane_y(_vrows.size()) - 16), Color(1, 1, 1, 0.03), false, 1.0)
+		draw_line(Vector2(x1, 14), Vector2(x1, _lane_y(_vrows.size())), selc, 2.0)
+		draw_string(ThemeDB.fallback_font, Vector2(x0 + 4, 28), str(row.get("name", row.get("id", "?"))), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_ACCENT if ri == sel_row else C_TEXT_DIM)
+		## —— 角色轨：出场块+moves 菱形（本角色的行）——
+		for vi in _vrows.size():
+			var vr2: Dictionary = _vrows[vi]
+			var ly2 := _lane_y(vi)
+			var kind2 := str(vr2.get("kind"))
+			if kind2 == "chara":
+				_draw_chara_row(vr2, ri, x0, x1, ly2)
+			elif kind2 == "cclip":
+				_draw_cclip_row(vr2, ri, x0, x1, ly2)
+			elif kind2 == "extra":
+				_draw_extra_row(vr2, ri, x0, x1, ly2)
+			elif kind2 == "trig":
+				_draw_trig_row(ri, x0, ly2)
+			elif kind2 == "music":
+				_draw_music_row(row, ri, x0, x1, ly2)
+			elif kind2 == "bg":
+				_draw_bg_row(row, ri, x0, x1, ly2)
 	## 锚点（楔形旗——播放起点·A2 作者模型）
-	var ax := anchor_frame * px_per_frame
+	var ax := _fx(anchor_frame)
 	draw_line(Vector2(ax, 2), Vector2(ax, size.y), Color(C_ACCENT2, 0.4), 1.0)
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(ax, 2), Vector2(ax + 16, 8), Vector2(ax, 14)]), C_ACCENT2)
 	## 播放头（红竖线+倒三角——当前时刻；暂停=移除·A2）
 	if head_visible:
-		var hx := playhead_frame * px_per_frame
+		var hx := _fx(playhead_frame)
 		draw_line(Vector2(hx, 4), Vector2(hx, size.y), C_ACCENT, 1.5)
 		draw_colored_polygon(PackedVector2Array([Vector2(hx - 6, 4), Vector2(hx + 6, 4), Vector2(hx, 14)]), C_ACCENT)
 		draw_string(ThemeDB.fallback_font, Vector2(hx + 8, 24), str(playhead_frame), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_ACCENT)
+	## 拖放落点预览（m157）
+	if _drop_active:
+		draw_rect(Rect2(_drop_hover - Vector2(14, 10), Vector2(28, 20)), Color(1, 1, 1, 0.14), false, 1.5)
 
-## 标签旗楔形图章（竖杆 10px+45°三角旗 7px+底横杠）
-func _draw_pennant(p: Vector2) -> void:
-	draw_line(Vector2(p.x, p.y), Vector2(p.x, p.y - _lane_h + 6), C_TRIG, 1.4)
-	draw_line(Vector2(p.x, p.y), Vector2(p.x + 8, p.y), C_TRIG, 1.2)
-	draw_colored_polygon(PackedVector2Array([Vector2(p.x, p.y - _lane_h + 6), Vector2(p.x + 7, p.y - _lane_h + 9), Vector2(p.x, p.y - _lane_h + 12)]), C_TRIG)
+## —— 角色轨（出场块：拖=平移；moves 菱形：拖=tick）——
+func _draw_chara_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -> void:
+	var row: Dictionary = rows[ri]
+	var cn := str(vr["name"])
+	var dur_frames := int(float(x1 - x0) / px_per_frame)
+	var seg_i := 0
+	for seg in str(row.get("chars", "")).split(";", false):
+		var parts := seg.split(":")
+		if parts.size() >= 3 and str(parts[0]).strip_edges() == cn:
+			var fin := parts[1].to_int()
+			var exit_raw := parts[2].to_int() if parts.size() > 2 else -1
+			var fout := exit_raw if exit_raw >= 0 else dur_frames ## 离场 -1=不离场（画到章尾）
+			if _ch_drag == ri and _ch_drag_seg == seg_i:
+				fin = _ch_drag_new ## 拖动实时跟随
+				if exit_raw >= 0:
+					fout = exit_raw + (_ch_drag_new - _ch_drag_old)
+			var bx0 := x0 + fin * px_per_frame
+			var bw := maxf((fout - fin) * px_per_frame, 14.0)
+			var bar := Rect2(bx0, ly + 3, bw, _lane_h - 6)
+			_ch_bars.append({"ri": ri, "seg_i": seg_i, "name": cn, "enter": fin, "exit": exit_raw, "rect": bar})
+			draw_rect(bar, C_CHAR_BG)
+			draw_rect(bar, C_BORDER, false, 1.0)
+			draw_string(ThemeDB.fallback_font, Vector2(bx0 + 3, ly + _lane_h - 8), cn, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("e8e8e8"))
+		seg_i += 1
+	for mv in _moves_of(str(row.get("moves", "")), cn):
+		var mx: float = x0 + mv * px_per_frame
+		var my := ly + _lane_h / 2.0
+		var hot: bool = (_kf_drag >= 0 and _kf_drag_name == cn and _kf_drag == ri)
+		var mtx := (x0 + _kf_drag_tick * px_per_frame) if (hot and _kf_drag_tick >= 0) else mx
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(mtx, my - 6), Vector2(mtx + 6, my), Vector2(mtx, my + 6), Vector2(mtx - 6, my)]),
+			Color("eeb30b") if hot else Color("eeb30b", 0.75))
+
+## —— 片段子轨（chara_clips 该角色实例：拖块=tick·右缘拖=长度；左缘青条=所属角色）——
+func _draw_cclip_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -> void:
+	var cn := str(vr["chara"])
+	var clipn := str(vr["clip"])
+	for cc in ChapterData.parse_chara_clips(str(rows[ri].get("chara_clips", ""))):
+		if str(cc["chara"]) != cn or str(cc["clip"]) != clipn:
+			continue
+		var tk := int(cc["tick"])
+		var nat := maxi(int(clip_lengths.get(clipn, 16)), 1)
+		var ln := int(cc.get("len", -1)) if int(cc.get("len", -1)) > 0 else nat
+		if _cc_len_drag == ri and _cc_len_chara == cn and _cc_len_clip == clipn and _cc_len_tick == tk and _cc_len_new > 0:
+			ln = _cc_len_new ## 右缘拖动实时跟随
+		var bx := x0 + tk * px_per_frame
+		var bw := maxf(ln * px_per_frame, 18.0)
+		var crect := Rect2(bx, ly + 5, bw, _lane_h - 10)
+		_cc_rects.append({"ri": ri, "chara": cn, "clip": clipn, "tick": tk, "len": int(cc.get("len", -1)), "rect": crect})
+		var hot := (_cc_drag == ri and _cc_drag_chara == cn and _cc_drag_clip == clipn)
+		draw_rect(crect, C_ACCENT if hot else C_DM_BG)
+		draw_rect(crect, C_BORDER, false, 1.0)
+		draw_rect(Rect2(bx, ly + 5, 3.0, _lane_h - 10), C_CHAR_BG) ## 左缘青条=所属角色
+		var tail := ":%d" % ln if int(cc.get("len", -1)) > 0 or (_cc_len_drag == ri and _cc_len_new > 0) else ""
+		draw_string(ThemeDB.fallback_font, Vector2(bx + 6, ly + _lane_h - 9), clipn + tail, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, C_CCLIP_TXT)
+		## 右缘长度拖柄
+		var hend := Vector2(crect.position.x + crect.size.x, ly + _lane_h / 2.0)
+		draw_line(hend + Vector2(-1, -6), hend + Vector2(-1, 6),
+			Color(C_CCLIP_TXT, 0.9) if (_cc_len_drag == ri and _cc_len_chara == cn and _cc_len_clip == clipn) else Color(C_CCLIP_TXT, 0.45), 2.0)
+
+## —— 附加轨（装箱堆叠的入场片段——块交互与原片段块全量一致）——
+func _draw_extra_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -> void:
+	var lane_want := int(vr.get("idx", 0))
+	for p in _pack_entrances(rows[ri]):
+		if int(p["lane"]) != lane_want:
+			continue
+		var nm := str(p["name"])
+		var tk := int(p["tick"])
+		var blen: float = float(clip_lengths.get(nm, 16)) * px_per_frame
+		var bx := x0 + tk * px_per_frame
+		var crect := Rect2(bx, ly + 5, maxf(blen, 18.0), _lane_h - 10)
+		_clip_rects.append({"ri": ri, "name": nm, "tick": tk, "rect": crect})
+		var ccol := C_ACCENT if (_clip_drag == ri and _clip_drag_name == nm) else C_DM_BG
+		draw_rect(crect, ccol)
+		draw_rect(crect, C_BORDER, false, 1.0)
+		draw_string(ThemeDB.fallback_font, Vector2(bx + 2, ly + _lane_h - 8), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, C_CCLIP_TXT)
+
+## —— 触发器轨（楔形旗：可拖=条目含两位数字——拖动改写该数字）——
+func _draw_trig_row(ri: int, x0: float, ly: float) -> void:
+	var re := RegEx.new()
+	re.compile("\\d{2,}")
+	var tcount := 0
+	for pair in [["local", str(rows[ri].get("local_triggers", ""))], ["globe", str(rows[ri].get("globe_triggers", ""))]]:
+		var idx := 0
+		for seg in pair[1].split(";", false):
+			var nums := re.search_all(seg)
+			var drag := nums.size() > 0
+			var tk := nums[0].get_string().to_int() if drag else tcount * 120
+			var tx := x0 + tk * px_per_frame
+			if _tg_drag == ri and _tg_drag_scope == str(pair[0]) and _tg_drag_idx == idx:
+				tx = x0 + _tg_drag_tick * px_per_frame
+			_trig_stamps.append({"ri": ri, "scope": str(pair[0]), "idx": idx, "tick": tk, "x": tx, "drag": drag})
+			_draw_pennant(Vector2(tx, ly + _lane_h - 4), drag)
+			idx += 1
+			tcount += 1
+
+## —— 音乐轨（金条+♪名+AB 竖线+右缘时长拖柄——m152 语义不变）——
+func _draw_music_row(row: Dictionary, ri: int, x0: float, x1: float, ly: float) -> void:
+	var mtrack := str(row.get("music_track", ""))
+	if mtrack == "":
+		return
+	var mdur_s := str(row.get("music_dur", ""))
+	var mdur := -1
+	if mdur_s != "" and mdur_s.is_valid_int():
+		mdur = mdur_s.to_int()
+	var mus_w := (x1 - x0) if mdur < 0 else maxf(mdur * px_per_frame, 12.0)
+	var mrect := Rect2(x0, ly + 3, mus_w, _lane_h - 6)
+	draw_rect(mrect, C_MUS_BG)
+	draw_string(ThemeDB.fallback_font, Vector2(x0 + 3, ly + _lane_h - 8), "♪ " + mtrack, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_ACCENT2)
+	var loop := str(row.get("music_loop", row.get("music_start", "")))
+	for p in loop.split(","):
+		var pv := p.to_float()
+		if pv > 0:
+			var lx := x0 + pv * px_per_frame
+			draw_line(Vector2(lx, ly + 2), Vector2(lx, ly + _lane_h - 2), C_ACCENT2, 1.5)
+	var hend := Vector2(mrect.position.x + mrect.size.x, ly + _lane_h / 2.0)
+	draw_line(hend + Vector2(-1, -6), hend + Vector2(-1, 6),
+		C_ACCENT2 if (_mus_drag == ri or _mus_hover == ri) else Color(C_ACCENT2, 0.55), 2.0)
+
+## —— 背景轨（名@tick 换装块；单目无 @=整章原样）——
+func _draw_bg_row(row: Dictionary, ri: int, x0: float, x1: float, ly: float) -> void:
+	var entries := ChapterData.parse_bg_cell(str(row.get("background", "")))
+	if entries.is_empty():
+		return
+	if entries.size() <= 1 and int(entries[0]["tick"]) <= 0:
+		draw_rect(Rect2(x0, ly + 3, x1 - x0, _lane_h - 6), C_BG_BG)
+		draw_string(ThemeDB.fallback_font, Vector2(x0 + 3, ly + _lane_h - 8), "▣ " + str(entries[0]["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("9dc8e8"))
+		return
+	for i in entries.size():
+		var e: Dictionary = entries[i]
+		var t0 := int(e["tick"])
+		var t1 := int(entries[i + 1]["tick"]) if i + 1 < entries.size() else int(_row_offsets[ri]["dur"])
+		var bx := x0 + t0 * px_per_frame
+		var bw := maxf((t1 - t0) * px_per_frame, 14.0)
+		var brect := Rect2(bx, ly + 3, bw, _lane_h - 6)
+		_bg_blocks.append({"ri": ri, "idx": i, "tick": t0, "rect": brect})
+		var hot := (_bg_drag == ri and _bg_drag_idx == i)
+		draw_rect(brect, C_BG_BG if not hot else Color(C_BG_BG).lightened(0.25))
+		draw_rect(brect, C_BORDER, false, 1.0)
+		draw_string(ThemeDB.fallback_font, Vector2(bx + 3, ly + _lane_h - 8), "▣ " + str(e["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("9dc8e8"))
+
+## 标签旗楔形图章（竖杆 10px+45°三角旗 7px+底横杠；drag=false=装饰位灰显）
+func _draw_pennant(p: Vector2, drag: bool) -> void:
+	var col := C_TRIG if drag else Color(C_TRIG, 0.4)
+	draw_line(Vector2(p.x, p.y), Vector2(p.x, p.y - _lane_h + 6), col, 1.4)
+	draw_line(Vector2(p.x, p.y), Vector2(p.x + 8, p.y), col, 1.2)
+	draw_colored_polygon(PackedVector2Array([Vector2(p.x, p.y - _lane_h + 6), Vector2(p.x + 7, p.y - _lane_h + 9), Vector2(p.x, p.y - _lane_h + 12)]), col)
 
 func _gui_input(event: InputEvent) -> void:
 	## 【m162⑤】Ctrl+滚轮=缩放｜无 Ctrl 滚轮=播放头 ±10 帧滚读
@@ -266,21 +508,20 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
 		if mb.pressed:
-			## 片段块命中（刚需：拖动=锚定起始 tick）
-			for cr in _clip_rects:
-				if (cr["rect"] as Rect2).has_point(mb.position):
-					_clip_drag = cr["ri"]
-					_clip_drag_name = str(cr["name"])
-					_clip_drag_off = mb.position.x - (cr["rect"] as Rect2).position.x
-					_clip_drag_ctrl = mb.ctrl_pressed
+			## 【m171】双击角色轨行=折叠/展开（▸/▾——片段子轨随行出现/隐藏）
+			if mb.double_click:
+				var vi := _vrow_at_y(mb.position.y)
+				if vi >= 0 and str(_vrows[vi].get("kind")) == "chara":
+					var cn0 := str(_vrows[vi]["name"])
+					_expanded[cn0] = not bool(_expanded.get(cn0, false))
+					_relayout()
+					queue_redraw()
 					return
-			## 【m154 A2】播放坞（顶部带）点击=锚点+播放头齐动（作者："点击时间轴的播放坞时，
-			## 同时移动锚点和播放头"）
-			if mb.position.y <= 14.0 and absf(mb.position.x - playhead_frame * px_per_frame) <= 8.0:
-				var nf3 := maxi(int(mb.position.x / px_per_frame), 0)
-				set_anchor_frame(nf3)
-				set_playhead(nf3)
-				playhead_moved.emit(playhead_frame)
+			## 【m152】音乐结尾拖柄命中（右缘 ±7px 且在音乐轨行内）
+			var mh := _hit_mus_end(mb.position)
+			if mh >= 0:
+				_mus_drag = mh
+				return
 			## 【m154 #10】运动关键帧菱形命中（拖动改 tick）
 			var kf := _hit_kf(mb.position)
 			if not kf.is_empty():
@@ -289,14 +530,70 @@ func _gui_input(event: InputEvent) -> void:
 				_kf_drag_old = int(kf["tick"])
 				_kf_drag_tick = _kf_drag_old
 				return
-			## 【m152】音乐结尾拖柄命中（右缘 ±7px 且在音乐轨 lane 内）
-			var mh := _hit_mus_end(mb.position)
-			if mh >= 0:
-				_mus_drag = mh
+			## 【m171】触发器楔形旗命中（可拖旗=条目含时间数字）
+			var tg := _hit_trig(mb.position)
+			if not tg.is_empty():
+				_tg_drag = int(tg["ri"])
+				_tg_drag_scope = str(tg["scope"])
+				_tg_drag_idx = int(tg["idx"])
+				_tg_drag_old = int(tg["tick"])
+				_tg_drag_tick = _tg_drag_old
 				return
+			## 【m171】背景换装块命中（拖动=tick）
+			var bgb := _hit_bg(mb.position)
+			if not bgb.is_empty():
+				_bg_drag = int(bgb["ri"])
+				_bg_drag_idx = int(bgb["idx"])
+				_bg_drag_old = int(bgb["tick"])
+				_bg_drag_tick = _bg_drag_old
+				return
+			## 【m171】角色片段右缘长度拖柄（±6px——先于块体）
+			var cl := _hit_cclen(mb.position)
+			if not cl.is_empty():
+				_cc_len_drag = int(cl["ri"])
+				_cc_len_chara = str(cl["chara"])
+				_cc_len_clip = str(cl["clip"])
+				_cc_len_tick = int(cl["tick"])
+				_cc_len_old = int(cl["len"])
+				_cc_len_new = _cc_len_old
+				_cc_len_x0 = (cl["rect"] as Rect2).position.x
+				return
+			## 片段块命中（刚需：拖动=锚定起始 tick）
+			for cr in _clip_rects:
+				if (cr["rect"] as Rect2).has_point(mb.position):
+					_clip_drag = cr["ri"]
+					_clip_drag_name = str(cr["name"])
+					_clip_drag_off = mb.position.x - (cr["rect"] as Rect2).position.x
+					_clip_drag_ctrl = mb.ctrl_pressed
+					return
+			## 【m171】角色片段块体命中（拖=tick——实时写回同片段块）
+			for ccr in _cc_rects:
+				if (ccr["rect"] as Rect2).has_point(mb.position):
+					_cc_drag = ccr["ri"]
+					_cc_drag_chara = str(ccr["chara"])
+					_cc_drag_clip = str(ccr["clip"])
+					_cc_drag_off = mb.position.x - (ccr["rect"] as Rect2).position.x
+					return
+			## 【m171】角色出场块命中（拖=出场/离场平移）
+			for cb in _ch_bars:
+				if (cb["rect"] as Rect2).has_point(mb.position):
+					_ch_drag = int(cb["ri"])
+					_ch_drag_seg = int(cb["seg_i"])
+					_ch_drag_name = str(cb["name"])
+					_ch_drag_off = mb.position.x - (cb["rect"] as Rect2).position.x
+					_ch_drag_old = int(cb["enter"])
+					_ch_drag_old_exit = int(cb["exit"])
+					_ch_drag_new = _ch_drag_old
+					return
+			## 【m154 A2】播放坞（顶部带）点击=锚点+播放头齐动
+			if mb.position.y <= 14.0 and absf(mb.position.x - _fx(playhead_frame)) <= 8.0:
+				var nf3 := _frame_at_x(mb.position.x)
+				set_anchor_frame(nf3)
+				set_playhead(nf3)
+				playhead_moved.emit(playhead_frame)
 			## 【m155 A2 修正】播放头不受鼠标控制（纯播放推进指示器）——锚点继承
 			## 原播放头全部鼠标交互（全高竖带拖拽=动锚点）
-			elif absf(mb.position.x - anchor_frame * px_per_frame) <= 10.0:
+			elif absf(mb.position.x - _fx(anchor_frame)) <= 10.0:
 				_head_drag = true ## 语义复用：拖拽中=动锚点
 			else:
 				## 章块命中→选中联动
@@ -324,8 +621,8 @@ func _gui_input(event: InputEvent) -> void:
 				if _clip_drag_ctrl and not did:
 					var x0c: float = _row_offsets[_clip_drag]["x0"] if _clip_drag < _row_offsets.size() else 0.0
 					clip_copied.emit(_clip_drag, _clip_drag_name, maxi(int(round(((0.0) * 0 + (_clip_rects[0]["rect"] as Rect2).position.x - x0c) / px_per_frame)), 0)) if not _clip_rects.is_empty() else null
-			_clip_drag = -1
-			_clip_drag_name = ""
+				_clip_drag = -1
+				_clip_drag_name = ""
 			_head_drag = false
 			if _kf_drag >= 0:
 				var nf_tick := maxi(_kf_drag_tick, 0)
@@ -339,6 +636,34 @@ func _gui_input(event: InputEvent) -> void:
 				var dur_m := maxi(int(round((mb.position.x - float(ro_m["x0"])) / px_per_frame)), 1)
 				music_dur_written.emit(_mus_drag, dur_m)
 				_mus_drag = -1
+			if _cc_drag >= 0:
+				_cc_drag = -1
+				_cc_drag_chara = ""
+				_cc_drag_clip = ""
+			if _cc_len_drag >= 0:
+				if _cc_len_new > 0 and _cc_len_new != _cc_len_old:
+					cclip_len_written.emit(_cc_len_drag, _cc_len_chara, _cc_len_clip, _cc_len_tick, _cc_len_new)
+				_cc_len_drag = -1
+				_cc_len_chara = ""
+				_cc_len_clip = ""
+				_cc_len_new = -1
+			if _ch_drag >= 0:
+				if _ch_drag_new != _ch_drag_old:
+					chara_moved.emit(_ch_drag, _ch_drag_name, _ch_drag_seg, _ch_drag_old, _ch_drag_old_exit, _ch_drag_new)
+				_ch_drag = -1
+				_ch_drag_seg = -1
+				_ch_drag_name = ""
+			if _tg_drag >= 0:
+				if _tg_drag_tick != _tg_drag_old:
+					trig_moved.emit(_tg_drag, _tg_drag_scope, _tg_drag_idx, _tg_drag_old, maxi(_tg_drag_tick, 0))
+				_tg_drag = -1
+				_tg_drag_scope = ""
+				_tg_drag_idx = -1
+			if _bg_drag >= 0:
+				if _bg_drag_tick != _bg_drag_old:
+					bg_moved.emit(_bg_drag, _bg_drag_idx, _bg_drag_old, maxi(_bg_drag_tick, 0))
+				_bg_drag = -1
+				_bg_drag_idx = -1
 	elif event is InputEventMouseMotion and _clip_drag >= 0:
 		## 【m162⑥ 作者令】拖动实时渲染+实时修改播放时间（不再松开才落定）
 		## +5 像素网格吸附（作者令）
@@ -356,11 +681,45 @@ func _gui_input(event: InputEvent) -> void:
 		var nt := maxi(int(round((snapped_x - x0r) / px_per_frame)), 0)
 		if nt != old_tick:
 			clip_moved.emit(_clip_drag, _clip_drag_name, old_tick, nt) ## 实时写回（编辑器 set_rows 同帧重算）
+	elif event is InputEventMouseMotion and _cc_drag >= 0:
+		## 【m171】角色片段拖动实时写回（同片段块语义——5px 吸附）
+		var mm7 := event as InputEventMouseMotion
+		var snapped7: float = round((mm7.position.x - float(_cc_drag_off)) / 5.0) * 5.0
+		var old7 := -1
+		for ccr in _cc_rects:
+			if ccr["ri"] == _cc_drag and str(ccr["chara"]) == _cc_drag_chara and str(ccr["clip"]) == _cc_drag_clip:
+				var r7: Rect2 = ccr["rect"]
+				r7.position.x = snapped7
+				ccr["rect"] = r7
+				old7 = int(ccr["tick"])
+				break
+		var x07: float = _row_offsets[_cc_drag]["x0"] if _cc_drag < _row_offsets.size() else 0.0
+		var nt7 := maxi(int(round((snapped7 - x07) / px_per_frame)), 0)
+		if nt7 != old7:
+			cclip_moved.emit(_cc_drag, _cc_drag_chara, _cc_drag_clip, old7, nt7)
+	elif event is InputEventMouseMotion and _cc_len_drag >= 0:
+		## 【m171】角色片段右缘拖长度（实时跟随——release 落定）
+		var mm8 := event as InputEventMouseMotion
+		_cc_len_new = maxi(_frame_at_x(mm8.position.x) - _cc_len_tick, 1)
+		queue_redraw()
+	elif event is InputEventMouseMotion and _ch_drag >= 0:
+		## 【m171】角色出场块拖动实时跟随（release 落定——出场/离场同平移）
+		var mm9 := event as InputEventMouseMotion
+		_ch_drag_new = maxi(_frame_at_x(mm9.position.x - _ch_drag_off), 0)
+		queue_redraw()
+	elif event is InputEventMouseMotion and _tg_drag >= 0:
+		## 【m171】触发器旗拖动实时跟随
+		_tg_drag_tick = _frame_at_x((event as InputEventMouseMotion).position.x)
+		queue_redraw()
+	elif event is InputEventMouseMotion and _bg_drag >= 0:
+		## 【m171】背景换装块拖动实时跟随
+		_bg_drag_tick = _frame_at_x((event as InputEventMouseMotion).position.x)
+		queue_redraw()
 	elif event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT \
 			and (event as InputEventMouseButton).pressed:
 		## 【m155 A2 修正】右键=锚点空降（播放头不受鼠标控制）
 		var rbm := event as InputEventMouseButton
-		set_anchor_frame(maxi(int(rbm.position.x / px_per_frame), 0))
+		set_anchor_frame(_frame_at_x(rbm.position.x))
 		if not playing:
 			set_playhead(anchor_frame)
 			playhead_moved.emit(playhead_frame)
@@ -376,10 +735,16 @@ func _gui_input(event: InputEvent) -> void:
 		row_h["music_dur"] = str(maxi(int(round((mm2.position.x - float(ro_h["x0"])) / px_per_frame)), 1))
 		queue_redraw()
 	elif event is InputEventMouseMotion and _head_drag:
-		var nf := int((event as InputEventMouseMotion).position.x / px_per_frame)
+		var nf := _frame_at_x((event as InputEventMouseMotion).position.x)
 		if nf != playhead_frame:
 			set_playhead(nf)
 			playhead_moved.emit(playhead_frame)
+	elif event is InputEventMouseMotion and _mus_drag < 0 and _kf_drag < 0:
+		## 【m152】音乐拖柄 hover 高亮
+		var hh := _hit_mus_end((event as InputEventMouseMotion).position)
+		if hh != _mus_hover:
+			_mus_hover = hh
+			queue_redraw()
 
 func _moves_of(cell: String, chara_name: String) -> Array:
 	## 【m154 #10】本章节 moves 中属于指定角色的关键帧 tick 列表
@@ -396,20 +761,23 @@ func _moves_of(cell: String, chara_name: String) -> Array:
 	return out
 
 func _hit_kf(p: Vector2) -> Dictionary:
-	## 菱形命中（±7px）——返回 {ri, name, tick} 或空
+	## 菱形命中（±7px）——返回 {ri, name, tick} 或空（m171=按角色行 y 命中）
 	for ri in rows.size():
 		var row: Dictionary = rows[ri]
 		if ri >= _row_offsets.size():
 			continue
 		var ro: Dictionary = _row_offsets[ri]
-		var ly0 := _lane_y(0)
-		if p.y < ly0 - 8 or p.y > ly0 + _lane_h + 8:
-			continue
 		for seg in str(row.get("chars", "")).split(";", false):
 			var parts2 := seg.split(":")
 			if parts2.is_empty():
 				continue
-			var cn := str(parts2[0])
+			var cn := str(parts2[0]).strip_edges()
+			var vi := _vrow_of_chara(cn)
+			if vi < 0:
+				continue
+			var ly0 := _lane_y(vi)
+			if p.y < ly0 - 8 or p.y > ly0 + _lane_h + 8:
+				continue
 			for mv in _moves_of(str(row.get("moves", "")), cn):
 				var mx: float = float(ro["x0"]) + mv * px_per_frame
 				var my := ly0 + _lane_h / 2.0
@@ -417,8 +785,48 @@ func _hit_kf(p: Vector2) -> Dictionary:
 					return {"ri": ri, "name": cn, "tick": mv}
 	return {}
 
+func _hit_trig(p: Vector2) -> Dictionary:
+	## 楔形旗命中（±7px 竖带·行内；只命中可拖旗=条目含时间数字）
+	for st in _trig_stamps:
+		if not bool(st["drag"]):
+			continue
+		var vi := _vrow_kind_idx("trig")
+		if vi < 0:
+			return {}
+		var ly := _lane_y(vi)
+		if absf(p.x - float(st["x"])) <= 7.0 and p.y >= ly and p.y <= ly + _lane_h:
+			return st
+	return {}
+
+func _hit_bg(p: Vector2) -> Dictionary:
+	for bb in _bg_blocks:
+		if (bb["rect"] as Rect2).has_point(p):
+			return bb
+	return {}
+
+func _hit_cclen(p: Vector2) -> Dictionary:
+	## 角色片段右缘 ±6px（块体命中之前判——先长度后拖动）
+	for ccr in _cc_rects:
+		var r: Rect2 = ccr["rect"]
+		var ex := r.position.x + r.size.x
+		if absf(p.x - ex) <= 6.0 and p.y >= r.position.y - 2.0 and p.y <= r.position.y + r.size.y + 2.0:
+			return ccr
+	return {}
+
+func _vrow_kind_idx(kind: String) -> int:
+	for i in _vrows.size():
+		if str(_vrows[i].get("kind")) == kind:
+			return i
+	return -1
+
 func _hit_mus_end(p: Vector2) -> int:
 	## 音乐条右缘 ±7px 命中（返回章节 ri；无音乐轨=-1）
+	var vi := _vrow_kind_idx("music")
+	if vi < 0:
+		return -1
+	var ly := _lane_y(vi)
+	if p.y < ly or p.y > ly + _lane_h:
+		return -1
 	for i in rows.size():
 		var row: Dictionary = rows[i]
 		if str(row.get("music_track", "")) == "" or i >= _row_offsets.size():
@@ -427,8 +835,7 @@ func _hit_mus_end(p: Vector2) -> int:
 		var mdur_s := str(row.get("music_dur", ""))
 		var mus_w: float = (float(ro["x1"]) - float(ro["x0"])) if not (mdur_s != "" and mdur_s.is_valid_int()) else maxf(mdur_s.to_int() * px_per_frame, 12.0)
 		var ex := float(ro["x0"]) + mus_w
-		var ly := _lane_y(2)
-		if absf(p.x - ex) <= 7.0 and p.y >= ly and p.y <= ly + _lane_h:
+		if absf(p.x - ex) <= 7.0:
 			return i
 	return -1
 
@@ -488,7 +895,18 @@ func _drop_data(pos: Vector2, data: Variant) -> void:
 	for ri in _row_offsets.size():
 		var ro: Dictionary = _row_offsets[ri]
 		if pos.x >= float(ro["x0"]) and pos.x <= float(ro["x1"]):
-			var tick_rel := int(round((pos.x - float(ro["x0"])) / px_per_frame))
-			clip_dropped.emit(ri, str((data as Dictionary).get("name", "")), maxi(tick_rel, 0))
+			var tick_rel := maxi(int(round((pos.x - float(ro["x0"])) / px_per_frame)), 0)
+			## 【m171 作者实现案"角色承接弹幕片段"】片段落在角色轨/片段子轨行=搭载
+			## （chara_clips）；落在附加轨/其余=无主入场片段（entrance_clips）
+			var vi := _vrow_at_y(pos.y)
+			if vi >= 0:
+				var vk := str(_vrows[vi].get("kind"))
+				if vk == "chara":
+					chara_clip_dropped.emit(ri, str(_vrows[vi]["name"]), str((data as Dictionary).get("name", "")), tick_rel)
+					return
+				if vk == "cclip":
+					chara_clip_dropped.emit(ri, str(_vrows[vi]["chara"]), str((data as Dictionary).get("name", "")), tick_rel)
+					return
+			clip_dropped.emit(ri, str((data as Dictionary).get("name", "")), tick_rel)
 			return
 	clip_dropped.emit(-1, str((data as Dictionary).get("name", "")), 0)

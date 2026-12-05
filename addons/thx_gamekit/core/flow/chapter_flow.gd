@@ -19,6 +19,7 @@ signal char_entered(ent_name: String, pos: Vector2)
 signal char_exited(ent_name: String)
 signal char_driven(ent_name: String, pos: Vector2)            ## 运动关键帧逐拍编排位
 signal background_changed(path: String)                       ## 背景画面（""=恢复默认）
+signal char_clip_due(ent_name: String, clip_name: String, tick: int, len_ticks: int) ## 【m171】角色搭载片段到点（宿主锚该角色播放；len>0=截断长度）
 signal chapter_started(mem: Dictionary)
 signal chapter_ended(mem: Dictionary)
 signal flow_finished()                                        ## the_fin 完结
@@ -177,7 +178,8 @@ func advance() -> void:
 		for mem2 in run:
 			begin(mem2)
 		chapter_music(run[0], false) ## 并列组音乐取首位成员
-		background_changed.emit(str(run[0].get("background", "")))
+		var bgs := ChapterData.parse_bg_cell(str(run[0].get("background", "")))
+		background_changed.emit(str(bgs[0]["name"]) if not bgs.is_empty() else "") ## 【m171】章首目（换装点归 bg_tick 上升沿）
 		return
 
 func skip_hit(id: String) -> bool:
@@ -380,6 +382,43 @@ func chars_tick(mem: Dictionary) -> void:
 			st["entered"] = false
 			chars_state[key] = st
 	moves_tick(mem, lt, ch_id)
+	clips_tick(mem, lt, ch_id)
+	bg_tick(mem, lt, ch_id)
+
+## 【m171 角色搭载片段】chara_clips="角色:片段@tick[:长度];…"——角色已出场门+
+## 上升沿状态（同角色同 tick 同片段只发一次；循环重进=begin 清键重发）。
+## 发射=char_clip_due 信号（宿主锚该角色起片段 run；len>0=按指定长度截断——
+## 实现案四点草案 4：离场/到长停后续发射，弹幕不截断）
+func clips_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
+	for cc in ChapterData.parse_chara_clips(str(mem.get("chara_clips", ""))):
+		var key: String = ch_id + "|cc|" + str(cc["chara"]) + "|" + str(cc["clip"]) + "|" + str(cc["tick"])
+		var st: Dictionary = chars_state.get(key, {"fired": false})
+		if bool(st["fired"]):
+			continue
+		var cst: Dictionary = chars_state.get(ch_id + "|" + str(cc["chara"]), {"entered": false})
+		if not bool(cst["entered"]):
+			continue ## 未出场不搭载（出场条目为存在性——策划案"角色承接片段"）
+		if lt >= int(cc["tick"]):
+			st["fired"] = true
+			chars_state[key] = st
+			char_clip_due.emit(str(cc["chara"]), str(cc["clip"]), int(cc["tick"]), int(cc.get("len", -1)))
+
+## 【m171 背景换装点】background 多目="名@tick;…"——章内到点换装（上升沿；
+## tick<=0 目=章首——advance 已发过，此处不重发）
+func bg_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
+	var entries := ChapterData.parse_bg_cell(str(mem.get("background", "")))
+	if entries.size() <= 1:
+		return
+	for i in range(1, entries.size()):
+		var e: Dictionary = entries[i]
+		if int(e["tick"]) <= 0:
+			continue
+		var key: String = ch_id + "|bg|" + str(i)
+		var st: Dictionary = chars_state.get(key, {"fired": false})
+		if not bool(st["fired"]) and lt >= int(e["tick"]):
+			st["fired"] = true
+			chars_state[key] = st
+			background_changed.emit(str(e["name"]))
 
 ## 运动关键帧：moves="名@tick:x,y[|cx,cy];…"——段内二次贝塞尔（弯曲点=进入
 ## 该关键帧一段的弯曲点，缺省=直线）；首段前=出场位，末段后=末关键帧。

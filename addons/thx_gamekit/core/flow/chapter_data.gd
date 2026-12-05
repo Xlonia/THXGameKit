@@ -88,8 +88,9 @@ const COLUMNS := ["id", "name", "order", "transition", "loop", "goto", "skip", "
 	"globe_triggers", "enemypcs", "boss_data", "background", "moves", "midboss"]
 
 ## 【m170 轨道树数据面（作者策划案"角色剪辑"定稿）】chara_clips=角色搭载片段列
-## 格式：`角色名:片段名@tick;…`（同角色同 tick=列表序并发——实现案二.2 草案；
-## 轨道树展开显示为该角色片段子轨，可拖 tick 写回）
+## 格式：`角色名:片段名@tick[:长度];…`（同角色同 tick=列表序并发——实现案二.2
+## 草案；轨道树展开显示为该角色片段子轨，可拖 tick 写回；长度=m171 一期"角色
+## 片段可拖动长度"——缺省 -1=按片段自身 tick 数，>0=宿主按此截断停后续发射）
 static func parse_chara_clips(cell: String) -> Array:
 	var out: Array = []
 	for seg in cell.split(";", false):
@@ -103,9 +104,32 @@ static func parse_chara_clips(cell: String) -> Array:
 		var rest := t.substr(ci + 1).strip_edges()
 		var ai := rest.find("@")
 		var cl := rest.substr(0, ai).strip_edges() if ai >= 0 else rest
-		var tk := rest.substr(ai + 1).to_int() if ai >= 0 else 0
+		var tail := rest.substr(ai + 1).strip_edges() if ai >= 0 else ""
+		var tk := 0
+		var ln := -1
+		if tail != "":
+			var tp := tail.split(":")
+			tk = tp[0].strip_edges().to_int()
+			if tp.size() >= 2 and tp[1].strip_edges().is_valid_int():
+				ln = maxi(tp[1].strip_edges().to_int(), 1)
 		if cn != "" and cl != "":
-			out.append({"chara": cn, "clip": cl, "tick": maxi(tk, 0)})
+			out.append({"chara": cn, "clip": cl, "tick": maxi(tk, 0), "len": ln})
+	return out
+
+## 【m171 背景换装点】background 单元="名[@tick];…"——单目无 @=章首整章
+## （原语义不变）；多目/带 @=章内到点换装（kernel bg_tick 上升沿发
+## background_changed）
+static func parse_bg_cell(cell: String) -> Array:
+	var out: Array = []
+	for seg in cell.split(";", false):
+		var t := seg.strip_edges()
+		if t == "":
+			continue
+		var ai := t.find("@")
+		if ai >= 0:
+			out.append({"name": t.substr(0, ai).strip_edges(), "tick": maxi(t.substr(ai + 1).strip_edges().to_int(), 0)})
+		else:
+			out.append({"name": t, "tick": 0})
 	return out
 
 static func load_csv(path: String = CSV_PATH_DEFAULT) -> int:
