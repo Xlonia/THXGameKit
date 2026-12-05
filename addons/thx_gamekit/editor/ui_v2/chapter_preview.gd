@@ -241,6 +241,16 @@ func _current_fire_origin() -> Vector2:
 			return st["pos"] as Vector2
 	return C_DEFAULT_ORIGIN
 
+func _chara_active(cn: String) -> bool:
+	## 【m171】角色在场判定（搭载片段出场门——同内核 clips_tick）
+	return _chars.has(cn) and bool((_chars[cn] as Dictionary).get("active", false))
+
+func _chara_origin(cn: String) -> Vector2:
+	## 【m171】搭载片段火力点=该角色当前位置（未出场=默认origin——发射循环节有出场门兜底）
+	if _chara_active(cn):
+		return (_chars[cn] as Dictionary)["pos"] as Vector2
+	return _current_fire_origin()
+
 ## 装载当前章 entrance_clips → 调度表（附快照缓存 + 全过期裁剪 + 锚点进行中还原）
 func _load_chapter_schedule(ch: Dictionary, anchor_f: int) -> void:
 	_sched.clear()
@@ -284,6 +294,37 @@ func _load_chapter_schedule(ch: Dictionary, anchor_f: int) -> void:
 			entry["fired"] = true
 			_spawn_snap_instance(nm, tk, snap_d, exp_f, _current_fire_origin(), "entrance_seek")
 		_sched.append(entry)
+	## 【m171 角色搭载片段（策划案"角色承接弹幕片段"）】chara_clips 入调度——
+	## 火力点=该角色当前位置；len>0=实例有效期截断 min(自然过期, len×6)（近似——
+	## 场内已飞弹幕在宿主语义中不截断）；出场门在发射循环（未出场不出·出场补发）
+	for cc in ChapterData.parse_chara_clips(str(ch.get("chara_clips", ""))):
+		var cn2 := str(cc["chara"])
+		var nm2 := str(cc["clip"])
+		var tk2 := int(cc["tick"])
+		var cd2: ClipData = _resolve_clip(nm2)
+		var snap2: Dictionary = {}
+		var exp2 := 0
+		if cd2 != null:
+			snap2 = cd2.ensure_snap(ev_resolver)
+			exp2 = int(snap2.get("expire_frame", 0))
+		elif not _missing_clips.has(nm2):
+			_missing_clips.append(nm2)
+		var len2 := int(cc.get("len", -1))
+		if len2 > 0:
+			exp2 = mini(exp2, len2 * 6) if exp2 > 0 else len2 * 6
+		max_end = maxi(max_end, tk2 + exp2 + 120)
+		var entry2 := {
+			"name": nm2, "tick": tk2, "clip": cd2, "snap": snap2,
+			"expire_frame": exp2, "fired": false, "pruned": false, "chara": cn2,
+		}
+		if tk2 + exp2 <= anchor_f:
+			entry2["fired"] = true
+			entry2["pruned"] = true
+			_pruned_count += 1
+		elif tk2 <= anchor_f and cd2 != null and exp2 > 0:
+			entry2["fired"] = true
+			_spawn_snap_instance(nm2, tk2, snap2, exp2, _chara_origin(cn2), "chara_seek")
+		_sched.append(entry2)
 	_loop_len = max_end
 
 func _spawn_snap_instance(nm: String, start_f: int, snap_d: Dictionary, exp_f: int, origin: Vector2, src_tag: String) -> void:
@@ -331,6 +372,9 @@ func _physics_process(_delta: float) -> void:
 			continue
 		var st_f: int = int(s["tick"])
 		if lt >= st_f:
+			var cn_f := str(s.get("chara", ""))
+			if cn_f != "" and not _chara_active(cn_f):
+				continue ## 【m171】未出场不搭载（出场门——出场后到点补发同内核）
 			s["fired"] = true
 			var cd: ClipData = s["clip"] as ClipData
 			if cd != null:
@@ -339,7 +383,9 @@ func _physics_process(_delta: float) -> void:
 				var exp_f: int = int(snap_d.get("expire_frame", 0))
 				s["snap"] = snap_d
 				s["expire_frame"] = exp_f
-				_spawn_snap_instance(str(s["name"]), lt, snap_d, exp_f, _current_fire_origin(), "entrance")
+				_spawn_snap_instance(str(s["name"]), lt, snap_d, exp_f,
+					_chara_origin(cn_f) if cn_f != "" else _current_fire_origin(),
+					"chara_clip" if cn_f != "" else "entrance")
 
 	## 渲染本帧所有活跃快照实例（并剔除已达全过期时间的实例）
 	_render_snap_frame()
