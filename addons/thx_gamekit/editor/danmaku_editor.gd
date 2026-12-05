@@ -497,7 +497,7 @@ func _build_ui() -> void:
 	left.add_child(cat_row)
 	var cat_group := ButtonGroup.new()
 	var cat_first := true
-	for cat in ["纹理", "音效", "弹幕", "片段", "符卡", "角色"]:
+	for cat in ["纹理", "音效", "弹幕", "片段", "符卡", "角色", "运动"]:
 		var cb := Button.new()
 		cb.text = cat
 		cb.toggle_mode = true
@@ -505,6 +505,9 @@ func _build_ui() -> void:
 		cb.focus_mode = Control.FOCUS_NONE
 		cb.custom_minimum_size = Vector2(0, 20)
 		cb.add_theme_font_size_override("font_size", 11)
+		cb.tooltip_text = "运动" if cat == "运动" else ""
+		if cat == "运动":
+			cb.tooltip_text = "角色运动文件（chara/motion 的 .thx 代码态·role=motion——begin_x/y/vanish/appear/x/y/speed）"
 		cb.pressed.connect(_asset_cat.bind(cat))
 		if cat_first:
 			cb.button_pressed = true
@@ -1179,6 +1182,30 @@ func _asset_cat(cat: String) -> void:
 				_assets.add_item("▸ %s  %s" % [d["Name"], d["NameZH"]])
 				_assets.set_item_metadata(_assets.item_count - 1, d["Name"])
 			_asset_cap.text = "角色— %d 项（双击跳转角色工作区）" % _assets.item_count
+		"运动":
+			## 【m170 作者策划案"角色剪辑·角色本身的运动"】运动文件=chara/motion 的
+			## .thx 代码态（role=motion）——扫描固定导出目录+内核/内容侧 chara/motion
+			_thx_pool.clear()
+			for d9 in [_thx_export_dir(), THXKit.kpath("res://addons/thx_gamekit/data/chara/motion"),
+					ContentFS.content_root().path_join("gameAssetBase/chara/motion")]:
+				var da9 := DirAccess.open(ProjectSettings.globalize_path(d9))
+				if da9 == null:
+					continue
+				da9.list_dir_begin()
+				var f9 := da9.get_next()
+				while f9 != "":
+					if f9.to_lower().ends_with(".thx"):
+						var txt9 := FileAccess.get_file_as_string(ProjectSettings.globalize_path(d9).path_join(f9))
+						var md = (load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd")) as GDScript).parse_thx(txt9) ## 【m170】load 式（类缓存免疫——m126 范式）
+						var summ := "?"
+						if md != null:
+							summ = "begin(%s,%s) x=%s y=%s spd=%s%s" % [md.begin_x if md.begin_x != "" else "继承",
+								md.begin_y if md.begin_y != "" else "继承", md.x, md.y, md.speed,
+								"｜vanish/appear" if md.vanish != "" or md.appear != "" else ""]
+						_assets.add_item("▸ %s（%s）" % [f9.get_basename(), summ])
+						_assets.set_item_metadata(_assets.item_count - 1, ProjectSettings.globalize_path(d9).path_join(f9))
+					f9 = da9.get_next()
+			_asset_cap.text = "运动— %d 项（chara/motion 的 .thx 代码态——拖出供角色运动轨挂载）" % _assets.item_count
 		_:
 			_asset_cap.text = "音效—（空——内容库未提供音效库）"
 
@@ -3989,6 +4016,12 @@ func _export_thx_code(path: String, role: String, main_name: String, clip: ClipD
 			if got2[k2] == null:
 				missing.append(str(k2))
 		payload["events_csv"] = _thx_events_csv(got2)
+	elif role == "motion":
+		## 【m170 角色运动文件（新二"角色剪辑"定稿）】payload=MotionData 字段
+		if _motion_export == null:
+			_set_status("导出取消：无运动数据（角色运动轨编辑器随轨道树批）")
+			return
+		payload["motion"] = _motion_export.to_payload()
 	elif role == "timeline":
 		var tl_found: TimelineData = null
 		for tl0 in GameGlobals.editor_timelines:
@@ -4020,6 +4053,7 @@ func _export_thx_code(path: String, role: String, main_name: String, clip: ClipD
 const THX_EXPORT_DIR := "thx_export"
 
 var _thx_pool: Dictionary = {} ## 【m168】素材库 .thx 池条目（显示名→绝对路径）
+var _motion_export = null ## 【m170】运动导出暂存（MotionData·load 式——类缓存免疫）
 
 func _thx_export_dir() -> String:
 	var d: String = String(THXKit.PROJECTS_DIR).path_join(THX_EXPORT_DIR)
@@ -4119,6 +4153,18 @@ func _import_thx_code(path: String) -> void:
 		taken_tl[new_tl] = true
 		GameGlobals.editor_timelines.append(tl)
 		n_tls += 1
+	## 【m170】motion 角色=落 chara/motion 池目录（运动文件独立于工作集）
+	if pl.has("motion"):
+		var md = (load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd")) as GDScript).from_payload(pl.get("motion", {}) as Dictionary) ## 【m170】load 式
+		var md_dir: String = ContentFS.content_root().path_join("gameAssetBase/chara/motion")
+		DirAccess.make_dir_recursive_absolute(md_dir)
+		var md_p := md_dir.path_join("%s.thx" % md.name)
+		var mf := FileAccess.open(md_p, FileAccess.WRITE)
+		if mf != null:
+			mf.store_string(md.to_thx())
+			mf.close()
+		n_tls += 1
+		_set_status("运动文件已落 chara/motion 池：%s" % md_p)
 	_set_events(events) ## 工作集统一回挂（分表同步既有机制）
 	var rep_tail := "｜防重名改名 %d（引用已同步重写）" % renamed if renamed > 0 else ""
 	_set_status("已并入 .thx（%s）：片段 %d｜事件 %d｜剪辑 %d%s" % [role, n_clips, n_evs, n_tls, rep_tail])

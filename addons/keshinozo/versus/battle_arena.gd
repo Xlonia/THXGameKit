@@ -1449,6 +1449,32 @@ func _chapter_char_op(ent: BattleEntity, st: Dictionary, run_ctx: Dictionary) ->
 		## —— 弹幕族/符卡操作（scheme 角色操作——复用 m75 步执行器）——
 		"danmaku", "clean", "inverse", "inversep", "inheritdamage", "revolt", "reflex", "svgresign", "playclips", "loopclips":
 			_exec_flow_step(ent, st, run_ctx)
+		## 【m170 作者策划案定稿：设定弹幕片段的角色操作改为添加/移除特定片段】
+		"setclip":
+			## setclip(弹幕片段名称，弹幕时间帧序号)——当前角色在目标帧添加新片段
+			var s8 := params.split(",")
+			if s8.size() >= 1:
+				var cn8 := s8[0].strip_edges().trim_prefix("\"").trim_suffix("\"")
+				var fr8: int = s8[1].strip_edges().to_int() if s8.size() >= 2 else 0
+				if not ent.has_meta("clip_slots"):
+					ent.set_meta("clip_slots", [])
+				var slots: Array = ent.get_meta("clip_slots")
+				slots.append({"clip": cn8, "tick": maxi(fr8, 0), "fired": false})
+				_toast("【章节】setclip %s@%d → %s" % [cn8, maxi(fr8, 0), ent.chara_name()])
+		"removeclip":
+			## removeclip(弹幕片段名称，弹幕时间帧序号)——移除某一帧的特定片段一次
+			var s9 := params.split(",")
+			if s9.size() >= 1:
+				var cn9 := s9[0].strip_edges().trim_prefix("\"").trim_suffix("\"")
+				var fr9: int = s9[1].strip_edges().to_int() if s9.size() >= 2 else -1
+				if ent.has_meta("clip_slots"):
+					var slots2: Array = ent.get_meta("clip_slots")
+					for i9 in range(slots2.size() - 1, -1, -1):
+						var sl: Dictionary = slots2[i9]
+						if str(sl.get("clip")) == cn9 and (fr9 < 0 or int(sl.get("tick")) == fr9):
+							slots2.remove_at(i9)
+							break ## 移除一次
+					_toast("【章节】removeclip %s → %s" % [cn9, ent.chara_name()])
 		## —— 实体操作 ——
 		"damage":
 			## damage(角色选择器，数值)——来自触发角色的伤害

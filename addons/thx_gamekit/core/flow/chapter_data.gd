@@ -84,8 +84,29 @@ static func ordered() -> Array:
 ## =============================================================
 const CSV_PATH_DEFAULT := "res://addons/thx_gamekit/data/chapters.csv"
 const COLUMNS := ["id", "name", "order", "transition", "loop", "goto", "skip", "select", "fix",
-	"music_plan", "music_track", "music_start", "entrance_clips", "chars", "local_triggers",
+	"music_plan", "music_track", "music_start", "entrance_clips", "chars", "chara_clips", "local_triggers",
 	"globe_triggers", "enemypcs", "boss_data", "background", "moves", "midboss"]
+
+## 【m170 轨道树数据面（作者策划案"角色剪辑"定稿）】chara_clips=角色搭载片段列
+## 格式：`角色名:片段名@tick;…`（同角色同 tick=列表序并发——实现案二.2 草案；
+## 轨道树展开显示为该角色片段子轨，可拖 tick 写回）
+static func parse_chara_clips(cell: String) -> Array:
+	var out: Array = []
+	for seg in cell.split(";", false):
+		var t := seg.strip_edges()
+		if t == "":
+			continue
+		var ci := t.find(":")
+		if ci < 0:
+			continue
+		var cn := t.substr(0, ci).strip_edges()
+		var rest := t.substr(ci + 1).strip_edges()
+		var ai := rest.find("@")
+		var cl := rest.substr(0, ai).strip_edges() if ai >= 0 else rest
+		var tk := rest.substr(ai + 1).to_int() if ai >= 0 else 0
+		if cn != "" and cl != "":
+			out.append({"chara": cn, "clip": cl, "tick": maxi(tk, 0)})
+	return out
 
 static func load_csv(path: String = CSV_PATH_DEFAULT) -> int:
 	var f := FileAccess.open(path, FileAccess.READ)
