@@ -33,6 +33,7 @@ var _drop_active := false
 var _drop_ri := -1
 signal chapter_added() ## 【m147 ＋轨道=新建章节】
 signal thx_dropped(path: String) ## 【m168 作者令】.thx 子文件拖入=并入工作集（只要能用就能拖）
+signal chara_dropped(ri: int, chara_name: String, tick: int) ## 【m169 作者纠正】角色拖入=chars 出场条目（角色进剪辑→再搭载片段）
 
 var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
 var px_per_frame := 0.35
@@ -445,6 +446,12 @@ func _can_drop_data(pos: Vector2, data: Variant) -> bool:
 		_drop_ri = -1
 		queue_redraw()
 		return true
+	## 【m169 作者纠正】角色素材拖入=该章 chars 出场条目（角色本身作为剪辑内容进入剪辑）
+	if data is Dictionary and str((data as Dictionary).get("kind", "")) == "chara":
+		for ro9 in _row_offsets:
+			if pos.x >= float(ro9["x0"]) and pos.x <= float(ro9["x1"]):
+				return true
+		return false
 	if not (data is Dictionary) or str((data as Dictionary).get("kind", "")) != "clip":
 		_drop_active = false
 		queue_redraw()
@@ -468,6 +475,15 @@ func _drop_data(pos: Vector2, data: Variant) -> void:
 	## 【m168】.thx 子文件拖入=并入工作集（并入=全局动作，不落轨）
 	if data is Dictionary and str((data as Dictionary).get("kind", "")) == "thx":
 		thx_dropped.emit(str((data as Dictionary).get("path", "")))
+		return
+	## 【m169 作者纠正】角色拖入=出场条目（默认出场=落点 tick、不离场、出场位=场地中心）
+	if data is Dictionary and str((data as Dictionary).get("kind", "")) == "chara":
+		for ri9 in _row_offsets.size():
+			var ro9: Dictionary = _row_offsets[ri9]
+			if pos.x >= float(ro9["x0"]) and pos.x <= float(ro9["x1"]):
+				var t9 := int(round((pos.x - float(ro9["x0"])) / px_per_frame))
+				chara_dropped.emit(ri9, str((data as Dictionary).get("name", "")), maxi(t9, 0))
+				return
 		return
 	for ri in _row_offsets.size():
 		var ro: Dictionary = _row_offsets[ri]

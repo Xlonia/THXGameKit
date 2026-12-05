@@ -956,6 +956,8 @@ func _build_timeline_panel() -> Control:
 	_tl_canvas.clip_lengths = _clip_lengths_map()
 	if not _tl_canvas.thx_dropped.is_connected(_import_thx_code):
 		_tl_canvas.thx_dropped.connect(_import_thx_code) ## 【m168】📥 .thx 拖入=并入
+	if not _tl_canvas.chara_dropped.is_connected(_tl_on_chara_dropped):
+		_tl_canvas.chara_dropped.connect(_tl_on_chara_dropped) ## 【m169 作者纠正】角色拖入=出场条目
 	if not _tl_canvas.playhead_moved.is_connected(_cp_refresh):
 		_tl_canvas.playhead_moved.connect(_cp_refresh) ## 【m149 #4】演练画面随播放头
 	if not _tl_canvas.clip_dropped.is_connected(_tl_on_clip_dropped):
@@ -1007,6 +1009,21 @@ func _tl_on_clip_dropped(ri: int, clip_name: String, tick_rel: int) -> void:
 	_ch_rows[ri]["entrance_clips"] = (cur + ";" if cur != "" else "") + "%s@%d" % [clip_name, maxi(tick_rel, 0)]
 	_tl_canvas.set_rows(_ch_rows)
 	_set_status("已落片段 %s@%d（章节 %s）——章节页「保存」后落盘" % [clip_name, maxi(tick_rel, 0), _ch_rows[ri].get("id", "")])
+
+func _tl_on_chara_dropped(ri: int, chara_name: String, tick: int) -> void:
+	## 【m169 作者纠正】角色素材拖入时间轴=该章 chars 出场条目（角色本身作为剪辑
+	## 内容进入剪辑，然后角色再搭载片段——出场=落点 tick·不离场·位=场地中心）
+	if ri < 0 or ri >= _ch_rows.size():
+		return
+	if chara_name == "":
+		return
+	var cur := String(_ch_rows[ri].get("chars", ""))
+	var entry := "%s:%d:-1:200,200:stay" % [chara_name, maxi(tick, 0)]
+	_ch_rows[ri]["chars"] = (cur + ";" if cur != "" else "") + entry
+	_tl_canvas.set_rows(_ch_rows)
+	if _chain_cv != null:
+		_chain_cv.set_rows(_ch_rows)
+	_set_status("已落角色出场 %s@%d（章节 %s·chars 条目——位/离场在章节属性页细调）" % [chara_name, maxi(tick, 0), _ch_rows[ri].get("id", "")])
 
 func _chap_drop_clip(payload: Dictionary) -> void:
 	## 【m151 #6】章节检查器片段落点区：追加 名@0（位置去时间轴拖）
@@ -3213,7 +3230,13 @@ func _open_chapter_preview() -> void:
 	_set_status("章节运行预览已开（锚点帧=%d）：快照缓存+全信号+角色剪影（Space 暂停 / Esc 关窗）" % ch_anchor)
 
 func _gen_jike_test() -> void:
-	## 【m161→m164】自机狙测试章生成（仿东方习惯——demo_aimed=官方自机狙样本）
+	_gen_sample_set()
+
+## 【m169 作者令】从系统自带模板添加一套示例章节-片段-事件（顶栏「工具」——
+## 长期验证设施：每轮随修改更新生成样式；给别的用户测系统稳定+方便新建）
+## 一套=示例事件（官方 demo_aimed 引用）+示例片段（多 tick+终止符+场内对话占位）
+## +示例章节（自机狙测试章+chars/moves/触发器完整展示——链路全特征）
+func _gen_sample_set() -> void:
 	var cd: ClipData = null
 	for c in GameGlobals.editor_clips:
 		if str(c.clip_name) == "clip_jike_test":
@@ -3227,26 +3250,42 @@ func _gen_jike_test() -> void:
 	cd.end_tick = 120
 	cd.ticks = {0: ["demo_aimed"]}
 	cd.bump_snap()
+	## 示例片段 2：多 tick 事件+早终止+对话链占位（展示片段全特征）
+	var cd2: ClipData = null
+	for c in GameGlobals.editor_clips:
+		if str(c.clip_name) == "clip_sample_multi":
+			cd2 = c
+			break
+	if cd2 == null:
+		cd2 = ClipData.new()
+		cd2.clip_name = "clip_sample_multi"
+		GameGlobals.editor_clips.append(cd2)
+	cd2.length_ticks = 40
+	cd2.end_tick = 30
+	cd2.group = "sample"
+	cd2.dialog = "dialog_sample_intro"
+	cd2.ticks = {0: ["demo_aimed"], 6: ["demo_aimed"], 12: ["demo_aimed"]}
+	cd2.bump_snap()
 	var jid := "chapter_jike_test"
 	for ch in _ch_rows:
 		if str(ch.get("id", "")) == jid:
-			ch["entrance_clips"] = "clip_jike_test@30;clip_jike_test@150"
+			ch["entrance_clips"] = "clip_jike_test@30;clip_jike_test@150;clip_sample_multi@240"
 			ch["chars"] = "boss_jike:0:600:200,90:stay"
 			ch["moves"] = "boss_jike@90:130,110;boss_jike@180:270,110|200,60"
-			ch["local_triggers"] = "starter:toast(自机狙测试章启动)"
-			_set_status("测试章已重置：clip_jike_test 挂 @30/@150+演示角色轨迹——章节页「保存」后可运行预览")
+			ch["local_triggers"] = "starter:toast(自机狙测试章启动);threshold:chaptertime>=90=toast(90帧到位)"
+			_set_status("示例套件已重置（章节-片段-事件一套·含多 tick 片段/出场/运动/触发器全特征）——「保存」后「▶ 章节运行预览」验证")
 			if _chain_cv != null:
 				_chain_cv.set_rows(_ch_rows)
 			return
 	_ch_rows.append({"id": jid, "name": "自机狙测试", "order": str(_ch_rows.size() + 1),
-		"transition": "next", "entrance_clips": "clip_jike_test@30;clip_jike_test@150",
+		"transition": "next", "entrance_clips": "clip_jike_test@30;clip_jike_test@150;clip_sample_multi@240",
 		"chars": "boss_jike:0:600:200,90:stay",
 		"moves": "boss_jike@90:130,110;boss_jike@180:270,110|200,60",
-		"local_triggers": "starter:toast(自机狙测试章启动)"})
+		"local_triggers": "starter:toast(自机狙测试章启动);threshold:chaptertime>=90=toast(90帧到位)"})
 	if _chain_cv != null:
 		_chain_cv.set_rows(_ch_rows)
 	_chain_cv.select(_ch_rows.size() - 1)
-	_set_status("已生成自机狙测试章：clip_jike_test（demo_aimed@0·终止符 120）挂 @30/@150——「保存」后用「▶ 章节运行预览」验证全链路")
+	_set_status("已从系统自带模板添加示例套件（章节-片段-事件·全特征）——「保存」后用「▶ 章节运行预览」验证全链路")
 
 func _open_project_lib() -> void:
 	## 【m159 A9②】工程资源库面板——PROJECTS_DIR/*.thxp + content/*.thxe（排除 public）
@@ -3745,6 +3784,15 @@ func _build_menubar() -> MenuBar:
 	proj_menu.add_item("项目设置…", 0)
 	proj_menu.id_pressed.connect(_open_project_settings)
 	mb.add_child(proj_menu)
+	## 【m169 作者令】工具菜单：从系统自带模板添加一套示例章节-片段-事件——
+	## 长期验证设施（每轮可随修改更新生成样式·给别的用户测稳定+方便新建）
+	var tools_menu := PopupMenu.new()
+	tools_menu.name = "工具"
+	tools_menu.add_item("从系统自带模板添加一套示例章节-片段-事件", 0)
+	tools_menu.id_pressed.connect(func(id: int):
+		if id == 0:
+			_gen_sample_set())
+	mb.add_child(tools_menu)
 	settings_menu.id_pressed.connect(func(id):
 		if id == 1:
 			Bullet.special_hitbox_enabled = not Bullet.special_hitbox_enabled
