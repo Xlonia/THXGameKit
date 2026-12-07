@@ -220,7 +220,8 @@ func _style_switch_button(b: Button, on: bool) -> void:
 	b.add_theme_color_override("font_pressed_color", Color.WHITE)
 
 ## —— 工作区次级页签（中央头部行：如 角色=[角色|杂兵]）——
-func set_header_tabs(tabs: Array, on_pick: Callable, current: String) -> void:
+## colors=页签键→激活底色（缺省主红——m172 作者令：消望插件"杂兵"页签独立铁青色）
+func set_header_tabs(tabs: Array, on_pick: Callable, current: String, colors: Dictionary = {}) -> void:
 	for c in _center_header.get_children():
 		c.queue_free()
 	var group := ButtonGroup.new()
@@ -231,7 +232,7 @@ func set_header_tabs(tabs: Array, on_pick: Callable, current: String) -> void:
 		b.button_group = group
 		b.focus_mode = Control.FOCUS_NONE
 		var sb := StyleBoxFlat.new()
-		sb.bg_color = C_ACCENT if t[0] == current else Color.TRANSPARENT
+		sb.bg_color = (colors.get(t[0], C_ACCENT) as Color) if t[0] == current else Color.TRANSPARENT
 		sb.set_corner_radius_all(3)
 		sb.set_content_margin_all(3)
 		for st in ["normal", "hover", "pressed", "focus"]:

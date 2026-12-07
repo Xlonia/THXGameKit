@@ -164,7 +164,8 @@ static func save_row(chara_name: String, row: Dictionary) -> bool:
 		return false
 	## 【自愈 20261020】角色弹幕列表列缺失时补入表头（写侧迁移——
 	## 防旧表无列时绑定数据被丢弃；新建表头含列的文件原样）
-	var need := ["main_evs", "sub_evs", "rest_evs", "skill_evs", "spell_evs"]
+	## 【m172】motion_track=角色运动单轨列（`名@tick;…`——运动树面板写回）
+	var need := ["main_evs", "sub_evs", "rest_evs", "skill_evs", "spell_evs", "motion_track"]
 	var hdr_keys := []
 	for h in header:
 		hdr_keys.append(String(h).strip_edges().replace("﻿", ""))

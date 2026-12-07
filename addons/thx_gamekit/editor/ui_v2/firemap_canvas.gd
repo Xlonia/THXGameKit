@@ -16,6 +16,7 @@ var row: Dictionary = {} ## CharaDB 行副本（拖拽中改，松手落盘）
 var _drag := "" ## "" / "main" / "sub_l" / "sub_r"
 var _drag_off := Vector2.ZERO
 var _drag_snap := {} ## 【m160】拖动开始前数值快照（Ctrl=复原为草稿值）
+var zoom := 1.0 ## 【m172 作者令】滚轮缩放画布（不做整 UI 缩放——0.5~3.0）
 var on_saved: Callable = Callable() ## 落盘后回调（检查器刷新用）
 
 func set_chara(nm: String) -> void:
@@ -26,9 +27,9 @@ func set_chara(nm: String) -> void:
 func _f(v) -> float:
 	return float(String(row.get(v, "0")).strip_edges()) if String(row.get(v, "0")).strip_edges().is_valid_float() else 0.0
 
-## —— 逻辑 400×400 → 控件适配 ——
+## —— 逻辑 400×400 → 控件适配（zoom=滚轮画布缩放）——
 func _sc() -> float:
-	return minf(size.x, size.y) / 400.0
+	return minf(size.x, size.y) / 400.0 * zoom
 
 func _pt() -> Vector2:
 	return size / 2.0
@@ -85,6 +86,11 @@ func _hit(p: Vector2) -> String:
 	return ""
 
 func _gui_input(event: InputEvent) -> void:
+	## 【m172 作者令】滚轮=画布缩放（0.5~3.0——不缩放整 UI）
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and event.pressed:
+		zoom = clampf(zoom * (1.12 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.12), 0.5, 3.0)
+		queue_redraw()
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
 		if mb.pressed:

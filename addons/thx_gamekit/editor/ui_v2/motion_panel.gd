@@ -1,0 +1,330 @@
+extends Control
+## =============================================================
+## motion_panel —— 角色运动（运动树）面板（m172 作者令·角色工作区"位置"页右侧竖框）
+## 上=运动轨：**单轨**（策划案"每个角色同一时间只能有一个运动片段"）——段=名@tick
+##   块（后到覆盖先到），空缺被"静止"覆盖；点选高亮/拖块=tick（弹幕事件帧=10
+##   磁吸）/素材库"角色运动"（📥 kind=motion）拖入=插入段/🗑 删选中。
+## 下=运动数据七字段（新二定稿）：begin_x/begin_y（空=继承上一片段）·
+##   vanish/appear（渐隐/渐显）·x/y/speed（弹幕参数与运算）——回车/失焦写回
+##   chara/motion/<名>.thx（THX1 role=motion——MotionData 序列化；不存在则建档）。
+## 轨道存储=characters.csv `motion_track` 列（`名@tick;…`·tick=章节局部帧同事件
+##   帧语义——chara_db 写侧自愈补头）。
+## 无 class_name（编辑器 load 自定位挂接——新类类缓存免疫 m126 范式）。
+## =============================================================
+const C_CANVAS := Color("141419")
+const C_BORDER := Color("33333d")
+const C_TEXT_DIM := Color("9a9aa5")
+const C_ACCENT := Color("b50321")
+const C_SEG := Color("2a4a5a")      ## 运动段=青灰底
+const C_SEG_TXT := Color("bcd8e8")
+const C_STILL := Color("232630")    ## 静止=暗灰
+const FIELDS := [["begin_x", "起点X(空=继承)"], ["begin_y", "起点Y(空=继承)"], ["vanish", "渐隐(上动作)"],
+	["appear", "渐显(本片段)"], ["x", "X速度"], ["y", "Y速度"], ["speed", "速度倍乘"]]
+
+var chara_name := ""
+var entries: Array = [] ## [{name, tick}]（track 单轨——tick 升序渲染，后到覆盖先到）
+var sel_idx := -1 ## 选中段 idx（entries 序）
+var on_status: Callable = Callable() ## 编辑器状态栏回调
+var _track: Control = null
+var _fields := {} ## 字段键 → LineEdit
+var _sel_lbl: Label = null
+var _ppf := 0.9 ## 轨道 px/帧
+var _tr_drag := -1 ## 拖动段 idx
+var _tr_drag_off := 0.0
+
+func _ready() -> void:
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 4)
+	add_child(v)
+	var cap := Label.new()
+	cap.text = "角色运动（单轨——空缺被「静止」覆盖；tick=事件帧 0.1 秒）"
+	cap.add_theme_font_size_override("font_size", 12)
+	cap.add_theme_color_override("font_color", C_TEXT_DIM)
+	cap.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cap.custom_minimum_size = Vector2(0, 30)
+	v.add_child(cap)
+	_track = Control.new()
+	_track.custom_minimum_size = Vector2(0, 46)
+	_track.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_track.draw.connect(_draw_track)
+	_track.gui_input.connect(_track_input)
+	_track.mouse_filter = Control.MOUSE_FILTER_STOP
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(0, 50)
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS ## 【m172 作者令】轨道向右无限延伸
+	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.add_child(_track)
+	v.add_child(sc)
+	var tools := HBoxContainer.new()
+	tools.add_theme_constant_override("separation", 2)
+	v.add_child(tools)
+	var delb := Button.new()
+	delb.text = "🗑 删选中段"
+	delb.focus_mode = Control.FOCUS_NONE
+	delb.tooltip_text = "删除选中运动段（该段回归「静止」）"
+	delb.pressed.connect(_del_sel)
+	tools.add_child(delb)
+	var hint := Label.new()
+	hint.text = "素材库「角色运动」可拖入轨上"
+	hint.add_theme_font_size_override("font_size", 10)
+	hint.add_theme_color_override("font_color", C_TEXT_DIM)
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tools.add_child(hint)
+	_sel_lbl = Label.new()
+	_sel_lbl.text = "（未选中段——点轨上运动块编辑其数据）"
+	_sel_lbl.add_theme_font_size_override("font_size", 11)
+	_sel_lbl.add_theme_color_override("font_color", C_SEG_TXT)
+	_sel_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(_sel_lbl)
+	var g := GridContainer.new()
+	g.columns = 2
+	g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.add_theme_constant_override("h_separation", 8)
+	v.add_child(g)
+	for fd in FIELDS:
+		var l := Label.new()
+		l.text = fd[1]
+		l.add_theme_color_override("font_color", C_TEXT_DIM)
+		l.tooltip_text = fd[1]
+		g.add_child(l)
+		var e := LineEdit.new()
+		e.custom_minimum_size = Vector2(0, 0)
+		e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		e.placeholder_text = "表达式/数值"
+		var col: String = fd[0]
+		e.text_submitted.connect(func(_t: String): _save_motion())
+		e.focus_exited.connect(func(): _save_motion())
+		_fields[col] = e
+		g.add_child(e)
+	var note := Label.new()
+	note.text = "字段保存=写回 chara/motion/<名>.thx（THX1 role=motion·不存在自动建档）"
+	note.add_theme_font_size_override("font_size", 10)
+	note.add_theme_color_override("font_color", C_TEXT_DIM)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(0, 26)
+	v.add_child(note)
+
+func set_chara(nm: String) -> void:
+	chara_name = nm
+	entries = _parse_track(str(CharaDB.get_by_name(nm).get("motion_track", "")))
+	sel_idx = -1
+	_sel_lbl.text = "（未选中段——点轨上运动块编辑其数据）"
+	for k in _fields:
+		(_fields[k] as LineEdit).text = ""
+	_track.custom_minimum_size.x = 0
+	queue_redraw()
+	if _track != null:
+		_track.queue_redraw()
+
+## —— 轨道 cell（`名@tick;…`——tick 升序序列化）——
+static func _parse_track(cell: String) -> Array:
+	var out: Array = []
+	for seg in cell.split(";", false):
+		var t := seg.strip_edges()
+		if t == "":
+			continue
+		var ai := t.find("@")
+		if ai < 0:
+			continue
+		var nmm := t.substr(0, ai).strip_edges()
+		var tk := maxi(t.substr(ai + 1).strip_edges().to_int(), 0)
+		if nmm != "":
+			out.append({"name": nmm, "tick": tk})
+	out.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
+	return out
+
+func _cell_of(list: Array) -> String:
+	var parts: PackedStringArray = []
+	for e in list:
+		parts.append("%s@%d" % [str(e["name"]), int(e["tick"])])
+	return ";".join(parts)
+
+func _save_track() -> void:
+	if chara_name == "":
+		return
+	var row := CharaDB.get_by_name(chara_name).duplicate()
+	row["motion_track"] = _cell_of(entries)
+	if CharaDB.save_row(chara_name, row):
+		if on_status.is_valid():
+			on_status.call("角色 %s 运动轨已写回 characters.csv（motion_track 列）" % chara_name)
+
+func _del_sel() -> void:
+	if sel_idx < 0 or sel_idx >= entries.size():
+		if on_status.is_valid():
+			on_status.call("先点选轨上一个运动段")
+		return
+	var nm: String = str(entries[sel_idx]["name"])
+	entries.remove_at(sel_idx)
+	sel_idx = -1
+	_sel_lbl.text = "（未选中段）"
+	for k in _fields:
+		(_fields[k] as LineEdit).text = ""
+	_save_track()
+	_track.queue_redraw()
+	if on_status.is_valid():
+		on_status.call("已删运动段 %s（该时段回归「静止」）" % nm)
+
+## —— 轨道绘制（单轨：段块+空缺静止块+刻度）——
+func _track_w_frames() -> int:
+	var mx := 600
+	for e in entries:
+		mx = maxi(mx, int(e["tick"]) + 300)
+	return mx
+
+func _draw_track() -> void:
+	if _track == null:
+		return
+	var w: float = maxf(_track.size.x, _track_w_frames() * _ppf) ## 轨道向右无限（超出控件=横向滚动看）
+	_track.draw_rect(Rect2(Vector2.ZERO, Vector2(w, _track.size.y)), C_CANVAS)
+	## 刻度（每 100 事件帧=10 秒）
+	var f := 0
+	while f * _ppf < w:
+		var x := f * _ppf
+		_track.draw_line(Vector2(x, 0), Vector2(x, _track.size.y), C_BORDER, 1.0)
+		_track.draw_string(ThemeDB.fallback_font, Vector2(x + 2, 10), str(f), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, C_TEXT_DIM)
+		f += 100
+	var lane_y := 14.0
+	var lane_h := _track.size.y - lane_y - 2.0
+	## 空缺=静止（首段前——author 令"空缺被静止覆盖"；首段后=该运动持续到被替换）
+	var first_t: int = int(entries[0]["tick"]) if not entries.is_empty() else 0
+	if first_t > 0:
+		var still := Rect2(0, lane_y, first_t * _ppf, lane_h)
+		_track.draw_rect(still, C_STILL)
+		_track.draw_string(ThemeDB.fallback_font, still.position + Vector2(4, lane_h - 5), "静止",
+			HORIZONTAL_ALIGNMENT_LEFT, maxf(still.size.x - 6, 10), 9, C_TEXT_DIM)
+	## 段块（tick 升序——[tick_i, tick_{i+1})；尾段到轨道尾=持续到被替换/离场）
+	for i in entries.size():
+		var e: Dictionary = entries[i]
+		var x0 := int(e["tick"]) * _ppf
+		var x1: float = (int(entries[i + 1]["tick"]) * _ppf) if i + 1 < entries.size() else w
+		var rect := Rect2(x0, lane_y, maxf(x1 - x0, 12.0), lane_h)
+		var sel := i == sel_idx
+		_track.draw_rect(rect, C_SEG if not sel else C_SEG.lightened(0.2))
+		_track.draw_rect(rect, C_ACCENT if sel else C_BORDER, false, 2.0 if sel else 1.0)
+		_track.draw_string(ThemeDB.fallback_font, rect.position + Vector2(4, lane_h - 5), str(e["name"]),
+			HORIZONTAL_ALIGNMENT_LEFT, maxf(rect.size.x - 6, 10), 9, C_SEG_TXT)
+	if entries.is_empty():
+		_track.draw_string(ThemeDB.fallback_font, Vector2(6, lane_y + lane_h - 5), "静止（整轨无运动——素材库「角色运动」拖入，或字段保存建档后挂轨）",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_TEXT_DIM)
+
+func _track_hit(p: Vector2) -> int:
+	for i in entries.size():
+		var e: Dictionary = entries[i]
+		var x0 := int(e["tick"]) * _ppf
+		var x1: float = (int(entries[i + 1]["tick"]) * _ppf) if i + 1 < entries.size() else _track_w_frames() * _ppf
+		if p.x >= x0 and p.x <= maxf(x1 - x0, 12.0) + x0 and p.y >= 14.0:
+			return i
+	return -1
+
+func _track_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		var mb := event as InputEventMouseButton
+		if mb.pressed:
+			_tr_drag = _track_hit(mb.position)
+			if _tr_drag >= 0:
+				_tr_drag_off = mb.position.x - int(entries[_tr_drag]["tick"]) * _ppf
+				_select_seg(_tr_drag)
+		elif _tr_drag >= 0:
+			_tr_drag = -1
+			_save_track()
+	elif event is InputEventMouseMotion and _tr_drag >= 0:
+		var nt := _snap10(maxi(int(round(((event as InputEventMouseMotion).position.x - _tr_drag_off) / _ppf)), 0))
+		if nt != int(entries[_tr_drag]["tick"]):
+			var nm_drag: String = str(entries[_tr_drag]["name"]) ## 排序后按名找回拖动段索引
+			entries[_tr_drag]["tick"] = nt
+			entries.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
+			_tr_drag = 0
+			for i in entries.size():
+				if str(entries[i]["name"]) == nm_drag:
+					_tr_drag = i
+					break
+			sel_idx = _tr_drag
+			_track.queue_redraw()
+
+func _snap10(t: int) -> int:
+	return int(round(float(t) / 10.0)) * 10
+
+func _select_seg(i: int) -> void:
+	sel_idx = i
+	var nm: String = str(entries[i]["name"])
+	var md: Variant = _load_motion(nm)
+	_sel_lbl.text = "选中：%s（%s——字段即改即存）" % [nm, "已建档" if md != null else "未建档·保存时创建"]
+	for k in _fields:
+		(_fields[k] as LineEdit).text = str(md.get(k)) if md != null and k in md else ""
+	_track.queue_redraw()
+
+## —— 素材库拖入（kind=motion）=插入段 ——
+func _can_drop_data(_pos: Vector2, data: Variant) -> bool:
+	return data is Dictionary and str((data as Dictionary).get("kind", "")) == "motion"
+
+func _drop_data(pos: Vector2, data: Variant) -> void:
+	var nm := str((data as Dictionary).get("name", ""))
+	if nm == "" or chara_name == "":
+		return
+	var tk := _snap10(maxi(int(round(pos.x / _ppf)), 0))
+	for e in entries:
+		if str(e["name"]) == nm and int(e["tick"]) == tk:
+			if on_status.is_valid():
+				on_status.call("同 tick 已有该运动段（单轨去重）")
+			return
+	entries.append({"name": nm, "tick": tk})
+	entries.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
+	sel_idx = entries.size() - 1
+	for i in entries.size():
+		if str(entries[i]["name"]) == nm and int(entries[i]["tick"]) == tk:
+			sel_idx = i
+	_save_track()
+	_select_seg(sel_idx)
+	_track.queue_redraw()
+	if on_status.is_valid():
+		on_status.call("已挂运动段 %s@%d（角色 %s——空缺时段=静止）" % [nm, tk, chara_name])
+
+## —— 运动文件（池目录查找→不存在=""；字段保存=建档/写回。读序=kit 数据池→
+## content 项目数据池→thx_export 导出位；写=已有原位·新建落 gameAssetBase 池）——
+func _motion_path(nm: String) -> String:
+	var cands := [
+		THXKit.kpath("res://addons/thx_gamekit/data/chara/motion").path_join(nm + ".thx"),
+		ProjectSettings.globalize_path(ContentFS.content_root().path_join("gameAssetBase/chara/motion").path_join(nm + ".thx")),
+		ProjectSettings.globalize_path("thx_export").path_join(nm + ".thx"),
+	]
+	for p in cands:
+		if FileAccess.file_exists(p):
+			return p
+	return ""
+
+func _load_motion(nm: String) -> Variant:
+	var p := _motion_path(nm)
+	if p == "" or not FileAccess.file_exists(p):
+		return null
+	var md = (load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd")) as GDScript).parse_thx(FileAccess.get_file_as_string(p))
+	return md
+
+func _save_motion() -> void:
+	if sel_idx < 0 or sel_idx >= entries.size():
+		return
+	var nm: String = str(entries[sel_idx]["name"])
+	var md_cls: GDScript = load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd"))
+	var md: Variant = _load_motion(nm)
+	if md == null:
+		md = md_cls.new()
+		md.name = nm
+	for fd in FIELDS:
+		md.set(fd[0], (_fields[fd[0]] as LineEdit).text.strip_edges())
+	## 写路径：gameAssetBase 池优先（已有文件=原位写回；新建=项目数据池）
+	var writep := _motion_path(nm)
+	if writep == "":
+		writep = ProjectSettings.globalize_path(ContentFS.content_root().path_join("gameAssetBase/chara/motion").path_join(nm + ".thx"))
+		DirAccess.make_dir_recursive_absolute(writep.get_base_dir())
+	var f := FileAccess.open(writep, FileAccess.WRITE)
+	if f == null:
+		if on_status.is_valid():
+			on_status.call("运动文件写盘失败：%s（%d）" % [writep, FileAccess.get_open_error()])
+		return
+	f.store_string(md.to_thx())
+	f.close()
+	_sel_lbl.text = "选中：%s（已保存 %s）" % [nm, writep.get_file()]
+	if on_status.is_valid():
+		on_status.call("运动 %s 已保存（%s）" % [nm, writep.get_file()])

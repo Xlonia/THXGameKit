@@ -43,6 +43,8 @@ signal music_dur_written(ri: int, dur: int) ## 【m152 音乐结尾拖动=改播
 signal moves_moved(ri: int, mv_name: String, old_tick: int, new_tick: int) ## 【m154 #10 关键帧拖动】
 signal chara_moved(ri: int, chara_name: String, seg_i: int, old_enter: int, old_exit: int, new_enter: int) ## 【m171 角色块拖动=出场/离场平移】
 signal cclip_moved(ri: int, chara: String, clip: String, old_tick: int, new_tick: int) ## 【m171 角色片段子轨拖 tick】
+signal cclip_moved_cross(src_ri: int, dst_ri: int, chara: String, clip: String, src_tick: int, dst_tick: int) ## 【m172 作者令：拖动不局限章节——跨章=条目搬家】
+signal cclip_selected(ri: int, chara: String, clip: String, tick: int) ## 【m172 作者令：点选高亮】
 signal cclip_len_written(ri: int, chara: String, clip: String, tick: int, len_ticks: int) ## 【m171 角色片段右缘拖长度】
 signal trig_moved(ri: int, scope: String, idx: int, old_tick: int, new_tick: int) ## 【m171 触发器楔形旗拖 tick】
 signal bg_moved(ri: int, idx: int, old_tick: int, new_tick: int) ## 【m171 背景换装点拖 tick】
@@ -88,12 +90,18 @@ var _cc_drag := -1
 var _cc_drag_chara := ""
 var _cc_drag_clip := ""
 var _cc_drag_off := 0.0
+var _cc_drag_dst := -1 ## 【m172】跨章拖动目标章（拖动中实时——-1=未判定）
+var _cc_sel_ri := -1 ## 【m172 作者令】角色片段点选态（持久高亮）
+var _cc_sel_chara := ""
+var _cc_sel_clip := ""
+var _cc_sel_tick := -1
 var _cc_len_drag := -1
 var _cc_len_chara := ""
 var _cc_len_clip := ""
 var _cc_len_tick := 0
 var _cc_len_old := -1
 var _cc_len_new := -1
+var _cc_len_nat := 16 ## 【m172 作者令】终止符=最大长度（右缘拖长不许超过片段自然长）
 var _cc_len_x0 := 0.0
 var _ch_drag := -1
 var _ch_drag_seg := -1
@@ -140,9 +148,31 @@ func _fx(f: float) -> float:
 func _frame_at_x(x: float) -> int:
 	return maxi(int(round((x - LABEL_W) / px_per_frame)), 0)
 
-## —— 章节时长估计（moves 最大 tick/片段长/触发器 chaptertime/角色片段/缺省 600）——
+## 【m172 作者令】弹幕片段 tick 磁吸弹幕事件帧（0.1 秒=10 帧——强制；
+## 0.2.1 待办：片段自定义事件帧率——作者已有思考，随帧率改造批做）
+func _snap_event(t: int) -> int:
+	return int(round(float(t) / 10.0)) * 10
+
+## 【m172 跨章拖动】x 所在章节横带（-1=不在任何章内）
+func _chapter_at_x(x: float) -> int:
+	for ri in _row_offsets.size():
+		var ro: Dictionary = _row_offsets[ri]
+		if x >= float(ro["x0"]) and x <= float(ro["x1"]):
+			return ri
+	return -1
+
+## —— 章节时长=内容驱动（m172 作者令：不定值上限——最后一个角色拖到哪终点在哪；
+## 空章最小可视宽 240，轨道向右无限延伸）——
 func _est_dur(row: Dictionary) -> int:
-	var dur := 600
+	var dur := 240
+	var cs: String = str(row.get("chars", ""))
+	for seg in cs.split(";", false):
+		var pp := seg.split(":")
+		if pp.size() < 3:
+			continue
+		var fin := pp[1].to_int()
+		var fout := pp[2].to_int() if pp.size() > 2 else -1
+		dur = maxi(dur, fout if fout >= 0 else fin + 240) ## 离场-1=不离场（名义驻留 240）
 	var mv: String = str(row.get("moves", ""))
 	for seg in mv.split(";", false):
 		var at := seg.find("@")
@@ -153,8 +183,9 @@ func _est_dur(row: Dictionary) -> int:
 	var ec: String = str(row.get("entrance_clips", ""))
 	for seg in ec.split(";", false):
 		var at2 := seg.find("@")
-		if at2 >= 0:
-			dur = maxi(dur, seg.substr(at2 + 1).to_int() + 60)
+		var nm2 := seg.substr(0, at2) if at2 >= 0 else seg
+		var tk2 := seg.substr(at2 + 1).to_int() if at2 >= 0 else 0
+		dur = maxi(dur, tk2 + int(clip_lengths.get(nm2, 16)) + 30)
 	var lt: String = str(row.get("local_triggers", "")) + ";" + str(row.get("globe_triggers", ""))
 	var re := RegEx.new()
 	re.compile("\\d{2,}") ## 两位以上数字≈帧位（chaptertime 值）
@@ -164,6 +195,8 @@ func _est_dur(row: Dictionary) -> int:
 	for cc in ChapterData.parse_chara_clips(str(row.get("chara_clips", ""))):
 		var cl := int(cc.get("len", -1)) if int(cc.get("len", -1)) > 0 else int(clip_lengths.get(str(cc["clip"]), 16))
 		dur = maxi(dur, int(cc["tick"]) + maxi(cl, 1) + 60)
+	for bg in ChapterData.parse_bg_cell(str(row.get("background", ""))):
+		dur = maxi(dur, int(bg["tick"]) + 60)
 	return dur
 
 ## —— 泳道 y 布局（顶=刻度带+章名带，ROWS_TOP 起轨道树）——
@@ -396,15 +429,16 @@ func _draw_cclip_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -
 		var crect := Rect2(bx, ly + 5, bw, _lane_h - 10)
 		_cc_rects.append({"ri": ri, "chara": cn, "clip": clipn, "tick": tk, "len": int(cc.get("len", -1)), "rect": crect})
 		var hot := (_cc_drag == ri and _cc_drag_chara == cn and _cc_drag_clip == clipn)
+		var sel := (_cc_sel_ri == ri and _cc_sel_chara == cn and _cc_sel_clip == clipn and _cc_sel_tick == tk)
 		draw_rect(crect, C_ACCENT if hot else C_DM_BG)
-		draw_rect(crect, C_BORDER, false, 1.0)
+		draw_rect(crect, C_ACCENT if sel else C_BORDER, false, 2.0 if sel else 1.0) ## 【m172 作者令】点选持久高亮
 		draw_rect(Rect2(bx, ly + 5, 3.0, _lane_h - 10), C_CHAR_BG) ## 左缘青条=所属角色
 		var tail := ":%d" % ln if int(cc.get("len", -1)) > 0 or (_cc_len_drag == ri and _cc_len_new > 0) else ""
-		draw_string(ThemeDB.fallback_font, Vector2(bx + 6, ly + _lane_h - 9), clipn + tail, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, C_CCLIP_TXT)
+		draw_string(ThemeDB.fallback_font, Vector2(bx + 6, ly + _lane_h - 9), clipn + tail, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color.WHITE if sel else C_CCLIP_TXT)
 		## 右缘长度拖柄
 		var hend := Vector2(crect.position.x + crect.size.x, ly + _lane_h / 2.0)
 		draw_line(hend + Vector2(-1, -6), hend + Vector2(-1, 6),
-			Color(C_CCLIP_TXT, 0.9) if (_cc_len_drag == ri and _cc_len_chara == cn and _cc_len_clip == clipn) else Color(C_CCLIP_TXT, 0.45), 2.0)
+			Color(C_CCLIP_TXT, 0.9) if (_cc_len_drag == ri and _cc_len_chara == cn and _cc_len_clip == clipn) else (Color(C_CCLIP_TXT, 0.75) if sel else Color(C_CCLIP_TXT, 0.45)), 2.0)
 
 ## —— 附加轨（装箱堆叠的入场片段——块交互与原片段块全量一致）——
 func _draw_extra_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -> void:
@@ -547,7 +581,7 @@ func _gui_input(event: InputEvent) -> void:
 				_bg_drag_old = int(bgb["tick"])
 				_bg_drag_tick = _bg_drag_old
 				return
-			## 【m171】角色片段右缘长度拖柄（±6px——先于块体）
+			## 【m171】角色片段右缘长度拖柄（±6px——先于块体；上限=终止符自然长）
 			var cl := _hit_cclen(mb.position)
 			if not cl.is_empty():
 				_cc_len_drag = int(cl["ri"])
@@ -556,6 +590,7 @@ func _gui_input(event: InputEvent) -> void:
 				_cc_len_tick = int(cl["tick"])
 				_cc_len_old = int(cl["len"])
 				_cc_len_new = _cc_len_old
+				_cc_len_nat = maxi(int(clip_lengths.get(_cc_len_clip, 16)), 1) ## 【m172】终止符=最大长度
 				_cc_len_x0 = (cl["rect"] as Rect2).position.x
 				return
 			## 片段块命中（刚需：拖动=锚定起始 tick）
@@ -566,13 +601,19 @@ func _gui_input(event: InputEvent) -> void:
 					_clip_drag_off = mb.position.x - (cr["rect"] as Rect2).position.x
 					_clip_drag_ctrl = mb.ctrl_pressed
 					return
-			## 【m171】角色片段块体命中（拖=tick——实时写回同片段块）
+			## 【m171】角色片段块体命中（拖=tick——实时写回同片段块；【m172】点选=持久高亮）
 			for ccr in _cc_rects:
 				if (ccr["rect"] as Rect2).has_point(mb.position):
 					_cc_drag = ccr["ri"]
 					_cc_drag_chara = str(ccr["chara"])
 					_cc_drag_clip = str(ccr["clip"])
 					_cc_drag_off = mb.position.x - (ccr["rect"] as Rect2).position.x
+					_cc_drag_dst = -1
+					_cc_sel_ri = _cc_drag
+					_cc_sel_chara = _cc_drag_chara
+					_cc_sel_clip = _cc_drag_clip
+					_cc_sel_tick = int(ccr["tick"])
+					cclip_selected.emit(_cc_drag, _cc_drag_chara, _cc_drag_clip, _cc_sel_tick)
 					return
 			## 【m171】角色出场块命中（拖=出场/离场平移）
 			for cb in _ch_bars:
@@ -637,9 +678,24 @@ func _gui_input(event: InputEvent) -> void:
 				music_dur_written.emit(_mus_drag, dur_m)
 				_mus_drag = -1
 			if _cc_drag >= 0:
+				## 【m172】跨章落定=条目搬家（同章=实时写回已随 motion 发出）
+				if _cc_drag_dst >= 0 and _cc_drag_dst != _cc_drag:
+					var xt: float = _row_offsets[_cc_drag_dst]["x0"] if _cc_drag_dst < _row_offsets.size() else 0.0
+					var lastx: float = _cc_drag_off
+					var tick_src := -1
+					for ccr in _cc_rects:
+						if ccr["ri"] == _cc_drag and str(ccr["chara"]) == _cc_drag_chara and str(ccr["clip"]) == _cc_drag_clip:
+							lastx = (ccr["rect"] as Rect2).position.x
+							tick_src = int(ccr["tick"])
+							break
+					var tick_dst := _snap_event(maxi(int(round((lastx - xt) / px_per_frame)), 0))
+					cclip_moved_cross.emit(_cc_drag, _cc_drag_dst, _cc_drag_chara, _cc_drag_clip, tick_src, tick_dst)
+					_cc_sel_ri = _cc_drag_dst
+					_cc_sel_tick = tick_dst
 				_cc_drag = -1
 				_cc_drag_chara = ""
 				_cc_drag_clip = ""
+				_cc_drag_dst = -1
 			if _cc_len_drag >= 0:
 				if _cc_len_new > 0 and _cc_len_new != _cc_len_old:
 					cclip_len_written.emit(_cc_len_drag, _cc_len_chara, _cc_len_clip, _cc_len_tick, _cc_len_new)
@@ -678,14 +734,17 @@ func _gui_input(event: InputEvent) -> void:
 				old_tick = int(cr["tick"])
 				break
 		var x0r: float = _row_offsets[_clip_drag]["x0"] if _clip_drag < _row_offsets.size() else 0.0
-		var nt := maxi(int(round((snapped_x - x0r) / px_per_frame)), 0)
+		var nt := _snap_event(maxi(int(round((snapped_x - x0r) / px_per_frame)), 0))
 		if nt != old_tick:
 			clip_moved.emit(_clip_drag, _clip_drag_name, old_tick, nt) ## 实时写回（编辑器 set_rows 同帧重算）
 	elif event is InputEventMouseMotion and _cc_drag >= 0:
-		## 【m171】角色片段拖动实时写回（同片段块语义——5px 吸附）
+		## 【m171】角色片段拖动实时写回（同片段块语义——5px 视觉吸附）
+		## 【m172 作者令】tick 磁吸弹幕事件帧（=10 帧强制）｜拖动不局限章节：
+		## 鼠标进入其它章横带=块目视跟随（不写回），release 按目标章发跨章搬家
 		var mm7 := event as InputEventMouseMotion
 		var snapped7: float = round((mm7.position.x - float(_cc_drag_off)) / 5.0) * 5.0
 		var old7 := -1
+		var dst7 := _chapter_at_x(snapped7)
 		for ccr in _cc_rects:
 			if ccr["ri"] == _cc_drag and str(ccr["chara"]) == _cc_drag_chara and str(ccr["clip"]) == _cc_drag_clip:
 				var r7: Rect2 = ccr["rect"]
@@ -693,14 +752,19 @@ func _gui_input(event: InputEvent) -> void:
 				ccr["rect"] = r7
 				old7 = int(ccr["tick"])
 				break
+		if dst7 >= 0 and dst7 != _cc_drag:
+			_cc_drag_dst = dst7 ## 跨章拖动中——只跟随视觉，release 落定
+			queue_redraw()
+			return
+		_cc_drag_dst = -1
 		var x07: float = _row_offsets[_cc_drag]["x0"] if _cc_drag < _row_offsets.size() else 0.0
-		var nt7 := maxi(int(round((snapped7 - x07) / px_per_frame)), 0)
+		var nt7 := _snap_event(maxi(int(round((snapped7 - x07) / px_per_frame)), 0))
 		if nt7 != old7:
 			cclip_moved.emit(_cc_drag, _cc_drag_chara, _cc_drag_clip, old7, nt7)
 	elif event is InputEventMouseMotion and _cc_len_drag >= 0:
-		## 【m171】角色片段右缘拖长度（实时跟随——release 落定）
+		## 【m171】角色片段右缘拖长度（实时跟随——release 落定；【m172】上限=终止符自然长·事件帧磁吸）
 		var mm8 := event as InputEventMouseMotion
-		_cc_len_new = maxi(_frame_at_x(mm8.position.x) - _cc_len_tick, 1)
+		_cc_len_new = clampi(_snap_event(_frame_at_x(mm8.position.x) - _cc_len_tick), 1, _cc_len_nat)
 		queue_redraw()
 	elif event is InputEventMouseMotion and _ch_drag >= 0:
 		## 【m171】角色出场块拖动实时跟随（release 落定——出场/离场同平移）

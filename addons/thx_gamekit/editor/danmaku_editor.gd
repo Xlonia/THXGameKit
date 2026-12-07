@@ -157,6 +157,7 @@ var _top_switch_chara: Button = null
 var _switch_popup: PopupPanel = null
 var _chara_current := "" ## 角色选择状态（火图/检查器/顶栏联动）
 var _firemap = null ## 火力点图 canvas 实例
+var _motion_panel = null ## 【m172】角色运动（运动树）面板实例——位置页右竖框
 var _inspector_pick: OptionButton = null
 var _ins_ratio_warn: PanelContainer = null
 var _ws_dock_cache := {} ## workspace -> {right, bottom}（惰性建一次）
@@ -497,7 +498,7 @@ func _build_ui() -> void:
 	left.add_child(cat_row)
 	var cat_group := ButtonGroup.new()
 	var cat_first := true
-	for cat in ["纹理", "音效", "弹幕", "片段", "符卡", "角色", "运动"]:
+	for cat in ["纹理", "音效", "弹幕", "片段", "符卡", "角色", "角色运动"]:
 		var cb := Button.new()
 		cb.text = cat
 		cb.toggle_mode = true
@@ -505,8 +506,8 @@ func _build_ui() -> void:
 		cb.focus_mode = Control.FOCUS_NONE
 		cb.custom_minimum_size = Vector2(0, 20)
 		cb.add_theme_font_size_override("font_size", 11)
-		cb.tooltip_text = "运动" if cat == "运动" else ""
-		if cat == "运动":
+		cb.tooltip_text = "运动" if cat == "角色运动" else ""
+		if cat == "角色运动":
 			cb.tooltip_text = "角色运动文件（chara/motion 的 .thx 代码态·role=motion——begin_x/y/vanish/appear/x/y/speed）"
 		cb.pressed.connect(_asset_cat.bind(cat))
 		if cat_first:
@@ -973,6 +974,10 @@ func _build_timeline_panel() -> Control:
 		_tl_canvas.chara_moved.connect(_tl_on_chara_moved) ## 【m171 轨道树】角色出场块平移
 	if not _tl_canvas.cclip_moved.is_connected(_tl_on_cclip_moved):
 		_tl_canvas.cclip_moved.connect(_tl_on_cclip_moved) ## 【m171】角色片段子轨拖 tick
+	if not _tl_canvas.cclip_moved_cross.is_connected(_tl_on_cclip_moved_cross):
+		_tl_canvas.cclip_moved_cross.connect(_tl_on_cclip_moved_cross) ## 【m172 作者令】跨章=条目搬家
+	if not _tl_canvas.cclip_selected.is_connected(_tl_on_cclip_selected):
+		_tl_canvas.cclip_selected.connect(_tl_on_cclip_selected) ## 【m172】点选高亮联动状态栏
 	if not _tl_canvas.cclip_len_written.is_connected(_tl_on_cclip_len):
 		_tl_canvas.cclip_len_written.connect(_tl_on_cclip_len) ## 【m171】角色片段右缘拖长度
 	if not _tl_canvas.trig_moved.is_connected(_tl_on_trig_moved):
@@ -1200,6 +1205,29 @@ func _tl_on_chara_clip_dropped(ri: int, chara: String, clip: String, tick: int) 
 	_tl_canvas.set_rows(_ch_rows)
 	_set_status("已搭载 %s←%s@%d（角色片段子轨双击角色行展开查看——章节页「保存」后落盘）" % [chara, clip, maxi(tick, 0)])
 
+func _tl_on_cclip_selected(_ri: int, chara: String, clip: String, tick: int) -> void:
+	_set_status("已选中角色片段 %s→%s@%d（🗑 可删·拖块=tick·右缘拖=长度≤终止符·拖出章节横带=跨章搬家）" % [chara, clip, tick])
+
+func _tl_on_cclip_moved_cross(src_ri: int, dst_ri: int, chara: String, clip: String, src_tick: int, dst_tick: int) -> void:
+	## 【m172 作者令】角色片段拖出章节横带=搬家（源章摘除→目标章按新 tick 挂载·长度保留）
+	if src_ri < 0 or src_ri >= _ch_rows.size() or dst_ri < 0 or dst_ri >= _ch_rows.size() or dst_ri == src_ri:
+		return
+	var len_keep := -1
+	var src_entries := ChapterData.parse_chara_clips(String(_ch_rows[src_ri].get("chara_clips", "")))
+	var kept: Array = []
+	for e in src_entries:
+		if str(e["chara"]) == chara and str(e["clip"]) == clip and int(e["tick"]) == src_tick:
+			len_keep = int(e.get("len", -1))
+			continue ## 摘除
+		kept.append(e)
+	_ch_rows[src_ri]["chara_clips"] = _cc_cell(kept)
+	var dst_entries := ChapterData.parse_chara_clips(String(_ch_rows[dst_ri].get("chara_clips", "")))
+	dst_entries.append({"chara": chara, "clip": clip, "tick": maxi(dst_tick, 0), "len": len_keep})
+	_ch_rows[dst_ri]["chara_clips"] = _cc_cell(dst_entries)
+	_tl_canvas.clip_lengths = _clip_lengths_map()
+	_tl_canvas.set_rows(_ch_rows)
+	_set_status("角色片段 %s→%s 已跨章搬至 章节%s@%d（章节页「保存」后落盘）" % [chara, clip, str(_ch_rows[dst_ri].get("id", "?")), maxi(dst_tick, 0)])
+
 func _tl_toggle_snap() -> void:
 	if _tl_canvas == null:
 		return
@@ -1207,7 +1235,34 @@ func _tl_toggle_snap() -> void:
 	_set_status("🧲 吸附：%s（对齐事件帧=10）" % ("开" if _tl_canvas.snap_step == 10 else "关"))
 
 func _tl_del_sel_clip() -> void:
-	if _tl_canvas == null or _tl_canvas._clip_sel_ri < 0 or _tl_canvas._clip_sel_ri >= _ch_rows.size():
+	if _tl_canvas == null:
+		return
+	## 【m172】角色片段点选优先（画布两套点选态——最近点选者生效）
+	if _tl_canvas._cc_sel_ri >= 0 and _tl_canvas._cc_sel_ri < _ch_rows.size():
+		var ri_c: int = _tl_canvas._cc_sel_ri
+		var cn_c: String = _tl_canvas._cc_sel_chara
+		var cl_c: String = _tl_canvas._cc_sel_clip
+		var tk_c: int = _tl_canvas._cc_sel_tick
+		var entries := ChapterData.parse_chara_clips(String(_ch_rows[ri_c].get("chara_clips", "")))
+		var kept2: Array = []
+		var removed := false
+		for e in entries:
+			if str(e["chara"]) == cn_c and str(e["clip"]) == cl_c and int(e["tick"]) == tk_c:
+				removed = true
+				continue
+			kept2.append(e)
+		if removed:
+			_ch_rows[ri_c]["chara_clips"] = _cc_cell(kept2)
+			_tl_canvas._cc_sel_ri = -1
+			_tl_canvas._cc_sel_chara = ""
+			_tl_canvas._cc_sel_clip = ""
+			_tl_canvas._cc_sel_tick = -1
+			_tl_canvas.set_rows(_ch_rows)
+			_set_status("已删角色片段 %s→%s@%d（章节页「保存」后落盘）" % [cn_c, cl_c, tk_c])
+		else:
+			_set_status("角色片段条目未找到（数据已变？）")
+		return
+	if _tl_canvas._clip_sel_ri < 0 or _tl_canvas._clip_sel_ri >= _ch_rows.size():
 		_set_status("先点选一个片段块")
 		return
 	var ri: int = _tl_canvas._clip_sel_ri
@@ -1313,8 +1368,8 @@ func _asset_cat(cat: String) -> void:
 				_assets.set_item_metadata(_assets.item_count - 1, d["Name"])
 			_asset_cap.text = "角色— %d 项（双击跳转角色工作区）" % _assets.item_count
 		"运动":
-			## 【m170 作者策划案"角色剪辑·角色本身的运动"】运动文件=chara/motion 的
-			## .thx 代码态（role=motion）——扫描固定导出目录+内核/内容侧 chara/motion
+			## 【m170 作者策划案"角色剪辑·角色本身的运动"·m172 改名"角色运动"】
+			## 运动文件=chara/motion 的 .thx 代码态（role=motion）——扫描固定导出目录+内核/内容侧 chara/motion
 			_thx_pool.clear()
 			for d9 in [_thx_export_dir(), THXKit.kpath("res://addons/thx_gamekit/data/chara/motion"),
 					ContentFS.content_root().path_join("gameAssetBase/chara/motion")]:
@@ -1335,7 +1390,7 @@ func _asset_cat(cat: String) -> void:
 						_assets.add_item("▸ %s（%s）" % [f9.get_basename(), summ])
 						_assets.set_item_metadata(_assets.item_count - 1, ProjectSettings.globalize_path(d9).path_join(f9))
 					f9 = da9.get_next()
-			_asset_cap.text = "运动— %d 项（chara/motion 的 .thx 代码态——拖出供角色运动轨挂载）" % _assets.item_count
+			_asset_cap.text = "角色运动— %d 项（chara/motion 的 .thx 代码态——拖到角色工作区「位置」页运动轨挂载）" % _assets.item_count
 		_:
 			_asset_cap.text = "音效—（空——内容库未提供音效库）"
 
@@ -2066,14 +2121,17 @@ func _show_main_page(key: String) -> void:
 		_mount_page("chain", _build_chain_page()) ## 【m153 #9 顺序块链】 ## 【m146 场地画布】
 
 ## —— v2 工作区（m130 解答案§4：切换条→次级页签→现有页零丢失映射）——
+## 【m172 作者令】火力点图→位置（火力点=位置设置的一种·页面重构=左网格+下火力点/右角色运动）
 const _WS_TABS := {
-	"chara": [["firemap", "火力点图"], ["chara", "数据表单"], ["privates", "杂兵"]],
+	"chara": [["firemap", "位置"], ["chara", "数据表单"], ["privates", "杂兵"]],
 	"danmaku": [["danmaku", "弹幕事件"], ["spell", "符卡"]],
 	"clip": [["clipview", "剪辑预览"], ["clip", "片段管理"]],
 	"logic": [["logic", "节点图"]],
 	"field": [["fieldcv", "场地画布"], ["field", "规则表单"], ["formation", "排布"]],
 	"chapter": [["chain", "章节链"], ["chapter", "章节数据"]], ## 【m153 #9 板04】块链=关卡级主视图
 }
+## 【m172 作者令】页签独立配色（缺省=主红；消望插件"杂兵"=铁青——插件归属可辨）
+const _WS_TAB_COLORS := {"privates": Color("3e5f6e")}
 
 func _mount_page(key: String, ctrl: Control) -> void:
 	## 【m149 #2 根因修复】_pages 四页宿主=Control.new()（非容器不布局子级）
@@ -2087,7 +2145,7 @@ func _on_ws_selected(key: String) -> void:
 	_ws_current = key
 	var tabs: Array = _WS_TABS.get(key, [[key, key]])
 	if _shell_v2 != null:
-		_shell_v2.set_header_tabs(tabs, _ws_pick, tabs[0][0])
+		_shell_v2.set_header_tabs(tabs, _ws_pick, tabs[0][0], _WS_TAB_COLORS)
 	_show_main_page(tabs[0][0])
 	_mount_ws_docks(tabs[0][0])
 
@@ -2097,7 +2155,7 @@ func _ws_pick(page_key: String) -> void:
 		for k in _WS_TABS:
 			for t in _WS_TABS[k]:
 				if t[0] == page_key:
-					_shell_v2.set_header_tabs(_WS_TABS[k], _ws_pick, page_key)
+					_shell_v2.set_header_tabs(_WS_TABS[k], _ws_pick, page_key, _WS_TAB_COLORS)
 					return
 
 ## =============================================================
@@ -2307,18 +2365,71 @@ func _build_ng_inspector() -> Control:
 const _RATIO_COLS := ["main_para_rat", "main_seco_rat", "sub_para_rat"]
 
 func _build_firemap_page() -> Control:
-	var cc := CenterContainer.new()
+	## 【m172 作者令·角色工作区"位置"页 v2】左 3/4=上场地网格与角色可视化（滚轮
+	## 缩放画布）+下火力点设置；右竖框=角色运动（单轨·空缺=静止·七字段——motion_panel）
+	var h := HBoxContainer.new()
+	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	h.add_theme_constant_override("separation", 6)
+	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left.size_flags_stretch_ratio = 3.0 ## 3/4 区
+	left.add_theme_constant_override("separation", 4)
+	h.add_child(left)
 	var fm_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/firemap_canvas.gd")
 	var fm: Control = fm_cls.new()
 	fm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fm.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	fm.custom_minimum_size = Vector2(420, 420)
+	fm.custom_minimum_size = Vector2(360, 360)
 	fm.on_saved = func(): _set_status("火力点排布已写回 %s" % _chara_current)
-	cc.add_child(fm)
+	left.add_child(fm)
 	_firemap = fm
+	## —— 火力点设置（与角色运动不混谈——可视化下方独立条；数值列写回同检查器）——
+	var fp_cap := Label.new()
+	fp_cap.text = "火力点设置（主机/僚机排布位——px；剪影=中心·拖图即改｜角色运动见右侧竖框）"
+	fp_cap.add_theme_font_size_override("font_size", 11)
+	fp_cap.add_theme_color_override("font_color", _shell_cls_v2.C_TEXT_DIM)
+	left.add_child(fp_cap)
+	var fp_row := HBoxContainer.new()
+	fp_row.add_theme_constant_override("separation", 8)
+	left.add_child(fp_row)
+	var fmrow: Dictionary = CharaDB.get_by_name(_chara_current) if _chara_current != "" else {}
+	for fp in [["main_y", "主机 main_y"], ["sub_x", "僚机 sub_x"], ["sub_y", "僚机 sub_y"]]:
+		var fl := Label.new()
+		fl.text = fp[1]
+		fp_row.add_child(fl)
+		var fe := LineEdit.new()
+		fe.text = str(fmrow.get(fp[0], "0"))
+		fe.custom_minimum_size = Vector2(90, 0)
+		var fcol: String = fp[0]
+		fe.text_submitted.connect(func(t: String): _fp_field_save(fcol, t))
+		fe.focus_exited.connect(func(): _fp_field_save(fcol, fe.text))
+		fp_row.add_child(fe)
+	## —— 右竖框：角色运动（运动树）——
+	var mp_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/motion_panel.gd")
+	var mp: Control = mp_cls.new()
+	mp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mp.size_flags_stretch_ratio = 1.0 ## 1/4 区
+	mp.custom_minimum_size = Vector2(250, 0)
+	mp.on_status = func(t: String): _set_status(t)
+	h.add_child(mp)
+	_motion_panel = mp
 	if _chara_current != "":
 		fm.set_chara(_chara_current)
-	return cc
+		mp.set_chara(_chara_current)
+	return h
+
+func _fp_field_save(col: String, val: String) -> void:
+	## 火力点设置条数值列写回（同检查器路径——CharaDB.save_row）
+	if _chara_current == "":
+		return
+	var row := CharaDB.get_by_name(_chara_current).duplicate()
+	row[col] = val.strip_edges()
+	if CharaDB.save_row(_chara_current, row):
+		if _firemap != null:
+			_firemap.set_chara(_chara_current)
+		_set_status("火力点 %s=%s 已写回（角色 %s）" % [col, val.strip_edges(), _chara_current])
 
 ## —— 右坞四标签检查器（字段行回车/失焦写回——旧表单页保留为"数据表单"次级页签）——
 func _build_chara_inspector() -> Control:
@@ -2462,6 +2573,8 @@ func _select_chara(nm: String) -> void:
 	_chara_current = nm
 	if _firemap != null:
 		_firemap.set_chara(nm)
+	if _motion_panel != null:
+		_motion_panel.set_chara(nm) ## 【m172】运动树面板随角色切换
 	if _inspector_pick != null:
 		for i in _inspector_pick.item_count:
 			if str(_inspector_pick.get_item_metadata(i)) == nm:
@@ -3812,8 +3925,8 @@ func _refresh_assets() -> void:
 		_assets.add_item(n)
 
 func _on_asset_selected(i: int) -> void:
-	## 【m138 空态反馈】素材库不再默默空白
-	if _asset_cap != null:
+	## 【m138 空态反馈】素材库不再默默空白（【m172】标题只在纹理态刷新——他类目不被覆盖）
+	if _asset_cap != null and _asset_mode == "纹理":
 		_asset_cap.text = "材质（纹理）— %d 项%s" % [_assets.item_count, "（空——内容库缺或未导入）" if _assets.item_count == 0 else ""]
 	_refresh_asset_users()
 
@@ -3889,12 +4002,17 @@ func _asset_payload(idx: int) -> Dictionary:
 			var cn := str(_assets.get_item_metadata(idx))
 			if cn != "":
 				return {"kind": "chara", "name": cn.split("  ")[0]}
+		"运动":
+			## 【m172 作者令】角色运动素材拖出（落点=位置页运动轨——motion_panel）
+			var mp := str(_assets.get_item_metadata(idx))
+			if mp != "" and mp != "null":
+				return {"kind": "motion", "name": str(mp).get_file().get_basename()}
 	return {}
 
 func _on_asset_double(i: int) -> void:
 	## 双击=详情浮窗（尺寸/规格）+ 引用反查刷新（批复#6）
-	## 【m138 空态反馈】素材库不再默默空白
-	if _asset_cap != null:
+	## 【m138 空态反馈】素材库不再默默空白（【m172】标题只在纹理态刷新）
+	if _asset_cap != null and _asset_mode == "纹理":
 		_asset_cap.text = "材质（纹理）— %d 项%s" % [_assets.item_count, "（空——内容库缺或未导入）" if _assets.item_count == 0 else ""]
 	_refresh_asset_users()
 	var tex := DanmakuTex.resolve(_assets.get_item_text(i))
