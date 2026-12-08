@@ -1439,16 +1439,24 @@ func _asset_cat(cat: String) -> void:
 			## 【m170 作者策划案"角色剪辑·角色本身的运动"·m172 改名"角色运动"】
 			## 运动文件=chara/motion 的 .thx 代码态（role=motion）——扫描固定导出目录+内核/内容侧 chara/motion
 			_thx_pool.clear()
-			for d9 in [_thx_export_dir(), THXKit.kpath("res://addons/thx_gamekit/data/chara/motion"),
-					ContentFS.content_root().path_join("gameAssetBase/chara/motion")]:
-				var da9 := DirAccess.open(ProjectSettings.globalize_path(d9))
+			var scan_dirs9 := [THXKit.kpath("res://addons/thx_gamekit/data/chara/motion"),
+				ProjectSettings.globalize_path("thx_export")]
+			## 【m175 ⑥断点修复】content 项目池走 ContentFS（与 motion_panel 写入同语义——
+			## 此前 globalize 相对路径扫描漏文件=素材库看不见）
+			for f11 in ContentFS.list_dir("gameAssetBase/chara/motion"):
+				if str(f11).to_lower().ends_with(".thx"):
+					var rp11 := ContentFS.rpath("gameAssetBase/chara/motion/" + str(f11))
+					if rp11 != "" and FileAccess.file_exists(rp11):
+						scan_dirs9.append(rp11)
+			for d9 in scan_dirs9:
+				var da9 := DirAccess.open(d9)
 				if da9 == null:
 					continue
 				da9.list_dir_begin()
 				var f9 := da9.get_next()
 				while f9 != "":
 					if f9.to_lower().ends_with(".thx"):
-						var txt9 := FileAccess.get_file_as_string(ProjectSettings.globalize_path(d9).path_join(f9))
+						var txt9 := FileAccess.get_file_as_string(d9.path_join(f9))
 						var md = (load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd")) as GDScript).parse_thx(txt9) ## 【m170】load 式（类缓存免疫——m126 范式）
 						var summ := "?"
 						if md != null:
@@ -1456,7 +1464,7 @@ func _asset_cat(cat: String) -> void:
 								md.begin_y if md.begin_y != "" else "继承", md.x, md.y, md.speed,
 								"｜vanish/appear" if md.vanish != "" or md.appear != "" else ""]
 						_assets.add_item("▸ %s（%s）" % [f9.get_basename(), summ])
-						_assets.set_item_metadata(_assets.item_count - 1, ProjectSettings.globalize_path(d9).path_join(f9))
+						_assets.set_item_metadata(_assets.item_count - 1, d9.path_join(f9))
 					f9 = da9.get_next()
 			_asset_cap.text = "角色运动— %d 项（chara/motion 的 .thx 代码态——拖到角色工作区「位置」页运动轨挂载）" % _assets.item_count
 		_:
@@ -2481,6 +2489,9 @@ func _build_firemap_page() -> Control:
 	mp.size_flags_stretch_ratio = 1.0 ## 1/4 区
 	mp.custom_minimum_size = Vector2(250, 0)
 	mp.on_status = func(t: String): _set_status(t)
+	mp.on_playhead = func(t: float, pos: Vector2, alpha: float, playing: bool):
+		if _firemap != null:
+			_firemap.set_motion_frame(pos, alpha, playing) ## 【m175 作者令】运动预览=主画布
 	h.add_child(mp)
 	_motion_panel = mp
 	if _chara_current != "":

@@ -17,6 +17,10 @@ var _drag := "" ## "" / "main" / "sub_l" / "sub_r"
 var _drag_off := Vector2.ZERO
 var _drag_snap := {} ## 【m160】拖动开始前数值快照（Ctrl=复原为草稿值）
 var zoom := 1.0 ## 【m172 作者令】滚轮缩放画布（不做整 UI 缩放——0.5~3.0）
+## —— 【m175】运动预览帧（motion_panel 桥接——▶ 按运动轨在主画布播剪影）——
+var motion_pos := Vector2.INF ## INF=无预览帧（不画运动剪影）
+var motion_alpha := 1.0
+var motion_playing := false
 var on_saved: Callable = Callable() ## 落盘后回调（检查器刷新用）
 
 func set_chara(nm: String) -> void:
@@ -44,10 +48,30 @@ func _sub_pos(side: int) -> Vector2:
 
 func _draw() -> void:
 	var sc := _sc()
-	## 网格背景（画布深底+逻辑 400 边框）
+	## 网格背景（画布深底+逻辑 400 边框+【m175 作者令】预览区网格 5×5）
 	draw_rect(Rect2(Vector2.ZERO, size), Color("141419"))
 	var o := (size - Vector2(400, 400) * sc) / 2.0
-	draw_rect(Rect2(o, Vector2(400, 400) * sc), Color(0, 0, 0, 0), false, 1.0)
+	draw_rect(Rect2(o, Vector2(400, 400) * sc), C_INFO if motion_playing else Color(0, 0, 0, 0), false, 1.0)
+	for gi in 5:
+		var gcoord := float(gi) / 4.0
+		var gx := o.x + 400.0 * sc * gcoord
+		var gy := o.y + 400.0 * sc * gcoord
+		draw_line(Vector2(gx, o.y), Vector2(gx, o.y + 400.0 * sc), Color(C_INFO, 0.18), 1.0)
+		draw_line(Vector2(o.x, gy), Vector2(o.x + 400.0 * sc, gy), Color(C_INFO, 0.18), 1.0)
+	## 【m175】运动预览剪影（模特按运动轨位置——叠加在火力点图上）
+	if motion_pos != Vector2.INF:
+		var mp2 := o + motion_pos * sc
+		var ct2: Dictionary = CharaTex.get_chara(chara_name, String(row.get("NameZH", "")))
+		if not ct2.is_empty() and ct2.get("tex") != null:
+			var tex2: Texture2D = ct2["tex"]
+			var fh2: float = ct2["fh"]
+			var h2: float = minf(60.0, fh2 * sc)
+			var w2: float = h2 * float(ct2["fw"]) / maxf(fh2, 1.0)
+			draw_texture_rect_region(tex2, Rect2(mp2 - Vector2(w2, h2) / 2.0, Vector2(w2, h2)), CharaTex.frame_region(ct2, 0),
+				Color(1, 1, 1, motion_alpha))
+		else:
+			draw_circle(mp2, 10.0 * sc, Color(0.55, 0.75, 0.9, motion_alpha))
+		draw_circle(mp2, 2.5 * sc, Color("eeb30b"))
 	## 结界圈（青虚线椭圆——示意半径随 Defend）
 	var br := 40.0 + _f("Defend") * 6.0
 	for i in 24:
@@ -124,6 +148,14 @@ func _gui_input(event: InputEvent) -> void:
 			row["sub_x"] = str(int(round(bx + (absf(local.x) - bx) * damp)))
 			row["sub_y"] = str(int(round(by + (-local.y - by) * damp)))
 		queue_redraw()
+
+## 【m175】运动预览帧桥（motion_panel 每帧回调——pos=逻辑 400 坐标）
+func set_motion_frame(pos: Vector2, alpha: float, playing: bool) -> void:
+	motion_pos = pos
+	motion_alpha = alpha
+	if motion_playing != playing:
+		motion_playing = playing
+	queue_redraw()
 
 func _save_row() -> void:
 	if chara_name == "":

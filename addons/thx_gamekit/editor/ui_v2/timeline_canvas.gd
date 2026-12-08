@@ -822,26 +822,20 @@ func _gui_input(event: InputEvent) -> void:
 				_en_len_name = ""
 				_en_len_new = -1
 			if _row_drag >= 0:
-				## 【m174 作者令】行序落定：落点 y 之前最后一个角色行之后插入
-				## （表达=插到"下一个角色行"之前；无=首行前/末尾追加）
+				## 【m175 作者令】缓冲：必须**完全拖到另一角色行带内**才对换位置
+				## （双击抖动 2~5px=落回自身行=无效归位）
 				var nm_d := str(_vrows[_row_drag]["name"])
-				var last_above := -1
+				var tgt := -1
 				for vi10 in _vrows.size():
-					if str(_vrows[vi10].get("kind")) == "chara" and _lane_y(vi10) + _lane_h / 2.0 <= _row_drag_y:
-						last_above = vi10
-				var nxt := ""
-				var scan_from := 0
-				if last_above >= 0:
-					scan_from = last_above + 1
-				for vi11 in range(scan_from, _vrows.size()):
-					if str(_vrows[vi11].get("kind")) == "chara":
-						nxt = str(_vrows[vi11]["name"])
+					if vi10 == _row_drag or str(_vrows[vi10].get("kind")) != "chara":
+						continue
+					if _row_drag_y >= _lane_y(vi10) and _row_drag_y < _lane_y(vi10) + _lane_h:
+						tgt = vi10
 						break
-				_row_order.erase(nm_d)
-				if nxt == "" or nxt == nm_d or not _row_order.has(nxt):
-					_row_order.append(nm_d)
-				else:
-					_row_order.insert(_row_order.find(nxt), nm_d)
+				if tgt >= 0:
+					var nm_t := str(_vrows[tgt]["name"])
+					_row_order.erase(nm_d)
+					_row_order.insert(_row_order.find(nm_t), nm_d) ## 对换=插到目标行之前
 				_row_drag = -1
 				_row_drag_y = -1.0
 				_relayout()

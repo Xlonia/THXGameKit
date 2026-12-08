@@ -32,14 +32,13 @@ var _open_o: OptionButton = null ## 【m173】打开=池清单（三目录扫描
 var _ppf := 0.9 ## 轨道 px/帧
 var _tr_drag := -1 ## 拖动段 idx
 var _tr_drag_off := 0.0
-## —— 【m174】场地预览（运动轨参考播放）——
-var _pv: Control = null
+## —— 【m175】运动预览（主画布播放——面板持播放态·帧回调桥接 firemap）——
+var on_playhead: Callable = Callable() ## (t_f, pos, alpha, playing) → 编辑器桥 _firemap.set_motion_frame
 var _pv_btn: Button = null
 var _pv_playing := false
-var _pv_t := -1.0 ## 播放帧（-1=未开始）
+var _pv_t := 0.0 ## 播放头帧（轨上点击=定位）
 var _pv_pos := Vector2(200, 200)
 var _pv_alpha := 1.0
-var _pv_trail := PackedVector2Array()
 var _pv_seg_key := ""
 
 func _ready() -> void:
@@ -60,7 +59,7 @@ func _ready() -> void:
 	_track.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_track.draw.connect(_draw_track)
 	_track.gui_input.connect(_track_input)
-	_track.mouse_filter = Control.MOUSE_FILTER_STOP
+	_track.mouse_filter = Control.MOUSE_FILTER_PASS ## 【m175】点击本控件收+拖放透传面板
 	var sc := ScrollContainer.new()
 	sc.custom_minimum_size = Vector2(0, 50)
 	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -109,29 +108,25 @@ func _ready() -> void:
 	hint.add_theme_color_override("font_color", C_TEXT_DIM)
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tools.add_child(hint)
-	## 【m174 作者令】场地预览窗=运动轨参考（角色如在整个场地中那样运动——非时间轴
-	## 编辑面；▶=按轨播放：begin 绝对起点/继承·x/y/speed 积分·appear 渐显·轨迹线）
+	## 【m175 作者澄清】预览=位置页主场地画布（左上大块·带网格）——面板小窗撤除；
+	## ▶=按运动轨在主画布播放（on_playhead 桥接 firemap——begin 绝对/继承·x/y/speed
+	## 积分·appear 渐显）；**模特=当前选中角色**（右坞检查器切换）
 	var pv_row := HBoxContainer.new()
 	pv_row.add_theme_constant_override("separation", 4)
 	v.add_child(pv_row)
 	_pv_btn = Button.new()
-	_pv_btn.text = "▶ 预览"
+	_pv_btn.text = "▶ 预览(主画布)"
 	_pv_btn.focus_mode = Control.FOCUS_NONE
-	_pv_btn.tooltip_text = "按运动轨在场地中播放（静止段=原地·运动段=速度积分）"
+	_pv_btn.tooltip_text = "按运动轨在左侧主场地画布播放（模特=当前选中角色）"
 	_pv_btn.pressed.connect(_pv_toggle)
-	_pv_btn.custom_minimum_size = Vector2(64, 0)
+	_pv_btn.custom_minimum_size = Vector2(110, 0)
 	pv_row.add_child(_pv_btn)
 	var pv_note := Label.new()
-	pv_note.text = "运动轨参考（关键帧在剪辑中已生效）"
+	pv_note.text = "轨上点击=播放定位"
 	pv_note.add_theme_font_size_override("font_size", 10)
 	pv_note.add_theme_color_override("font_color", C_TEXT_DIM)
 	pv_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pv_row.add_child(pv_note)
-	_pv = Control.new()
-	_pv.custom_minimum_size = Vector2(180, 180)
-	_pv.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_pv.draw.connect(_draw_preview)
-	v.add_child(_pv)
 	_sel_lbl = Label.new()
 	_sel_lbl.text = "（未选中段——点轨上运动块编辑其数据）"
 	_sel_lbl.add_theme_font_size_override("font_size", 11)
@@ -171,7 +166,7 @@ func set_chara(nm: String) -> void:
 	entries = _parse_track(str(CharaDB.get_by_name(nm).get("motion_track", "")))
 	sel_idx = -1
 	if _sel_lbl != null:
-		_sel_lbl.text = "（未选中段——点轨上运动块编辑其数据）"
+		_sel_lbl.text = "模特=%s（未选中段——点轨上运动块编辑其数据）" % nm
 	for k in _fields:
 		(_fields[k] as LineEdit).text = ""
 	queue_redraw()
@@ -358,6 +353,10 @@ func _draw_track() -> void:
 	if entries.is_empty():
 		_track.draw_string(ThemeDB.fallback_font, Vector2(6, lane_y + lane_h - 5), "静止（整轨无运动——素材库「角色运动」拖入，或字段保存建档后挂轨）",
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_TEXT_DIM)
+	## 【m175 作者令】播放头（轨上点击=定位·▶ 预览随动）
+	var phx := _pv_t * _ppf
+	_track.draw_line(Vector2(phx, 0), Vector2(phx, _track.size.y), C_ACCENT, 1.5)
+	_track.draw_colored_polygon(PackedVector2Array([Vector2(phx - 5, 0), Vector2(phx + 5, 0), Vector2(phx, 8)]), C_ACCENT)
 
 func _track_hit(p: Vector2) -> int:
 	for i in entries.size():
@@ -376,6 +375,11 @@ func _track_input(event: InputEvent) -> void:
 			if _tr_drag >= 0:
 				_tr_drag_off = mb.position.x - int(entries[_tr_drag]["tick"]) * _ppf
 				_select_seg(_tr_drag)
+			else:
+				_pv_t = _snap10(maxi(int(round(mb.position.x / _ppf)), 0)) ## 【m175 作者令】播放定位
+				_pv_seg_key = ""
+				if on_playhead.is_valid():
+					on_playhead.call(_pv_t, _pv_pos, _pv_alpha, _pv_playing)
 		elif _tr_drag >= 0:
 			_tr_drag = -1
 			_save_track()
@@ -408,7 +412,8 @@ func _select_seg(i: int) -> void:
 		(_fields[k] as LineEdit).text = str(md.get(k)) if md != null and k in md else ""
 	_track.queue_redraw()
 
-## —— 素材库拖入（kind=motion）=插入段 ——
+## —— 素材库拖入（kind=motion）=插入段（【m175 ⑦断点修复】_track.mouse_filter=PASS
+## —— 落点查询透传到面板虚拟方法；此前挂在面板但被轨控件 STOP 截停=永远收不到）——
 func _can_drop_data(_pos: Vector2, data: Variant) -> bool:
 	return data is Dictionary and str((data as Dictionary).get("kind", "")) == "motion"
 
@@ -481,29 +486,27 @@ func _save_motion() -> void:
 	if on_status.is_valid():
 		on_status.call("运动 %s 已保存至 %s（素材库「角色运动」刷新可见）" % [nm, POOL_REL])
 
-## —— 【m174 作者令】场地预览（运动轨参考播放——角色如在整个场地中那样运动）——
+## —— 【m175】运动预览（主画布播放——积分仍在面板·帧回调 on_playhead 桥 firemap）——
 func _process(_delta: float) -> void:
 	if not _pv_playing:
 		return
-	_pv_t += 1.0 ## 帧步进（60fps 预览）
+	_pv_t += 1.0
 	_pv_step()
-	if _pv != null:
-		_pv.queue_redraw()
+	if _track != null:
+		_track.queue_redraw() ## 轨上播放头随动
+	if on_playhead.is_valid():
+		on_playhead.call(_pv_t, _pv_pos, _pv_alpha, true)
 
 func _pv_toggle() -> void:
 	_pv_playing = not _pv_playing
-	if _pv_playing and _pv_t < 0.0:
-		_pv_t = 0.0
-		_pv_pos = Vector2(200, 200)
-		_pv_alpha = 1.0
-		_pv_trail = PackedVector2Array()
-		_pv_seg_key = ""
 	if _pv_btn != null:
-		_pv_btn.text = "⏹ 停" if _pv_playing else "▶ 预览"
+		_pv_btn.text = "⏹ 停" if _pv_playing else "▶ 预览(主画布)"
+	if on_playhead.is_valid():
+		on_playhead.call(_pv_t, _pv_pos, _pv_alpha, _pv_playing)
 
-func _pv_num(s: String, t_f: float, dflt: float) -> float:
+func _pv_num(s2: String, t_f: float, dflt: float) -> float:
 	## 弹幕参数与运算（数值直读/表达式 t=段内帧）
-	var ss := s.strip_edges()
+	var ss := s2.strip_edges()
 	if ss == "":
 		return dflt
 	if ss.is_valid_float():
@@ -519,7 +522,9 @@ func _pv_step() -> void:
 		if float(entries[i]["tick"]) <= _pv_t:
 			seg_i = i
 	if seg_i < 0:
-		return ## 静止段（轨首空缺）
+		_pv_pos = Vector2(200, 200) ## 静止段（轨首空缺=原地）
+		_pv_alpha = 1.0
+		return
 	var e: Dictionary = entries[seg_i]
 	var key := str(e["name"]) + "@" + str(e["tick"])
 	if key != _pv_seg_key:
@@ -529,7 +534,7 @@ func _pv_step() -> void:
 			var bx := str(md0.get("begin_x"))
 			var by := str(md0.get("begin_y"))
 			if bx.strip_edges() != "" and by.strip_edges() != "":
-				_pv_pos = Vector2(_pv_num(bx, 0.0, 200.0), _pv_num(by, 0.0, 200.0)) ## 绝对起点（留空=继承）
+				_pv_pos = Vector2(_pv_num(bx, 0.0, 200.0), _pv_num(by, 0.0, 200.0)) ## 绝对起点（留空=继承上段终点）
 	var md: Variant = _load_motion(str(e["name"]))
 	var vx := 0.0
 	var vy := 0.0
@@ -541,48 +546,13 @@ func _pv_step() -> void:
 		spd = _pv_num(str(md.get("speed")), seg_f, 1.0)
 		var ap := str(md.get("appear")).strip_edges()
 		if ap != "" and ap.is_valid_float() and ap.to_float() > 0.0:
-			_pv_alpha = clampf(seg_f / ap.to_float(), 0.0, 1.0) ## 渐显
+			_pv_alpha = clampf(seg_f / ap.to_float(), 0.0, 1.0)
 		else:
 			_pv_alpha = 1.0
 	_pv_pos += Vector2(vx, vy) * spd
 	_pv_pos = _pv_pos.clamp(Vector2.ZERO, Vector2(400, 400))
-	_pv_trail.append(_pv_pos)
-	if _pv_trail.size() > 240:
-		_pv_trail.remove_at(0)
 	var end_f: float = (float(entries[entries.size() - 1]["tick"]) + 300.0) if not entries.is_empty() else 600.0
 	if _pv_t >= end_f:
 		_pv_t = 0.0
 		_pv_seg_key = ""
-		_pv_trail = PackedVector2Array()
 		_pv_pos = Vector2(200, 200)
-
-func _draw_preview() -> void:
-	if _pv == null:
-		return
-	var sc: float = _pv.size.x / 400.0
-	_pv.draw_rect(Rect2(Vector2.ZERO, _pv.size), C_CANVAS)
-	for gi in 5:
-		var g := (400.0 / 4.0) * gi * sc
-		_pv.draw_line(Vector2(g, 0), Vector2(g, _pv.size.y), C_BORDER, 1.0)
-		_pv.draw_line(Vector2(0, g), Vector2(_pv.size.x, g), C_BORDER, 1.0)
-	_pv.draw_rect(Rect2(Vector2.ZERO, Vector2(400, 400) * sc), C_BORDER, false, 1.0)
-	if _pv_alpha <= 0.01:
-		return
-	## 轨迹（渐隐尾）
-	for i in _pv_trail.size():
-		var a := float(i) / float(maxi(_pv_trail.size(), 1)) * 0.5
-		_pv.draw_rect(Rect2(_pv_trail[i] * sc - Vector2(1, 1), Vector2(2, 2)), Color(C_SEG_TXT, a))
-	## 角色剪影（CharaTex 首帧/占位圆——同 firemap）
-	var ct: Dictionary = CharaTex.get_chara(chara_name, str(CharaDB.get_by_name(chara_name).get("NameZH", "")))
-	var p := _pv_pos * sc
-	if not ct.is_empty() and ct.get("tex") != null:
-		var tex: Texture2D = ct["tex"]
-		var fh: float = ct["fh"]
-		var h: float = minf(48.0, fh * sc)
-		var w2: float = h * float(ct["fw"]) / maxf(fh, 1.0)
-		_pv.draw_texture_rect_region(tex, Rect2(p - Vector2(w2, h) / 2.0, Vector2(w2, h)), CharaTex.frame_region(ct, 0),
-			Color(1, 1, 1, _pv_alpha))
-	else:
-		_pv.draw_circle(p, 8.0 * sc, Color(0.55, 0.55, 0.62, _pv_alpha * 0.8))
-	_pv.draw_string(ThemeDB.fallback_font, Vector2(4, 12), "%d帧" % int(maxf(_pv_t, 0.0)),
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_TEXT_DIM)
