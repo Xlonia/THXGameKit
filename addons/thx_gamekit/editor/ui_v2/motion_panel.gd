@@ -28,6 +28,7 @@ var on_status: Callable = Callable() ## 编辑器状态栏回调
 var _track: Control = null
 var _fields := {} ## 字段键 → LineEdit
 var _sel_lbl: Label = null
+var _open_o: OptionButton = null ## 【m173】打开=池清单（三目录扫描）
 var _ppf := 0.9 ## 轨道 px/帧
 var _tr_drag := -1 ## 拖动段 idx
 var _tr_drag_off := 0.0
@@ -62,13 +63,39 @@ func _ready() -> void:
 	tools.add_theme_constant_override("separation", 2)
 	v.add_child(tools)
 	var delb := Button.new()
-	delb.text = "🗑 删选中段"
+	delb.text = "🗑"
 	delb.focus_mode = Control.FOCUS_NONE
 	delb.tooltip_text = "删除选中运动段（该段回归「静止」）"
 	delb.pressed.connect(_del_sel)
 	tools.add_child(delb)
+	## 【m173 作者令】新建/打开/保存三件套（此前缺失=没法测试拖入）
+	var nm_in := LineEdit.new()
+	nm_in.placeholder_text = "新运动名"
+	nm_in.custom_minimum_size = Vector2(76, 0)
+	nm_in.tooltip_text = "输入运动名→「＋」建档（chara/motion/<名>.thx·默认空字段）"
+	tools.add_child(nm_in)
+	var newb := Button.new()
+	newb.text = "＋"
+	newb.focus_mode = Control.FOCUS_NONE
+	newb.tooltip_text = "新建运动文件并挂到轨尾（0.1 秒帧语义）"
+	newb.pressed.connect(func(): _new_motion(nm_in.text))
+	tools.add_child(newb)
+	_open_o = OptionButton.new()
+	_open_o.custom_minimum_size = Vector2(96, 0)
+	_open_o.tooltip_text = "打开=池中运动载入到轨上编辑（已在轨=直接选中）"
+	_open_o.item_selected.connect(func(i: int): _open_motion(str(_open_o.get_item_metadata(i))))
+	tools.add_child(_open_o)
+	var saveb := Button.new()
+	saveb.text = "💾"
+	saveb.focus_mode = Control.FOCUS_NONE
+	saveb.tooltip_text = "保存：字段写回运动文件+运动轨写回 characters.csv"
+	saveb.pressed.connect(func():
+		_save_motion()
+		_save_track()
+		_refresh_open_list())
+	tools.add_child(saveb)
 	var hint := Label.new()
-	hint.text = "素材库「角色运动」可拖入轨上"
+	hint.text = "素材库可拖入"
 	hint.add_theme_font_size_override("font_size", 10)
 	hint.add_theme_color_override("font_color", C_TEXT_DIM)
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -114,10 +141,95 @@ func set_chara(nm: String) -> void:
 	_sel_lbl.text = "（未选中段——点轨上运动块编辑其数据）"
 	for k in _fields:
 		(_fields[k] as LineEdit).text = ""
-	_track.custom_minimum_size.x = 0
 	queue_redraw()
+	_refresh_open_list() ## 【m173】池清单随角色刷新（新建建档后立即可打开）
 	if _track != null:
 		_track.queue_redraw()
+
+## 【m173 作者令】打开=池清单刷新（kit 数据池→content 项目池→thx_export——同素材库扫描序）
+func _refresh_open_list() -> void:
+	if _open_o == null:
+		return
+	_open_o.clear()
+	_open_o.add_item("打开…")
+	_open_o.set_item_metadata(0, "")
+	var seen := {}
+	for pth in [THXKit.kpath("res://addons/thx_gamekit/data/chara/motion"),
+			ProjectSettings.globalize_path(ContentFS.content_root().path_join("gameAssetBase/chara/motion")),
+			ProjectSettings.globalize_path("thx_export")]:
+		var da := DirAccess.open(pth)
+		if da == null:
+			continue
+		da.list_dir_begin()
+		var f9 := da.get_next()
+		while f9 != "":
+			if f9.to_lower().ends_with(".thx") and not seen.has(f9.get_basename()):
+				seen[f9.get_basename()] = true
+				_open_o.add_item(f9.get_basename())
+				_open_o.set_item_metadata(_open_o.item_count - 1, f9.get_basename())
+			f9 = da.get_next()
+	## 轨上但池中暂无的段名也列进去（字段保存建档前可见）
+	for e in entries:
+		var nmm := str(e["name"])
+		if not seen.has(nmm):
+			_open_o.add_item(nmm + "（未建档）")
+			_open_o.set_item_metadata(_open_o.item_count - 1, nmm)
+
+func _new_motion(nm: String) -> void:
+	## 【m173 作者令】新建=建档默认空字段运动文件+挂轨尾
+	nm = nm.strip_edges()
+	if nm == "":
+		if on_status.is_valid():
+			on_status.call("先输入新运动名再点 ＋")
+		return
+	if _motion_path(nm) != "":
+		if on_status.is_valid():
+			on_status.call("运动 %s 已存在——「打开…」载入即可" % nm)
+		return
+	var md_cls: GDScript = load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd"))
+	var md: Variant = md_cls.new()
+	md.name = nm
+	var writep := ProjectSettings.globalize_path(ContentFS.content_root().path_join("gameAssetBase/chara/motion").path_join(nm + ".thx"))
+	DirAccess.make_dir_recursive_absolute(writep.get_base_dir())
+	var f := FileAccess.open(writep, FileAccess.WRITE)
+	if f == null:
+		if on_status.is_valid():
+			on_status.call("运动文件建档失败：%s（%d）" % [writep, FileAccess.get_open_error()])
+		return
+	f.store_string(md.to_thx())
+	f.close()
+	_refresh_open_list()
+	var tk := (int(entries[entries.size() - 1]["tick"]) + 100) if not entries.is_empty() else 0
+	entries.append({"name": nm, "tick": tk})
+	entries.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
+	for i in entries.size():
+		if str(entries[i]["name"]) == nm and int(entries[i]["tick"]) == tk:
+			sel_idx = i
+	_save_track()
+	_select_seg(sel_idx)
+	_track.queue_redraw()
+	if on_status.is_valid():
+		on_status.call("已新建运动 %s（chara/motion/<名>.thx·挂轨 @%d）" % [nm, tk])
+
+func _open_motion(nm: String) -> void:
+	## 【m173 作者令】打开=池中运动载入到轨上编辑（已在轨=直接选中）
+	if nm == "" or chara_name == "":
+		return
+	for i in entries.size():
+		if str(entries[i]["name"]) == nm:
+			_select_seg(i)
+			return
+	var tk := (int(entries[entries.size() - 1]["tick"]) + 100) if not entries.is_empty() else 0
+	entries.append({"name": nm, "tick": tk})
+	entries.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
+	for i in entries.size():
+		if str(entries[i]["name"]) == nm and int(entries[i]["tick"]) == tk:
+			sel_idx = i
+	_save_track()
+	_select_seg(sel_idx)
+	_track.queue_redraw()
+	if on_status.is_valid():
+		on_status.call("已打开运动 %s（挂轨 @%d——拖块调时点）" % [nm, tk])
 
 ## —— 轨道 cell（`名@tick;…`——tick 升序序列化）——
 static func _parse_track(cell: String) -> Array:

@@ -972,6 +972,8 @@ func _build_timeline_panel() -> Control:
 		_tl_canvas.moves_moved.connect(_tl_on_moves_moved) ## 【m154 #10】关键帧菱形拖动
 	if not _tl_canvas.chara_moved.is_connected(_tl_on_chara_moved):
 		_tl_canvas.chara_moved.connect(_tl_on_chara_moved) ## 【m171 轨道树】角色出场块平移
+	if not _tl_canvas.chara_selected.is_connected(_tl_on_chara_selected):
+		_tl_canvas.chara_selected.connect(_tl_on_chara_selected) ## 【m173 作者令】角色块点选
 	if not _tl_canvas.cclip_moved.is_connected(_tl_on_cclip_moved):
 		_tl_canvas.cclip_moved.connect(_tl_on_cclip_moved) ## 【m171】角色片段子轨拖 tick
 	if not _tl_canvas.cclip_moved_cross.is_connected(_tl_on_cclip_moved_cross):
@@ -1195,6 +1197,9 @@ func _tl_on_bg_moved(ri: int, idx: int, old_tick: int, new_tick: int) -> void:
 	_tl_canvas.set_rows(_ch_rows)
 	_set_status("背景换装点已移至 tick %d（章节页「保存」后落盘）" % maxi(new_tick, 0))
 
+func _tl_on_chara_selected(ri: int, chara_name: String, seg_i: int) -> void:
+	_set_status("已选中角色出场 %s#%d（🗑 可删此条目·拖块=出场/离场平移——同名多实例=装箱分行）" % [chara_name, seg_i + 1])
+
 func _tl_on_chara_clip_dropped(ri: int, chara: String, clip: String, tick: int) -> void:
 	## 【m171 策划案"角色承接弹幕片段"】素材片段拖到角色轨行=搭载（chara_clips）
 	if ri < 0 or ri >= _ch_rows.size() or chara == "" or clip == "":
@@ -1236,6 +1241,25 @@ func _tl_toggle_snap() -> void:
 
 func _tl_del_sel_clip() -> void:
 	if _tl_canvas == null:
+		return
+	## 【m173 作者令】角色出场条目点选优先（三套点选态——最近点选者生效）
+	if _tl_canvas._ch_sel_ri >= 0 and _tl_canvas._ch_sel_ri < _ch_rows.size():
+		var ri_b: int = _tl_canvas._ch_sel_ri
+		var seg_b: int = _tl_canvas._ch_sel_seg
+		var nm_b: String = _tl_canvas._ch_sel_name
+		var parts_b: PackedStringArray = String(_ch_rows[ri_b].get("chars", "")).split(";", false)
+		if seg_b >= 0 and seg_b < parts_b.size():
+			parts_b.remove_at(seg_b)
+			_ch_rows[ri_b]["chars"] = ";".join(parts_b)
+			_tl_canvas._ch_sel_ri = -1
+			_tl_canvas._ch_sel_seg = -1
+			_tl_canvas._ch_sel_name = ""
+			if _chain_cv != null:
+				_chain_cv.set_rows(_ch_rows)
+			_tl_canvas.set_rows(_ch_rows)
+			_set_status("已删角色出场条目 %s#%d（章节页「保存」后落盘）" % [nm_b, seg_b + 1])
+		else:
+			_set_status("出场条目未找到（数据已变？）")
 		return
 	## 【m172】角色片段点选优先（画布两套点选态——最近点选者生效）
 	if _tl_canvas._cc_sel_ri >= 0 and _tl_canvas._cc_sel_ri < _ch_rows.size():
@@ -7768,6 +7792,14 @@ func _refresh_clip_list() -> void:
 	_clip_rsel = _clip_sel ## 【m162①】工作集已有片段/删除后——rsel 不同步=详情判早退（"仍需新建才出现工作区"实锤）
 	_clip_list.select(_clip_sel)
 	_refresh_clip_detail()
+	_tl_sync_lengths() ## 【m173】片段集任何变化（新建/删除/保存/导入）→时间轴块宽随动
+
+func _tl_sync_lengths() -> void:
+	## 【m173 作者实锤】终止符/片段集变更后同步时间轴块宽（此前只在片段拖动链路刷新
+	## ——片段页改终止符后画布仍按旧长渲染）
+	if _tl_canvas != null:
+		_tl_canvas.clip_lengths = _clip_lengths_map()
+		_tl_canvas.set_rows(_ch_rows)
 
 func _on_clip_btn(t: String) -> void:
 	match t:
@@ -7906,6 +7938,7 @@ func _refresh_clip_detail() -> void:
 			cd.end_tick = _clip_sel_tick + 1
 			cd.bump_snap() ## 【m164 A7】终止符改动→快照失效
 			_refresh_clip_detail()
+			_tl_sync_lengths() ## 【m173 作者实锤】终止符变了→时间轴块宽随动（clip_lengths 曾只在拖动链路刷）
 			_set_status("终止符已设至 tick %d（片段时长 %dtick）" % [_clip_sel_tick, cd.effective_length()]))
 	edit.add_child(sfb)
 	## 【m167 .thx 代码态（作者批复）】片段导出子文件（自包含引用链）

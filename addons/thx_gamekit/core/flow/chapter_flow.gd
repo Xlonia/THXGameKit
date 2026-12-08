@@ -370,20 +370,31 @@ func triggers_tick(mem: Dictionary) -> void:
 func chars_tick(mem: Dictionary) -> void:
 	var ch_id := str(mem.get("id", ""))
 	var lt := frames - int(mem.get("_start_frame", frames))
-	for ce in ChapterData.parse_char_entries(str(mem.get("chars", ""))):
-		var key: String = ch_id + "|" + str(ce["name"])
+	var cs := ChapterData.parse_char_entries(str(mem.get("chars", "")))
+	for i in cs.size():
+		var ce: Dictionary = cs[i]
+		var key: String = ch_id + "|" + str(ce["name"]) + "|" + str(i) ## 【m173 作者实锤】同名多实例（道中杂兵）按条目实例分键——共键=重叠时出场/离场序列错乱（双离场/提前离场）
 		var st: Dictionary = chars_state.get(key, {"entered": false})
 		if not bool(st["entered"]) and lt >= int(ce["enter"]):
 			char_entered.emit(str(ce["name"]), ce["pos"])
 			st["entered"] = true
 			chars_state[key] = st
 		elif bool(st["entered"]) and int(ce["exit"]) >= 0 and lt >= int(ce["exit"]):
-			char_exited.emit(str(ce["name"]))
 			st["entered"] = false
 			chars_state[key] = st
+			if not _ch_entered_any(ch_id, str(ce["name"])):
+				char_exited.emit(str(ce["name"])) ## 同名还有在场实例=不发离场（宿主单实体——最后离场者触发）
 	moves_tick(mem, lt, ch_id)
 	clips_tick(mem, lt, ch_id)
 	bg_tick(mem, lt, ch_id)
+
+## 【m173】同名任意实例在场判定（搭载片段门/运动编排门——实例分键后的名字级查询）
+func _ch_entered_any(ch_id: String, nm: String) -> bool:
+	var pre := ch_id + "|" + nm + "|"
+	for k2 in chars_state.keys():
+		if str(k2).begins_with(pre) and bool((chars_state[k2] as Dictionary).get("entered", false)):
+			return true
+	return false
 
 ## 【m171 角色搭载片段】chara_clips="角色:片段@tick[:长度];…"——角色已出场门+
 ## 上升沿状态（同角色同 tick 同片段只发一次；循环重进=begin 清键重发）。
@@ -395,9 +406,8 @@ func clips_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
 		var st: Dictionary = chars_state.get(key, {"fired": false})
 		if bool(st["fired"]):
 			continue
-		var cst: Dictionary = chars_state.get(ch_id + "|" + str(cc["chara"]), {"entered": false})
-		if not bool(cst["entered"]):
-			continue ## 未出场不搭载（出场条目为存在性——策划案"角色承接片段"）
+		if not _ch_entered_any(ch_id, str(cc["chara"])):
+			continue ## 未出场不搭载（出场条目为存在性——策划案"角色承接片段"；【m173】同名任意实例在场即可）
 		if lt >= int(cc["tick"]):
 			st["fired"] = true
 			chars_state[key] = st
@@ -462,9 +472,8 @@ func moves_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
 		enter_pos[str(ce2["name"])] = ce2["pos"]
 	## phy 函数形态（激活段=最新 tick<=lt 的条目；逐帧积分——优先于贝塞尔）
 	for nm2 in phys:
-		var st3: Dictionary = chars_state.get(ch_id + "|" + str(nm2), {"entered": false})
-		if not bool(st3["entered"]):
-			continue
+		if not _ch_entered_any(ch_id, str(nm2)):
+			continue ## 【m173】实例分键后的名字级门
 		var plist: Array = phys[nm2]
 		plist.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
 		var active = null
@@ -490,9 +499,8 @@ func moves_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
 		_phy_state[stkey] = seg
 		char_driven.emit(str(nm2), seg["pos"])
 	for nm in kfs:
-		var st2: Dictionary = chars_state.get(ch_id + "|" + str(nm), {"entered": false})
-		if not bool(st2["entered"]):
-			continue ## 未出场不编排
+		if not _ch_entered_any(ch_id, str(nm)):
+			continue ## 未出场不编排（【m173】实例分键后的名字级门）
 		if phys.has(nm):
 			continue ## phy 段激活的字符由积分驱动（优先于贝塞尔）
 		var list: Array = kfs[nm]

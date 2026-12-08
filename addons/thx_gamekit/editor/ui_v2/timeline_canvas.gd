@@ -42,6 +42,7 @@ signal clip_dropped(ri: int, clip_name: String, tick_rel: int) ## 【m151 #6 素
 signal music_dur_written(ri: int, dur: int) ## 【m152 音乐结尾拖动=改播放时长】
 signal moves_moved(ri: int, mv_name: String, old_tick: int, new_tick: int) ## 【m154 #10 关键帧拖动】
 signal chara_moved(ri: int, chara_name: String, seg_i: int, old_enter: int, old_exit: int, new_enter: int) ## 【m171 角色块拖动=出场/离场平移】
+signal chara_selected(ri: int, chara_name: String, seg_i: int) ## 【m173 作者令】角色块点选（高亮+🗑 删出场条目）
 signal cclip_moved(ri: int, chara: String, clip: String, old_tick: int, new_tick: int) ## 【m171 角色片段子轨拖 tick】
 signal cclip_moved_cross(src_ri: int, dst_ri: int, chara: String, clip: String, src_tick: int, dst_tick: int) ## 【m172 作者令：拖动不局限章节——跨章=条目搬家】
 signal cclip_selected(ri: int, chara: String, clip: String, tick: int) ## 【m172 作者令：点选高亮】
@@ -110,6 +111,9 @@ var _ch_drag_off := 0.0
 var _ch_drag_old := 0
 var _ch_drag_old_exit := 0
 var _ch_drag_new := 0
+var _ch_sel_ri := -1 ## 【m173 作者令】角色块点选态（高亮+🗑 删条目）
+var _ch_sel_seg := -1
+var _ch_sel_name := ""
 var _tg_drag := -1
 var _tg_drag_scope := ""
 var _tg_drag_idx := -1
@@ -232,8 +236,9 @@ func _relayout() -> void:
 	custom_minimum_size = Vector2(0, clampf(_lane_y(_vrows.size()) + 8.0, 200.0, 420.0)) ## 行数驱动高度（轨道树自动生长——上限防底坞撑爆）
 
 func _rebuild_tracks() -> void:
-	## 轨道树行序（m169 实现案批复树）：角色轨…（展开的带片段子轨）→附加轨→
-	## 触发器→音乐→背景。附加轨行数=入场片段装箱深度最大值（自动出现/消失）。
+	## 轨道树行序（m169 实现案批复树）：角色轨…（【m173】同名多实例装箱=角色行+自动
+	## 堆叠行——道中杂兵同名多出现，重叠实例分行不重叠）→（展开的带片段子轨）→
+	## 附加轨→触发器→音乐→背景。附加轨行数=入场片段装箱深度最大值（自动出现/消失）。
 	_vrows.clear()
 	var chara_order: Array = []
 	var chara_seen := {}
@@ -244,7 +249,8 @@ func _rebuild_tracks() -> void:
 				chara_seen[cn] = true
 				chara_order.append(cn)
 	for cn in chara_order:
-		_vrows.append({"kind": "chara", "name": cn})
+		for li in _chara_lane_count(cn):
+			_vrows.append({"kind": "chara", "name": cn, "lane": li})
 		if bool(_expanded.get(cn, false)):
 			var seen_c := {}
 			for row2 in rows:
@@ -257,6 +263,39 @@ func _rebuild_tracks() -> void:
 	_vrows.append({"kind": "trig"})
 	_vrows.append({"kind": "music"})
 	_vrows.append({"kind": "bg"})
+
+## 【m173 作者实锤】同名角色实例装箱（帧域区间——章内重叠实例分行；
+## 跨章横带天然不重叠）。返回 [{seg_i, enter, exit_raw, lane}]（cell 序稳定）
+func _pack_chara(row: Dictionary, cn: String) -> Array:
+	var out: Array = []
+	var rows_last: Array = []
+	var dur := _est_dur(row)
+	var seg_i := 0
+	for seg in str(row.get("chars", "")).split(";", false):
+		var parts := seg.split(":")
+		if parts.size() >= 3 and str(parts[0]).strip_edges() == cn:
+			var fin := parts[1].to_int()
+			var xr := parts[2].to_int() if parts.size() > 2 else -1
+			var fout := xr if xr >= 0 else dur ## 离场-1=画到章尾（装箱区间同宽）
+			var placed := false
+			for r in rows_last.size():
+				if int(rows_last[r]) <= fin:
+					rows_last[r] = fout
+					out.append({"seg_i": seg_i, "enter": fin, "exit_raw": xr, "lane": r})
+					placed = true
+					break
+			if not placed:
+				rows_last.append(fout)
+				out.append({"seg_i": seg_i, "enter": fin, "exit_raw": xr, "lane": rows_last.size() - 1})
+		seg_i += 1
+	return out
+
+func _chara_lane_count(cn: String) -> int:
+	var need := 1
+	for row in rows:
+		for p in _pack_chara(row, cn):
+			need = maxi(need, int(p["lane"]) + 1)
+	return need
 
 ## 入场片段装箱（附加轨行分配——cell 序稳定：行尾<=起点即复用该行）
 func _pack_entrances(row: Dictionary) -> Array:
@@ -379,30 +418,32 @@ func _draw() -> void:
 	if _drop_active:
 		draw_rect(Rect2(_drop_hover - Vector2(14, 10), Vector2(28, 20)), Color(1, 1, 1, 0.14), false, 1.5)
 
-## —— 角色轨（出场块：拖=平移；moves 菱形：拖=tick）——
+## —— 角色轨（出场块：拖=平移；【m173】同名实例=装箱 lane 分行；点选高亮）——
 func _draw_chara_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -> void:
 	var row: Dictionary = rows[ri]
 	var cn := str(vr["name"])
+	var lane_want := int(vr.get("lane", 0))
 	var dur_frames := int(float(x1 - x0) / px_per_frame)
-	var seg_i := 0
-	for seg in str(row.get("chars", "")).split(";", false):
-		var parts := seg.split(":")
-		if parts.size() >= 3 and str(parts[0]).strip_edges() == cn:
-			var fin := parts[1].to_int()
-			var exit_raw := parts[2].to_int() if parts.size() > 2 else -1
-			var fout := exit_raw if exit_raw >= 0 else dur_frames ## 离场 -1=不离场（画到章尾）
-			if _ch_drag == ri and _ch_drag_seg == seg_i:
-				fin = _ch_drag_new ## 拖动实时跟随
-				if exit_raw >= 0:
-					fout = exit_raw + (_ch_drag_new - _ch_drag_old)
-			var bx0 := x0 + fin * px_per_frame
-			var bw := maxf((fout - fin) * px_per_frame, 14.0)
-			var bar := Rect2(bx0, ly + 3, bw, _lane_h - 6)
-			_ch_bars.append({"ri": ri, "seg_i": seg_i, "name": cn, "enter": fin, "exit": exit_raw, "rect": bar})
-			draw_rect(bar, C_CHAR_BG)
-			draw_rect(bar, C_BORDER, false, 1.0)
-			draw_string(ThemeDB.fallback_font, Vector2(bx0 + 3, ly + _lane_h - 8), cn, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("e8e8e8"))
-		seg_i += 1
+	for p in _pack_chara(row, cn):
+		var seg_i := int(p["seg_i"])
+		if int(p["lane"]) != lane_want:
+			continue
+		var fin := int(p["enter"])
+		var exit_raw := int(p["exit_raw"])
+		var fout := exit_raw if exit_raw >= 0 else dur_frames
+		if _ch_drag == ri and _ch_drag_seg == seg_i:
+			fin = _ch_drag_new ## 拖动实时跟随
+			if exit_raw >= 0:
+				fout = exit_raw + (_ch_drag_new - _ch_drag_old)
+		var bx0 := x0 + fin * px_per_frame
+		var bw := maxf((fout - fin) * px_per_frame, 14.0)
+		var bar := Rect2(bx0, ly + 3, bw, _lane_h - 6)
+		_ch_bars.append({"ri": ri, "seg_i": seg_i, "name": cn, "enter": fin, "exit": exit_raw, "rect": bar})
+		var sel := (_ch_sel_ri == ri and _ch_sel_seg == seg_i)
+		draw_rect(bar, C_CHAR_BG)
+		draw_rect(bar, C_ACCENT if sel else C_BORDER, false, 2.0 if sel else 1.0) ## 【m173 作者令】点选高亮
+		var lbl := cn + (" #%d" % (lane_want + 1) if int(vr.get("lane", 0)) > 0 else "")
+		draw_string(ThemeDB.fallback_font, Vector2(bx0 + 3, ly + _lane_h - 8), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("e8e8e8") if not sel else Color.WHITE)
 	for mv in _moves_of(str(row.get("moves", "")), cn):
 		var mx: float = x0 + mv * px_per_frame
 		var my := ly + _lane_h / 2.0
@@ -416,6 +457,7 @@ func _draw_chara_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -
 func _draw_cclip_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -> void:
 	var cn := str(vr["chara"])
 	var clipn := str(vr["clip"])
+	_draw_event_ticks(ri, x0, ly) ## 【m173 作者令】弹幕片段轨事件帧刻度
 	for cc in ChapterData.parse_chara_clips(str(rows[ri].get("chara_clips", ""))):
 		if str(cc["chara"]) != cn or str(cc["clip"]) != clipn:
 			continue
@@ -443,6 +485,7 @@ func _draw_cclip_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -
 ## —— 附加轨（装箱堆叠的入场片段——块交互与原片段块全量一致）——
 func _draw_extra_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -> void:
 	var lane_want := int(vr.get("idx", 0))
+	_draw_event_ticks(ri, x0, ly) ## 【m173 作者令】弹幕片段轨事件帧刻度
 	for p in _pack_entrances(rows[ri]):
 		if int(p["lane"]) != lane_want:
 			continue
@@ -520,6 +563,17 @@ func _draw_bg_row(row: Dictionary, ri: int, x0: float, x1: float, ly: float) -> 
 		draw_rect(brect, C_BG_BG if not hot else Color(C_BG_BG).lightened(0.25))
 		draw_rect(brect, C_BORDER, false, 1.0)
 		draw_string(ThemeDB.fallback_font, Vector2(bx + 3, ly + _lane_h - 8), "▣ " + str(e["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("9dc8e8"))
+
+## 【m173 作者令】弹幕片段轨事件帧小刻度（每 10 帧=0.1 秒一根——低缩放自动隐藏防糊）
+func _draw_event_ticks(ri: int, x0: float, ly: float) -> void:
+	if px_per_frame * 10.0 < 3.0:
+		return
+	var dur := int(_row_offsets[ri]["dur"]) if ri < _row_offsets.size() else 0
+	var tf := 0
+	while tf <= dur:
+		var x := x0 + tf * px_per_frame
+		draw_line(Vector2(x, ly + 1), Vector2(x, ly + 5), Color(C_TRIG, 0.35), 1.0)
+		tf += 10
 
 ## 标签旗楔形图章（竖杆 10px+45°三角旗 7px+底横杠；drag=false=装饰位灰显）
 func _draw_pennant(p: Vector2, drag: bool) -> void:
@@ -615,7 +669,7 @@ func _gui_input(event: InputEvent) -> void:
 					_cc_sel_tick = int(ccr["tick"])
 					cclip_selected.emit(_cc_drag, _cc_drag_chara, _cc_drag_clip, _cc_sel_tick)
 					return
-			## 【m171】角色出场块命中（拖=出场/离场平移）
+			## 【m171】角色出场块命中（拖=出场/离场平移；【m173 作者令】点选=高亮）
 			for cb in _ch_bars:
 				if (cb["rect"] as Rect2).has_point(mb.position):
 					_ch_drag = int(cb["ri"])
@@ -625,6 +679,10 @@ func _gui_input(event: InputEvent) -> void:
 					_ch_drag_old = int(cb["enter"])
 					_ch_drag_old_exit = int(cb["exit"])
 					_ch_drag_new = _ch_drag_old
+					_ch_sel_ri = _ch_drag
+					_ch_sel_seg = _ch_drag_seg
+					_ch_sel_name = _ch_drag_name
+					chara_selected.emit(_ch_drag, _ch_drag_name, _ch_drag_seg)
 					return
 			## 【m154 A2】播放坞（顶部带）点击=锚点+播放头齐动
 			if mb.position.y <= 14.0 and absf(mb.position.x - _fx(playhead_frame)) <= 8.0:
