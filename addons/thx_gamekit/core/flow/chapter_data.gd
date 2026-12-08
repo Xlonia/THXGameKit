@@ -252,6 +252,16 @@ static func _bare_eq(text: String) -> int:
 		return i
 	return -1
 
+## 【m174 作者令·实例化】`名#2`=同名实例标（章内序——首现不带标，第二个 A=#2）。
+## 搭载片段/运动按实例标归属（删实例=其片段随删——不再"易手"给另一同名）。
+## base=实体名（宿主匹配），tag=带标全名（状态键/轨道行/归属键）。
+static func split_chara_tag(raw: String) -> Dictionary:
+	var t := raw.strip_edges()
+	var ci := t.find("#")
+	if ci < 0:
+		return {"base": t, "tag": t}
+	return {"base": t.substr(0, ci).strip_edges(), "tag": t}
+
 static func parse_char_entries(cell: String) -> Array:
 	var out: Array = []
 	for seg in cell.split(";", false):
@@ -261,14 +271,37 @@ static func parse_char_entries(cell: String) -> Array:
 		var parts := t.split(":")
 		if parts.size() < 3:
 			continue
+		var tg := split_chara_tag(parts[0])
 		var pos := Vector2(200, 200)
 		if parts.size() >= 4:
 			var xy := parts[3].split(",")
 			if xy.size() == 2:
 				pos = Vector2(float(xy[0]), float(xy[1]))
-		out.append({"name": parts[0].strip_edges(), "enter": int(parts[1]) if parts.size() > 1 else 0,
+		out.append({"name": tg["tag"], "base": tg["base"], "enter": int(parts[1]) if parts.size() > 1 else 0,
 			"exit": int(parts[2]) if parts.size() > 2 else -1, "pos": pos,
 			"move": parts[4].strip_edges() if parts.size() > 4 else "stay"})
+	return out
+
+## 【m174 作者令】入场片段单元=`名@tick[:长度];…`——长度=裁剪（事件帧锚定·
+## ≤终止符自然长；>0=不完整播放——内核 flow_until/入场调度/预览按此截断）
+static func parse_entrance(cell: String) -> Array:
+	var out: Array = []
+	for seg in cell.split(";", false):
+		var t := seg.strip_edges()
+		if t == "":
+			continue
+		var at := t.find("@")
+		var nm := t.substr(0, at).strip_edges() if at >= 0 else t
+		var tk := 0
+		var ln := -1
+		if at >= 0:
+			var tail := t.substr(at + 1).strip_edges()
+			var tp := tail.split(":")
+			tk = tp[0].strip_edges().to_int()
+			if tp.size() >= 2 and tp[1].strip_edges().is_valid_int():
+				ln = maxi(tp[1].strip_edges().to_int(), 1)
+		if nm != "":
+			out.append({"name": nm, "tick": maxi(tk, 0), "len": ln})
 	return out
 
 ## =============================================================

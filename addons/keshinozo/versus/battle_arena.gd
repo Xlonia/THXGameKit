@@ -1823,12 +1823,18 @@ func _chapter_entrance(mem: Dictionary) -> void:
 			"start_frame": time_frames, "tick": -1, "svg": {}, "r": 80.0, "spell": null,
 			"steps_tick": [], "until_frame": time_frames + 36000} ## 章节级长驻（10 分钟上限）
 		_spell_runs.append(run)
-		for cn in String(mem.get("entrance_clips", "")).split(";", false):
-			var cdx: ClipData = THXKit.resolve_clip(cn.strip_edges())
-			if cdx != null:
-				_sched_clip_entries(run, cdx)
-			else:
-				print("[章节] 片段未解析：", cn)
+		for en in ChapterData.parse_entrance(String(mem.get("entrance_clips", ""))):
+			var cdx: ClipData = THXKit.resolve_clip(str(en["name"]))
+			if cdx == null:
+				print("[章节] 片段未解析：", str(en["name"]))
+				continue
+			var nat: int = maxi(cdx.effective_length(), 1)
+			var cut: int = nat if int(en.get("len", -1)) <= 0 else mini(nat, int(en["len"])) ## 【m174】len 裁剪=不完整播放（len 后条目不发）
+			var sched: Array = run.get("clip_sched", [])
+			for e in cdx.flat_entries():
+				if int(e["tick"]) < cut:
+					sched.append({"frames": int(e["tick"]) * 6 + int(en["tick"]) * 6, "name": String(e["name"])})
+			run["clip_sched"] = sched
 
 func _ch_char_enter(ent_name: String, pos: Vector2) -> void:
 	for e in entities:

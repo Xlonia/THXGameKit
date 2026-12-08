@@ -196,20 +196,17 @@ func flow_until(mem: Dictionary) -> int:
 		return -1
 	var total_ticks := 0
 	var max_end_frame := 0
-	for raw_cn in String(mem.get("entrance_clips", "")).split(";", false):
-		var seg := raw_cn.strip_edges()
-		if seg == "":
-			continue
-		var at := seg.find("@")
-		var nm := seg.substr(0, at).strip_edges() if at >= 0 else seg
-		var start_f := seg.substr(at + 1).to_int() if at >= 0 else 0
+	for en in ChapterData.parse_entrance(String(mem.get("entrance_clips", ""))):
+		var nm := str(en["name"])
+		var start_f := int(en["tick"])
 		var cdx2: ClipData = THXKit.resolve_clip(nm)
 		if cdx2 != null:
 			var mx := cdx2.effective_length()
 			for k in cdx2.ticks.keys():
 				mx = maxi(mx, int(k) + 1)
-			total_ticks += maxi(1, mx)
-			max_end_frame = maxi(max_end_frame, start_f + maxi(1, mx) * 6 + 60)
+			var run_len := mx if int(en.get("len", -1)) <= 0 else mini(mx, int(en["len"])) ## 【m174】len 裁剪（不完整播放）
+			total_ticks += maxi(1, run_len)
+			max_end_frame = maxi(max_end_frame, start_f + maxi(1, run_len) * 6 + 60)
 	return frames + maxi(30 * 60, maxi(total_ticks * 6 + 60, max_end_frame))
 
 func begin(mem: Dictionary) -> void:
@@ -373,27 +370,38 @@ func chars_tick(mem: Dictionary) -> void:
 	var cs := ChapterData.parse_char_entries(str(mem.get("chars", "")))
 	for i in cs.size():
 		var ce: Dictionary = cs[i]
-		var key: String = ch_id + "|" + str(ce["name"]) + "|" + str(i) ## 【m173 作者实锤】同名多实例（道中杂兵）按条目实例分键——共键=重叠时出场/离场序列错乱（双离场/提前离场）
-		var st: Dictionary = chars_state.get(key, {"entered": false})
+		var key: String = ch_id + "|" + str(ce["name"]) + "|" + str(i) ## 【m174 实例化】键=章|实例标|条目序（tag——同名#2 各自归属）
+		var st: Dictionary = chars_state.get(key, {"entered": false, "base": str(ce["base"])})
 		if not bool(st["entered"]) and lt >= int(ce["enter"]):
-			char_entered.emit(str(ce["name"]), ce["pos"])
+			char_entered.emit(str(ce["base"]), ce["pos"]) ## 宿主按实体名匹配——发 base
 			st["entered"] = true
+			st["base"] = str(ce["base"])
 			chars_state[key] = st
 		elif bool(st["entered"]) and int(ce["exit"]) >= 0 and lt >= int(ce["exit"]):
 			st["entered"] = false
 			chars_state[key] = st
-			if not _ch_entered_any(ch_id, str(ce["name"])):
-				char_exited.emit(str(ce["name"])) ## 同名还有在场实例=不发离场（宿主单实体——最后离场者触发）
+			if not _ch_base_entered_any(ch_id, str(ce["base"])):
+				char_exited.emit(str(ce["base"])) ## 同 base 还有在场实例=不发离场（宿主单实体——最后离场者触发）
 	moves_tick(mem, lt, ch_id)
 	clips_tick(mem, lt, ch_id)
 	bg_tick(mem, lt, ch_id)
 
-## 【m173】同名任意实例在场判定（搭载片段门/运动编排门——实例分键后的名字级查询）
+## 【m173】实例标级在场判定（搭载片段门——chara_clips 的 chara=带标全名）
 func _ch_entered_any(ch_id: String, nm: String) -> bool:
 	var pre := ch_id + "|" + nm + "|"
 	for k2 in chars_state.keys():
 		if str(k2).begins_with(pre) and bool((chars_state[k2] as Dictionary).get("entered", false)):
 			return true
+	return false
+
+## 【m174】base 级在场判定（运动编排/离场去重——实体名级）
+func _ch_base_entered_any(ch_id: String, base: String) -> bool:
+	var pre := ch_id + "|"
+	for k2 in chars_state.keys():
+		if str(k2).begins_with(pre):
+			var st2: Dictionary = chars_state[k2]
+			if str(st2.get("base", "")) == base and bool(st2.get("entered", false)):
+				return true
 	return false
 
 ## 【m171 角色搭载片段】chara_clips="角色:片段@tick[:长度];…"——角色已出场门+
@@ -407,11 +415,12 @@ func clips_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
 		if bool(st["fired"]):
 			continue
 		if not _ch_entered_any(ch_id, str(cc["chara"])):
-			continue ## 未出场不搭载（出场条目为存在性——策划案"角色承接片段"；【m173】同名任意实例在场即可）
+			continue ## 未出场不搭载（【m174】chara=实例标全名——精确到同名实例）
 		if lt >= int(cc["tick"]):
 			st["fired"] = true
 			chars_state[key] = st
-			char_clip_due.emit(str(cc["chara"]), str(cc["clip"]), int(cc["tick"]), int(cc.get("len", -1)))
+			var ct := ChapterData.split_chara_tag(str(cc["chara"]))
+			char_clip_due.emit(str(ct["base"]), str(cc["clip"]), int(cc["tick"]), int(cc.get("len", -1))) ## 宿主按实体名锚（base）
 
 ## 【m171 背景换装点】background 多目="名@tick;…"——章内到点换装（上升沿；
 ## tick<=0 目=章首——advance 已发过，此处不重发）
@@ -469,11 +478,11 @@ func moves_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
 		return
 	var enter_pos := {}
 	for ce2 in ChapterData.parse_char_entries(str(mem.get("chars", ""))):
-		enter_pos[str(ce2["name"])] = ce2["pos"]
+		enter_pos[str(ce2["base"])] = ce2["pos"] ## 【m174】编排按实体名（base）——实例标不进编排键
 	## phy 函数形态（激活段=最新 tick<=lt 的条目；逐帧积分——优先于贝塞尔）
 	for nm2 in phys:
-		if not _ch_entered_any(ch_id, str(nm2)):
-			continue ## 【m173】实例分键后的名字级门
+		if not _ch_base_entered_any(ch_id, str(nm2)):
+			continue ## 【m174】base 级门（编排=实体名）
 		var plist: Array = phys[nm2]
 		plist.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
 		var active = null
@@ -499,8 +508,8 @@ func moves_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
 		_phy_state[stkey] = seg
 		char_driven.emit(str(nm2), seg["pos"])
 	for nm in kfs:
-		if not _ch_entered_any(ch_id, str(nm)):
-			continue ## 未出场不编排（【m173】实例分键后的名字级门）
+		if not _ch_base_entered_any(ch_id, str(nm)):
+			continue ## 未出场不编排（【m174】base 级门）
 		if phys.has(nm):
 			continue ## phy 段激活的字符由积分驱动（优先于贝塞尔）
 		var list: Array = kfs[nm]

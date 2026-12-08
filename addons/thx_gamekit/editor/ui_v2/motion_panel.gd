@@ -32,6 +32,15 @@ var _open_o: OptionButton = null ## 【m173】打开=池清单（三目录扫描
 var _ppf := 0.9 ## 轨道 px/帧
 var _tr_drag := -1 ## 拖动段 idx
 var _tr_drag_off := 0.0
+## —— 【m174】场地预览（运动轨参考播放）——
+var _pv: Control = null
+var _pv_btn: Button = null
+var _pv_playing := false
+var _pv_t := -1.0 ## 播放帧（-1=未开始）
+var _pv_pos := Vector2(200, 200)
+var _pv_alpha := 1.0
+var _pv_trail := PackedVector2Array()
+var _pv_seg_key := ""
 
 func _ready() -> void:
 	var v := VBoxContainer.new()
@@ -100,6 +109,29 @@ func _ready() -> void:
 	hint.add_theme_color_override("font_color", C_TEXT_DIM)
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tools.add_child(hint)
+	## 【m174 作者令】场地预览窗=运动轨参考（角色如在整个场地中那样运动——非时间轴
+	## 编辑面；▶=按轨播放：begin 绝对起点/继承·x/y/speed 积分·appear 渐显·轨迹线）
+	var pv_row := HBoxContainer.new()
+	pv_row.add_theme_constant_override("separation", 4)
+	v.add_child(pv_row)
+	_pv_btn = Button.new()
+	_pv_btn.text = "▶ 预览"
+	_pv_btn.focus_mode = Control.FOCUS_NONE
+	_pv_btn.tooltip_text = "按运动轨在场地中播放（静止段=原地·运动段=速度积分）"
+	_pv_btn.pressed.connect(_pv_toggle)
+	_pv_btn.custom_minimum_size = Vector2(64, 0)
+	pv_row.add_child(_pv_btn)
+	var pv_note := Label.new()
+	pv_note.text = "运动轨参考（关键帧在剪辑中已生效）"
+	pv_note.add_theme_font_size_override("font_size", 10)
+	pv_note.add_theme_color_override("font_color", C_TEXT_DIM)
+	pv_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pv_row.add_child(pv_note)
+	_pv = Control.new()
+	_pv.custom_minimum_size = Vector2(180, 180)
+	_pv.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_pv.draw.connect(_draw_preview)
+	v.add_child(_pv)
 	_sel_lbl = Label.new()
 	_sel_lbl.text = "（未选中段——点轨上运动块编辑其数据）"
 	_sel_lbl.add_theme_font_size_override("font_size", 11)
@@ -138,7 +170,8 @@ func set_chara(nm: String) -> void:
 	chara_name = nm
 	entries = _parse_track(str(CharaDB.get_by_name(nm).get("motion_track", "")))
 	sel_idx = -1
-	_sel_lbl.text = "（未选中段——点轨上运动块编辑其数据）"
+	if _sel_lbl != null:
+		_sel_lbl.text = "（未选中段——点轨上运动块编辑其数据）"
 	for k in _fields:
 		(_fields[k] as LineEdit).text = ""
 	queue_redraw()
@@ -146,7 +179,7 @@ func set_chara(nm: String) -> void:
 	if _track != null:
 		_track.queue_redraw()
 
-## 【m173 作者令】打开=池清单刷新（kit 数据池→content 项目池→thx_export——同素材库扫描序）
+## 【m173 作者令】打开=池清单刷新（【m174】content 池走 ContentFS.list_dir 双环境）
 func _refresh_open_list() -> void:
 	if _open_o == null:
 		return
@@ -154,8 +187,13 @@ func _refresh_open_list() -> void:
 	_open_o.add_item("打开…")
 	_open_o.set_item_metadata(0, "")
 	var seen := {}
+	for f10 in ContentFS.list_dir(POOL_REL):
+		var bn := str(f10).get_basename()
+		if str(f10).to_lower().ends_with(".thx") and bn != "" and not seen.has(bn):
+			seen[bn] = true
+			_open_o.add_item(bn)
+			_open_o.set_item_metadata(_open_o.item_count - 1, bn)
 	for pth in [THXKit.kpath("res://addons/thx_gamekit/data/chara/motion"),
-			ProjectSettings.globalize_path(ContentFS.content_root().path_join("gameAssetBase/chara/motion")),
 			ProjectSettings.globalize_path("thx_export")]:
 		var da := DirAccess.open(pth)
 		if da == null:
@@ -189,15 +227,10 @@ func _new_motion(nm: String) -> void:
 	var md_cls: GDScript = load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd"))
 	var md: Variant = md_cls.new()
 	md.name = nm
-	var writep := ProjectSettings.globalize_path(ContentFS.content_root().path_join("gameAssetBase/chara/motion").path_join(nm + ".thx"))
-	DirAccess.make_dir_recursive_absolute(writep.get_base_dir())
-	var f := FileAccess.open(writep, FileAccess.WRITE)
-	if f == null:
+	if not ContentFS.write_text(POOL_REL.path_join(nm + ".thx"), md.to_thx()):
 		if on_status.is_valid():
-			on_status.call("运动文件建档失败：%s（%d）" % [writep, FileAccess.get_open_error()])
+			on_status.call("运动建档失败（content 不可写？）：%s" % nm)
 		return
-	f.store_string(md.to_thx())
-	f.close()
 	_refresh_open_list()
 	var tk := (int(entries[entries.size() - 1]["tick"]) + 100) if not entries.is_empty() else 0
 	entries.append({"name": nm, "tick": tk})
@@ -207,7 +240,8 @@ func _new_motion(nm: String) -> void:
 			sel_idx = i
 	_save_track()
 	_select_seg(sel_idx)
-	_track.queue_redraw()
+	if _track != null:
+		_track.queue_redraw()
 	if on_status.is_valid():
 		on_status.call("已新建运动 %s（chara/motion/<名>.thx·挂轨 @%d）" % [nm, tk])
 
@@ -227,7 +261,8 @@ func _open_motion(nm: String) -> void:
 			sel_idx = i
 	_save_track()
 	_select_seg(sel_idx)
-	_track.queue_redraw()
+	if _track != null:
+		_track.queue_redraw()
 	if on_status.is_valid():
 		on_status.call("已打开运动 %s（挂轨 @%d——拖块调时点）" % [nm, tk])
 
@@ -271,11 +306,13 @@ func _del_sel() -> void:
 	var nm: String = str(entries[sel_idx]["name"])
 	entries.remove_at(sel_idx)
 	sel_idx = -1
-	_sel_lbl.text = "（未选中段）"
+	if _sel_lbl != null:
+		_sel_lbl.text = "（未选中段）"
 	for k in _fields:
 		(_fields[k] as LineEdit).text = ""
 	_save_track()
-	_track.queue_redraw()
+	if _track != null:
+		_track.queue_redraw()
 	if on_status.is_valid():
 		on_status.call("已删运动段 %s（该时段回归「静止」）" % nm)
 
@@ -360,6 +397,9 @@ func _snap10(t: int) -> int:
 	return int(round(float(t) / 10.0)) * 10
 
 func _select_seg(i: int) -> void:
+	if _sel_lbl == null:
+		sel_idx = i ## 裸实例（headless 探针）——只定索引不动 UI
+		return
 	sel_idx = i
 	var nm: String = str(entries[i]["name"])
 	var md: Variant = _load_motion(nm)
@@ -394,25 +434,33 @@ func _drop_data(pos: Vector2, data: Variant) -> void:
 	if on_status.is_valid():
 		on_status.call("已挂运动段 %s@%d（角色 %s——空缺时段=静止）" % [nm, tk, chara_name])
 
-## —— 运动文件（池目录查找→不存在=""；字段保存=建档/写回。读序=kit 数据池→
-## content 项目数据池→thx_export 导出位；写=已有原位·新建落 gameAssetBase 池）——
+## —— 运动文件（【m174 作者实锤"没法正确保存"】IO 全走 ContentFS——此前
+## globalize_path 相对路径在双环境不可靠；读序=content 项目池（ContentFS 铺底）
+## →kit 数据池→thx_export；写=ContentFS 项目池（同名遮蔽 kit 池——m159 语义））——
+const POOL_REL := "gameAssetBase/chara/motion"
+
 func _motion_path(nm: String) -> String:
-	var cands := [
-		THXKit.kpath("res://addons/thx_gamekit/data/chara/motion").path_join(nm + ".thx"),
-		ProjectSettings.globalize_path(ContentFS.content_root().path_join("gameAssetBase/chara/motion").path_join(nm + ".thx")),
-		ProjectSettings.globalize_path("thx_export").path_join(nm + ".thx"),
-	]
-	for p in cands:
-		if FileAccess.file_exists(p):
-			return p
+	var rp := ContentFS.rpath(POOL_REL.path_join(nm + ".thx"))
+	if rp != "" and FileAccess.file_exists(rp):
+		return rp
+	var kp := THXKit.kpath("res://addons/thx_gamekit/data/chara/motion").path_join(nm + ".thx")
+	if FileAccess.file_exists(kp):
+		return kp
+	var xp := ProjectSettings.globalize_path("thx_export").path_join(nm + ".thx")
+	if FileAccess.file_exists(xp):
+		return xp
 	return ""
 
 func _load_motion(nm: String) -> Variant:
+	var rp := ContentFS.rpath(POOL_REL.path_join(nm + ".thx"))
+	if rp != "" and FileAccess.file_exists(rp):
+		var md = (load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd")) as GDScript).parse_thx(FileAccess.get_file_as_string(rp))
+		if md != null:
+			return md
 	var p := _motion_path(nm)
 	if p == "" or not FileAccess.file_exists(p):
 		return null
-	var md = (load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd")) as GDScript).parse_thx(FileAccess.get_file_as_string(p))
-	return md
+	return (load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd")) as GDScript).parse_thx(FileAccess.get_file_as_string(p))
 
 func _save_motion() -> void:
 	if sel_idx < 0 or sel_idx >= entries.size():
@@ -425,18 +473,116 @@ func _save_motion() -> void:
 		md.name = nm
 	for fd in FIELDS:
 		md.set(fd[0], (_fields[fd[0]] as LineEdit).text.strip_edges())
-	## 写路径：gameAssetBase 池优先（已有文件=原位写回；新建=项目数据池）
-	var writep := _motion_path(nm)
-	if writep == "":
-		writep = ProjectSettings.globalize_path(ContentFS.content_root().path_join("gameAssetBase/chara/motion").path_join(nm + ".thx"))
-		DirAccess.make_dir_recursive_absolute(writep.get_base_dir())
-	var f := FileAccess.open(writep, FileAccess.WRITE)
-	if f == null:
+	if not ContentFS.write_text(POOL_REL.path_join(nm + ".thx"), md.to_thx()):
 		if on_status.is_valid():
-			on_status.call("运动文件写盘失败：%s（%d）" % [writep, FileAccess.get_open_error()])
+			on_status.call("运动 %s 写盘失败（content 不可写？）——工作集保留" % nm)
 		return
-	f.store_string(md.to_thx())
-	f.close()
-	_sel_lbl.text = "选中：%s（已保存 %s）" % [nm, writep.get_file()]
+	_sel_lbl.text = "选中：%s（已保存 %s.thx——素材库「角色运动」可见）" % [nm, nm]
 	if on_status.is_valid():
-		on_status.call("运动 %s 已保存（%s）" % [nm, writep.get_file()])
+		on_status.call("运动 %s 已保存至 %s（素材库「角色运动」刷新可见）" % [nm, POOL_REL])
+
+## —— 【m174 作者令】场地预览（运动轨参考播放——角色如在整个场地中那样运动）——
+func _process(_delta: float) -> void:
+	if not _pv_playing:
+		return
+	_pv_t += 1.0 ## 帧步进（60fps 预览）
+	_pv_step()
+	if _pv != null:
+		_pv.queue_redraw()
+
+func _pv_toggle() -> void:
+	_pv_playing = not _pv_playing
+	if _pv_playing and _pv_t < 0.0:
+		_pv_t = 0.0
+		_pv_pos = Vector2(200, 200)
+		_pv_alpha = 1.0
+		_pv_trail = PackedVector2Array()
+		_pv_seg_key = ""
+	if _pv_btn != null:
+		_pv_btn.text = "⏹ 停" if _pv_playing else "▶ 预览"
+
+func _pv_num(s: String, t_f: float, dflt: float) -> float:
+	## 弹幕参数与运算（数值直读/表达式 t=段内帧）
+	var ss := s.strip_edges()
+	if ss == "":
+		return dflt
+	if ss.is_valid_float():
+		return ss.to_float()
+	var ex := DanmakuExpr.new()
+	if ex.compile(ss, PackedStringArray(["t"])):
+		return ex.execute_dict({"t": t_f}, dflt)
+	return dflt
+
+func _pv_step() -> void:
+	var seg_i := -1
+	for i in entries.size():
+		if float(entries[i]["tick"]) <= _pv_t:
+			seg_i = i
+	if seg_i < 0:
+		return ## 静止段（轨首空缺）
+	var e: Dictionary = entries[seg_i]
+	var key := str(e["name"]) + "@" + str(e["tick"])
+	if key != _pv_seg_key:
+		_pv_seg_key = key
+		var md0: Variant = _load_motion(str(e["name"]))
+		if md0 != null:
+			var bx := str(md0.get("begin_x"))
+			var by := str(md0.get("begin_y"))
+			if bx.strip_edges() != "" and by.strip_edges() != "":
+				_pv_pos = Vector2(_pv_num(bx, 0.0, 200.0), _pv_num(by, 0.0, 200.0)) ## 绝对起点（留空=继承）
+	var md: Variant = _load_motion(str(e["name"]))
+	var vx := 0.0
+	var vy := 0.0
+	var spd := 1.0
+	if md != null:
+		var seg_f := _pv_t - float(e["tick"])
+		vx = _pv_num(str(md.get("x")), seg_f, 0.0)
+		vy = _pv_num(str(md.get("y")), seg_f, 0.0)
+		spd = _pv_num(str(md.get("speed")), seg_f, 1.0)
+		var ap := str(md.get("appear")).strip_edges()
+		if ap != "" and ap.is_valid_float() and ap.to_float() > 0.0:
+			_pv_alpha = clampf(seg_f / ap.to_float(), 0.0, 1.0) ## 渐显
+		else:
+			_pv_alpha = 1.0
+	_pv_pos += Vector2(vx, vy) * spd
+	_pv_pos = _pv_pos.clamp(Vector2.ZERO, Vector2(400, 400))
+	_pv_trail.append(_pv_pos)
+	if _pv_trail.size() > 240:
+		_pv_trail.remove_at(0)
+	var end_f: float = (float(entries[entries.size() - 1]["tick"]) + 300.0) if not entries.is_empty() else 600.0
+	if _pv_t >= end_f:
+		_pv_t = 0.0
+		_pv_seg_key = ""
+		_pv_trail = PackedVector2Array()
+		_pv_pos = Vector2(200, 200)
+
+func _draw_preview() -> void:
+	if _pv == null:
+		return
+	var sc: float = _pv.size.x / 400.0
+	_pv.draw_rect(Rect2(Vector2.ZERO, _pv.size), C_CANVAS)
+	for gi in 5:
+		var g := (400.0 / 4.0) * gi * sc
+		_pv.draw_line(Vector2(g, 0), Vector2(g, _pv.size.y), C_BORDER, 1.0)
+		_pv.draw_line(Vector2(0, g), Vector2(_pv.size.x, g), C_BORDER, 1.0)
+	_pv.draw_rect(Rect2(Vector2.ZERO, Vector2(400, 400) * sc), C_BORDER, false, 1.0)
+	if _pv_alpha <= 0.01:
+		return
+	## 轨迹（渐隐尾）
+	for i in _pv_trail.size():
+		var a := float(i) / float(maxi(_pv_trail.size(), 1)) * 0.5
+		_pv.draw_rect(Rect2(_pv_trail[i] * sc - Vector2(1, 1), Vector2(2, 2)), Color(C_SEG_TXT, a))
+	## 角色剪影（CharaTex 首帧/占位圆——同 firemap）
+	var ct: Dictionary = CharaTex.get_chara(chara_name, str(CharaDB.get_by_name(chara_name).get("NameZH", "")))
+	var p := _pv_pos * sc
+	if not ct.is_empty() and ct.get("tex") != null:
+		var tex: Texture2D = ct["tex"]
+		var fh: float = ct["fh"]
+		var h: float = minf(48.0, fh * sc)
+		var w2: float = h * float(ct["fw"]) / maxf(fh, 1.0)
+		_pv.draw_texture_rect_region(tex, Rect2(p - Vector2(w2, h) / 2.0, Vector2(w2, h)), CharaTex.frame_region(ct, 0),
+			Color(1, 1, 1, _pv_alpha))
+	else:
+		_pv.draw_circle(p, 8.0 * sc, Color(0.55, 0.55, 0.62, _pv_alpha * 0.8))
+	_pv.draw_string(ThemeDB.fallback_font, Vector2(4, 12), "%d帧" % int(maxf(_pv_t, 0.0)),
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_TEXT_DIM)

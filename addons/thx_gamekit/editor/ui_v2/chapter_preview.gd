@@ -263,19 +263,17 @@ func _load_chapter_schedule(ch: Dictionary, anchor_f: int) -> void:
 		_cap_lbl.text = "章节运行预览（A7 v2.2）—— %s（%s）" % [_active_ch_id, str(ch.get("name", ""))]
 	var max_end := 1200
 	var ev_resolver := Callable(self, "_resolve_event")
-	for seg in str(ch.get("entrance_clips", "")).split(";", false):
-		var s := seg.strip_edges()
-		if s == "":
-			continue
-		var at := s.find("@")
-		var nm := s.substr(0, at).strip_edges() if at >= 0 else s
-		var tk: int = s.substr(at + 1).to_int() if at >= 0 else 0
+	for en in ChapterData.parse_entrance(str(ch.get("entrance_clips", ""))):
+		var nm := str(en["name"])
+		var tk: int = int(en["tick"])
 		var cd: ClipData = _resolve_clip(nm)
 		var snap_d: Dictionary = {}
 		var exp_f := 0
 		if cd != null:
 			snap_d = cd.ensure_snap(ev_resolver)
 			exp_f = int(snap_d.get("expire_frame", 0))
+			if int(en.get("len", -1)) > 0:
+				exp_f = mini(exp_f, int(en["len"]) * 6) ## 【m174】len 裁剪=不完整播放（预览同宿主截断）
 		else:
 			if not _missing_clips.has(nm):
 				_missing_clips.append(nm)

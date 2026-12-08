@@ -974,6 +974,8 @@ func _build_timeline_panel() -> Control:
 		_tl_canvas.chara_moved.connect(_tl_on_chara_moved) ## 【m171 轨道树】角色出场块平移
 	if not _tl_canvas.chara_selected.is_connected(_tl_on_chara_selected):
 		_tl_canvas.chara_selected.connect(_tl_on_chara_selected) ## 【m173 作者令】角色块点选
+	if not _tl_canvas.entrance_len_written.is_connected(_tl_on_entrance_len):
+		_tl_canvas.entrance_len_written.connect(_tl_on_entrance_len) ## 【m174】入场片段裁剪写回
 	if not _tl_canvas.cclip_moved.is_connected(_tl_on_cclip_moved):
 		_tl_canvas.cclip_moved.connect(_tl_on_cclip_moved) ## 【m171】角色片段子轨拖 tick
 	if not _tl_canvas.cclip_moved_cross.is_connected(_tl_on_cclip_moved_cross):
@@ -1002,7 +1004,8 @@ func _clip_lengths_map() -> Dictionary:
 			out[str(k)] = THXKit.clips[k].effective_length()
 	return out
 
-## 【m146 片段拖动落地】写回 _ch_rows 的 entrance_clips@tick（刚需=锚定起止时间）
+## 【m146 片段拖动落地】写回 _ch_rows 的 entrance_clips@tick（刚需=锚定起止时间；
+## 【m174】len 段 `:n` 保留——拖动不丢裁剪）
 func _tl_on_clip_moved(chapter_idx: int, clip_name: String, old_tick: int, new_tick: int) -> void:
 	if chapter_idx < 0 or chapter_idx >= _ch_rows.size():
 		return
@@ -1012,13 +1015,36 @@ func _tl_on_clip_moved(chapter_idx: int, clip_name: String, old_tick: int, new_t
 		var seg := parts[i].strip_edges()
 		var at := seg.find("@")
 		var nm := seg.substr(0, at) if at >= 0 else seg
-		if nm == clip_name and ((at >= 0 and seg.substr(at + 1).to_int() == old_tick) or at < 0):
-			parts[i] = "%s@%d" % [nm, new_tick]
+		if nm == clip_name and ((at >= 0 and seg.substr(at + 1).split(":")[0].to_int() == old_tick) or at < 0):
+			var keep_len := ""
+			if at >= 0 and seg.substr(at + 1).contains(":"):
+				keep_len = ":" + seg.substr(at + 1).split(":")[1]
+			parts[i] = "%s@%d%s" % [nm, new_tick, keep_len]
 			_ch_rows[chapter_idx]["entrance_clips"] = ";".join(parts)
 			_tl_canvas.clip_lengths = _clip_lengths_map()
 			_tl_canvas.set_rows(_ch_rows)
 			_set_status("片段 %s 已锚定至 tick %d（章节页「保存」后落盘）" % [clip_name, new_tick])
 			return
+
+func _tl_on_entrance_len(ri: int, clip_name: String, tick: int, len_ticks: int) -> void:
+	## 【m174 作者令】入场片段右缘拖裁（len≤终止符——内核/宿主/预览按裁剪播放）
+	if ri < 0 or ri >= _ch_rows.size():
+		return
+	var entries := ChapterData.parse_entrance(String(_ch_rows[ri].get("entrance_clips", "")))
+	var changed := false
+	for e in entries:
+		if str(e["name"]) == clip_name and int(e["tick"]) == tick:
+			e["len"] = clampi(len_ticks, 1, maxi(int(_clip_lengths_map().get(clip_name, 16)), 1))
+			changed = true
+	if not changed:
+		return
+	var parts: PackedStringArray = []
+	for e in entries:
+		parts.append("%s@%d%s" % [str(e["name"]), int(e["tick"]), ":%d" % int(e["len"]) if int(e.get("len", -1)) > 0 else ""])
+	_ch_rows[ri]["entrance_clips"] = ";".join(parts)
+	_tl_canvas.clip_lengths = _clip_lengths_map()
+	_tl_canvas.set_rows(_ch_rows)
+	_set_status("片段 %s@%d 已裁剪至 %dtick（≤终止符·不完整播放——章节页「保存」后落盘）" % [clip_name, tick, clampi(len_ticks, 1, 9999)])
 
 func _tl_on_clip_dropped(ri: int, clip_name: String, tick_rel: int) -> void:
 	## 【m151 #6】素材库片段拖入时间轴=落成该章节 entrance_clips@tick_rel（刚需锚定）
@@ -1035,17 +1061,24 @@ func _tl_on_clip_dropped(ri: int, clip_name: String, tick_rel: int) -> void:
 func _tl_on_chara_dropped(ri: int, chara_name: String, tick: int) -> void:
 	## 【m169 作者纠正】角色素材拖入时间轴=该章 chars 出场条目（角色本身作为剪辑
 	## 内容进入剪辑，然后角色再搭载片段——出场=落点 tick·不离场·位=场地中心）
+	## 【m174 作者令·实例化】同章已有同名=自动标实例 #2/#3…（轨道行 ABCA 不合并）
 	if ri < 0 or ri >= _ch_rows.size():
 		return
 	if chara_name == "":
 		return
 	var cur := String(_ch_rows[ri].get("chars", ""))
-	var entry := "%s:%d:-1:200,200:stay" % [chara_name, maxi(tick, 0)]
+	var n_same := 0
+	for seg in cur.split(";", false):
+		var tg := ChapterData.split_chara_tag(seg.split(":")[0])
+		if str(tg["base"]) == chara_name:
+			n_same += 1
+	var tag_name := chara_name if n_same == 0 else "%s#%d" % [chara_name, n_same + 1]
+	var entry := "%s:%d:-1:200,200:stay" % [tag_name, maxi(tick, 0)]
 	_ch_rows[ri]["chars"] = (cur + ";" if cur != "" else "") + entry
 	_tl_canvas.set_rows(_ch_rows)
 	if _chain_cv != null:
 		_chain_cv.set_rows(_ch_rows)
-	_set_status("已落角色出场 %s@%d（章节 %s·chars 条目——位/离场在章节属性页细调）" % [chara_name, maxi(tick, 0), _ch_rows[ri].get("id", "")])
+	_set_status("已落角色出场 %s@%d（章节 %s·实例行——位/离场在章节属性页细调）" % [tag_name, maxi(tick, 0), _ch_rows[ri].get("id", "")])
 
 func _chap_drop_clip(payload: Dictionary) -> void:
 	## 【m151 #6】章节检查器片段落点区：追加 名@0（位置去时间轴拖）
@@ -1242,7 +1275,8 @@ func _tl_toggle_snap() -> void:
 func _tl_del_sel_clip() -> void:
 	if _tl_canvas == null:
 		return
-	## 【m173 作者令】角色出场条目点选优先（三套点选态——最近点选者生效）
+	## 【m173 作者令】角色出场条目点选优先（三套点选态——最近点选者生效；
+	## 【m174 实例化】删实例=其搭载片段随删——不再"易手"给另一同名实例）
 	if _tl_canvas._ch_sel_ri >= 0 and _tl_canvas._ch_sel_ri < _ch_rows.size():
 		var ri_b: int = _tl_canvas._ch_sel_ri
 		var seg_b: int = _tl_canvas._ch_sel_seg
@@ -1251,13 +1285,23 @@ func _tl_del_sel_clip() -> void:
 		if seg_b >= 0 and seg_b < parts_b.size():
 			parts_b.remove_at(seg_b)
 			_ch_rows[ri_b]["chars"] = ";".join(parts_b)
+			var cc_b := ChapterData.parse_chara_clips(String(_ch_rows[ri_b].get("chara_clips", "")))
+			var kept_b: Array = []
+			var n_orphan := 0
+			for e in cc_b:
+				if str(e["chara"]) == nm_b:
+					n_orphan += 1
+					continue ## 实例的搭载片段随删
+				kept_b.append(e)
+			if n_orphan > 0:
+				_ch_rows[ri_b]["chara_clips"] = _cc_cell(kept_b)
 			_tl_canvas._ch_sel_ri = -1
 			_tl_canvas._ch_sel_seg = -1
 			_tl_canvas._ch_sel_name = ""
 			if _chain_cv != null:
 				_chain_cv.set_rows(_ch_rows)
 			_tl_canvas.set_rows(_ch_rows)
-			_set_status("已删角色出场条目 %s#%d（章节页「保存」后落盘）" % [nm_b, seg_b + 1])
+			_set_status("已删角色出场条目 %s（含 %d 个搭载片段随删——章节页「保存」后落盘）" % [nm_b, n_orphan])
 		else:
 			_set_status("出场条目未找到（数据已变？）")
 		return
