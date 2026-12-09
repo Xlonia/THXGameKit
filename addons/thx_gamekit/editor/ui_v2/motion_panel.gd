@@ -18,8 +18,8 @@ const C_ACCENT := Color("b50321")
 const C_SEG := Color("2a4a5a")      ## 运动段=青灰底
 const C_SEG_TXT := Color("bcd8e8")
 const C_STILL := Color("232630")    ## 静止=暗灰
-const FIELDS := [["begin_x", "起点X(空=继承)"], ["begin_y", "起点Y(空=继承)"], ["vanish", "渐隐(上动作)"],
-	["appear", "渐显(本片段)"], ["x", "X速度"], ["y", "Y速度"], ["speed", "速度倍乘"]]
+const FIELDS := [["begin_x", "起点X(空=继承·场地px)"], ["begin_y", "起点Y(空=继承·场地px)"], ["vanish", "渐隐帧数(上动作)"],
+	["appear", "渐显帧数(本片段)"], ["x", "X速度(px/帧)"], ["y", "Y速度(px/帧)"], ["speed", "速度倍乘"]]
 
 var chara_name := ""
 var entries: Array = [] ## [{name, tick}]（track 单轨——tick 升序渲染，后到覆盖先到）
@@ -322,6 +322,7 @@ func _draw_track() -> void:
 	if _track == null:
 		return
 	var w: float = maxf(_track.size.x, _track_w_frames() * _ppf) ## 轨道向右无限（超出控件=横向滚动看）
+	_track.set_deferred("custom_minimum_size", Vector2(w, 46)) ## 【m176 B4 M-05】横向滚动范围=内容宽（deferred 防绘制期改布局）
 	_track.draw_rect(Rect2(Vector2.ZERO, Vector2(w, _track.size.y)), C_CANVAS)
 	## 刻度（每 100 事件帧=10 秒）
 	var f := 0
@@ -487,10 +488,10 @@ func _save_motion() -> void:
 		on_status.call("运动 %s 已保存至 %s（素材库「角色运动」刷新可见）" % [nm, POOL_REL])
 
 ## —— 【m175】运动预览（主画布播放——积分仍在面板·帧回调 on_playhead 桥 firemap）——
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not _pv_playing:
 		return
-	_pv_t += 1.0
+	_pv_t += delta * 60.0 ## 【m176 B4 M-01】按真实时间折算 60fps 帧（不随渲染帧率漂移——审计 C3）
 	_pv_step()
 	if _track != null:
 		_track.queue_redraw() ## 轨上播放头随动
@@ -546,11 +547,18 @@ func _pv_step() -> void:
 		spd = _pv_num(str(md.get("speed")), seg_f, 1.0)
 		var ap := str(md.get("appear")).strip_edges()
 		if ap != "" and ap.is_valid_float() and ap.to_float() > 0.0:
-			_pv_alpha = clampf(seg_f / ap.to_float(), 0.0, 1.0)
+			_pv_alpha = clampf(seg_f / ap.to_float(), 0.0, 1.0) ## appear=渐显帧数（单位=帧）
 		else:
 			_pv_alpha = 1.0
+		## 【m176 B4 M-04】vanish=段尾渐隐帧数（下一 tick 前线性淡出——上动作渐隐）
+		var vh := str(md.get("vanish")).strip_edges()
+		var next_t: float = float(entries[seg_i + 1]["tick"]) if seg_i + 1 < entries.size() else -1.0
+		if vh != "" and vh.is_valid_float() and vh.to_float() > 0.0 and next_t > 0.0:
+			var remain: float = next_t - _pv_t
+			if remain < vh.to_float():
+				_pv_alpha *= clampf(remain / vh.to_float(), 0.0, 1.0)
 	_pv_pos += Vector2(vx, vy) * spd
-	_pv_pos = _pv_pos.clamp(Vector2.ZERO, Vector2(400, 400))
+	## 【m176 B4 M-03】不 clamp（出屏/场外可见——与宿主 _ch_char_drive 边界一致）
 	var end_f: float = (float(entries[entries.size() - 1]["tick"]) + 300.0) if not entries.is_empty() else 600.0
 	if _pv_t >= end_f:
 		_pv_t = 0.0
