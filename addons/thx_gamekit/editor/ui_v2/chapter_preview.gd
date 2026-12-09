@@ -255,14 +255,16 @@ func _chara_origin(cn: String) -> Vector2:
 	return _current_fire_origin()
 
 ## 装载当前章 entrance_clips → 调度表（附快照缓存 + 全过期裁剪 + 锚点进行中还原）
-func _load_chapter_schedule(ch: Dictionary, anchor_f: int) -> void:
-	_sched.clear()
-	_active_snaps.clear()
+func _load_chapter_schedule(ch: Dictionary, anchor_f: int, merge := false) -> void:
+	if not merge: ## 【m176 B3 P-02】fix 并列=追加不清（在飞弹幕亦保留——P-09）
+		_sched.clear()
+		_active_snaps.clear()
+		_chars.clear()
 	_missing_clips.clear()
 	_pruned_count = 0
 	lt = anchor_f
 	_active_ch_id = str(ch.get("id", "?"))
-	if _cap_lbl != null:
+	if _cap_lbl != null and not merge:
 		_cap_lbl.text = "章节运行预览（A7 v2.2）—— %s（%s）" % [_active_ch_id, str(ch.get("name", ""))]
 	var max_end := 1200
 	var ev_resolver := Callable(self, "_resolve_event")
@@ -529,14 +531,34 @@ func _on_flow_entrance(_mem: Dictionary) -> void:
 	## 首次启动的调度已在 restart_from 中带 start_tick 完成；后续流转切章在 _on_ch_started 重调度
 	pass
 
+var _active_order := "" ## 【m176 B3】当前顺序块（fix 并列组=同 order——调度合并不互覆）
+var _last_started_key := "" ## 同一成员再次 started=循环重进（重置语义）
+
 func _on_ch_started(mem: Dictionary) -> void:
+	## 【m176 B3 预览=消费者】修 P-02/P-08/P-09：
+	## · fix 并列组（同 order 不同 id）=**合并调度**（此前逐成员重载=最后成员胜·前面弹幕消失）
+	## · 同成员再次 started=循环重进=**重置**（从头再来）
+	## · 重置不再清 _active_snaps（在飞弹幕保留——与宿主章末语义一致）
+	if not _initialized_flow:
+		return
 	var nid := str(mem.get("id", "?"))
-	if _initialized_flow and nid != _active_ch_id:
-		## 章节真实流转进入下一章：自动重置章内局部帧并加载新章调度
+	var nord := str(mem.get("order", ""))
+	var key := nord + "|" + nid
+	var reset := false
+	var merge := false
+	if key == _last_started_key:
+		reset = true ## 循环重进
+	elif _active_order == "" or nord != _active_order:
+		reset = true ## 新顺序块
+	else:
+		merge = true ## 同块异 id=fix 并列兄弟
+	_last_started_key = key
+	_active_order = nord
+	if reset:
 		_chars.clear()
 		_thr_fired.clear()
-		_load_chapter_schedule(mem, 0)
-		_show_toast("流转进入章：%s" % nid)
+	_load_chapter_schedule(mem, 0, merge)
+	_show_toast(("并列并入章：%s" % nid) if merge else ("流转进入章：%s" % nid))
 
 func _on_ch_ended(mem: Dictionary) -> void:
 	_log_op("chapter_ended", str(mem.get("id", "")), "flow")
