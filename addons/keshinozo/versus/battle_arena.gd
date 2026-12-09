@@ -1850,22 +1850,26 @@ func _chapter_entrance(mem: Dictionary) -> void:
 	run["until_frame"] = time_frames + maxi(600, max_end) ## 有界（B1·不再 10 分钟长驻）
 
 func _ch_char_enter(ent_name: String, pos: Vector2) -> void:
+	var tg: Dictionary = ChapterData.split_chara_tag(ent_name) ## 【m176 B2】实例标→base（宿主单实体锚）
+	var base_nm: String = str(tg["base"])
 	for e in entities:
-		if e is BattleEntity and e.chara_name() == ent_name:
+		if e is BattleEntity and e.chara_name() == base_nm:
 			if e.dead:
 				e.dead = false
 				e.hp = [10, 20, 10] if e.kind == BattleEntity.Kind.PLAYER else [3, 5, 3]
 				e.ap = e._initial_ap()
 			e.position = pos.clamp(Vector2.ZERO, Vector2(400, 400))
-			print("[章节] 角色出场：%s @ %s" % [ent_name, str(pos)])
+			print("[章节] 角色出场：%s @ %s" % [base_nm, str(pos)])
 			return
-	print("[章节] 角色出场：%s 不在阵容（跳过）" % ent_name)
+	print("[章节] 角色出场：%s 不在阵容（跳过）" % base_nm)
 
 func _ch_char_exit(ent_name: String) -> void:
+	var tg2: Dictionary = ChapterData.split_chara_tag(ent_name) ## 【m176 B2】剥标
+	var base_nm2: String = str(tg2["base"])
 	for e in entities:
-		if e is BattleEntity and e.chara_name() == ent_name:
+		if e is BattleEntity and e.chara_name() == base_nm2:
 			e.dead = true
-			print("[章节] 角色离场：%s" % ent_name)
+			print("[章节] 角色离场：%s" % base_nm2)
 			return
 
 func _ch_char_drive(ent_name: String, pos: Vector2) -> void:
@@ -1882,11 +1886,13 @@ func _ch_char_drive(ent_name: String, pos: Vector2) -> void:
 ## len>0=按指定长度截断（until_frame 提前——停后续发射，弹幕不截断——草案 4）
 ## =============================================================
 func _ch_char_clip_due(ent_name: String, clip_name: String, _tick: int, len_ticks: int) -> void:
+	var tg3: Dictionary = ChapterData.split_chara_tag(ent_name) ## 【m176 B2】剥标
+	var base_nm3: String = str(tg3["base"])
 	for e in entities:
-		if e is BattleEntity and (e as BattleEntity).chara_name() == ent_name and not (e as BattleEntity).dead:
+		if e is BattleEntity and (e as BattleEntity).chara_name() == base_nm3 and not (e as BattleEntity).dead:
 			_ch_start_char_clip(e as BattleEntity, clip_name, len_ticks)
 			return
-	print("[章节] 角色片段无载体：%s（%s 不在场）" % [clip_name, ent_name])
+	print("[章节] 角色片段无载体：%s（%s 不在场）" % [clip_name, base_nm3])
 
 func _ch_start_char_clip(ent: BattleEntity, clip_name: String, len_ticks: int) -> void:
 	var cdx: ClipData = THXKit.resolve_clip(clip_name)

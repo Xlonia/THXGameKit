@@ -1089,18 +1089,25 @@ func _tl_on_chara_dropped(ri: int, chara_name: String, tick: int) -> void:
 	if chara_name == "":
 		return
 	var cur := String(_ch_rows[ri].get("chars", ""))
-	var n_same := 0
+	var max_no := 1 ## 【m176 B2 T-17】编号=现有最大标+1（删中间不重复）
 	for seg in cur.split(";", false):
 		var tg := ChapterData.split_chara_tag(seg.split(":")[0])
-		if str(tg["base"]) == chara_name:
-			n_same += 1
-	var tag_name := chara_name if n_same == 0 else "%s#%d" % [chara_name, n_same + 1]
+		if str(tg["base"]) == chara_name and str(tg["tag"]) != chara_name:
+			max_no = maxi(max_no, int(str(tg["tag"]).trim_prefix(chara_name + "#")) if str(tg["tag"]).is_valid_int() == false and str(tg["tag"]).contains("#") else 1)
+	var tag_name := chara_name if max_no == 1 and not _has_untagged(cur, chara_name) else "%s#%d" % [chara_name, max_no + 1]
 	var entry := "%s:%d:-1:200,200:stay" % [tag_name, maxi(tick, 0)]
 	_ch_rows[ri]["chars"] = (cur + ";" if cur != "" else "") + entry
 	_tl_canvas.set_rows(_ch_rows)
 	if _chain_cv != null:
 		_chain_cv.set_rows(_ch_rows)
 	_set_status("已落角色出场 %s@%d（章节 %s·实例行——位/离场在章节属性页细调）" % [tag_name, maxi(tick, 0), _ch_rows[ri].get("id", "")])
+
+func _has_untagged(cell: String, base: String) -> bool:
+	for seg in cell.split(";", false):
+		var tg := ChapterData.split_chara_tag(seg.split(":")[0])
+		if str(tg["base"]) == base and str(tg["tag"]) == base:
+			return true
+	return false
 
 func _chap_drop_clip(payload: Dictionary) -> void:
 	## 【m151 #6】章节检查器片段落点区：追加 名@0（位置去时间轴拖）
@@ -1255,7 +1262,10 @@ func _tl_on_bg_moved(ri: int, idx: int, old_tick: int, new_tick: int) -> void:
 	_set_status("背景换装点已移至 tick %d（章节页「保存」后落盘）" % maxi(new_tick, 0))
 
 func _tl_on_chara_selected(ri: int, chara_name: String, seg_i: int) -> void:
-	_set_status("已选中角色出场 %s#%d（🗑 可删此条目·拖块=出场/离场平移——同名多实例=装箱分行）" % [chara_name, seg_i + 1])
+	var tg_s: Dictionary = ChapterData.split_chara_tag(chara_name)
+	if str(tg_s["base"]) != _chara_current:
+		_select_chara(str(tg_s["base"])) ## 【m176 B2 T-16 作者实锤】点角色块=切模特（运动预览/火力点图随动）
+	_set_status("已选中角色出场 %s#%d（🗑 可删此条目·拖块=平移·模特已切至 %s）" % [chara_name, seg_i + 1, str(tg_s["base"])])
 
 func _tl_on_chara_clip_dropped(ri: int, chara: String, clip: String, tick: int) -> void:
 	## 【m171 策划案"角色承接弹幕片段"】素材片段拖到角色轨行=搭载（chara_clips）
@@ -1286,9 +1296,21 @@ func _tl_on_cclip_moved_cross(src_ri: int, dst_ri: int, chara: String, clip: Str
 	var dst_entries := ChapterData.parse_chara_clips(String(_ch_rows[dst_ri].get("chara_clips", "")))
 	dst_entries.append({"chara": chara, "clip": clip, "tick": maxi(dst_tick, 0), "len": len_keep})
 	_ch_rows[dst_ri]["chara_clips"] = _cc_cell(dst_entries)
+	## 【m176 B2 E-03】目标章无该实例出场条目=自动补建（否则片段静默不发射）
+	var has_char := false
+	for seg in String(_ch_rows[dst_ri].get("chars", "")).split(";", false):
+		if seg.split(":")[0].strip_edges() == chara:
+			has_char = true
+			break
+	if not has_char:
+		var entry := "%s:%d:-1:200,200:stay" % [chara, maxi(dst_tick, 0)]
+		var cur := String(_ch_rows[dst_ri].get("chars", ""))
+		_ch_rows[dst_ri]["chars"] = (cur + ";" if cur != "" else "") + entry
 	_tl_canvas.clip_lengths = _clip_lengths_map()
 	_tl_canvas.set_rows(_ch_rows)
-	_set_status("角色片段 %s→%s 已跨章搬至 章节%s@%d（章节页「保存」后落盘）" % [chara, clip, str(_ch_rows[dst_ri].get("id", "?")), maxi(dst_tick, 0)])
+	if _chain_cv != null:
+		_chain_cv.set_rows(_ch_rows)
+	_set_status("角色片段 %s→%s 已跨章搬至 章节%s@%d%s（章节页「保存」后落盘）" % [chara, clip, str(_ch_rows[dst_ri].get("id", "?")), maxi(dst_tick, 0), "·目标章已自动建出场" if not has_char else ""])
 
 func _tl_toggle_snap() -> void:
 	if _tl_canvas == null:

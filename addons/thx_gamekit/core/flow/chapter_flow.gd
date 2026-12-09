@@ -381,7 +381,7 @@ func chars_tick(mem: Dictionary) -> void:
 			st["entered"] = false
 			chars_state[key] = st
 			if not _ch_base_entered_any(ch_id, str(ce["base"])):
-				char_exited.emit(str(ce["base"])) ## 同 base 还有在场实例=不发离场（宿主单实体——最后离场者触发）
+				char_exited.emit(str(ce["name"])) ## 【m176 B2】发实例标（宿主剥标用 base；预览按 tag 活态）
 	moves_tick(mem, lt, ch_id)
 	clips_tick(mem, lt, ch_id)
 	bg_tick(mem, lt, ch_id)
@@ -419,8 +419,7 @@ func clips_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
 		if lt >= int(cc["tick"]):
 			st["fired"] = true
 			chars_state[key] = st
-			var ct := ChapterData.split_chara_tag(str(cc["chara"]))
-			char_clip_due.emit(str(ct["base"]), str(cc["clip"]), int(cc["tick"]), int(cc.get("len", -1))) ## 宿主按实体名锚（base）
+			char_clip_due.emit(str(cc["chara"]), str(cc["clip"]), int(cc["tick"]), int(cc.get("len", -1))) ## 【m176 B2】发实例标（宿主剥标 base 锚实体·预览按 tag 活态门）
 
 ## 【m171 背景换装点】background 多目="名@tick;…"——章内到点换装（上升沿；
 ## tick<=0 目=章首——advance 已发过，此处不重发）

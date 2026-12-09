@@ -92,6 +92,7 @@ var _bg_blocks: Array = [] ## [{ri, idx, tick, rect}]（背景换装块）
 var _cc_drag := -1
 var _cc_drag_chara := ""
 var _cc_drag_clip := ""
+var _cc_drag_tick := -1 ## 【m176 B2 T-09】拖动身份含 tick（同角色同片段多段不串）
 var _cc_drag_off := 0.0
 var _cc_drag_dst := -1 ## 【m172】跨章拖动目标章（拖动中实时——-1=未判定）
 var _cc_sel_ri := -1 ## 【m172 作者令】角色片段点选态（持久高亮）
@@ -357,11 +358,13 @@ func _total_w() -> float:
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), C_CANVAS)
-	## 交互矩形每帧重建（防 hover 重绘期累积陈旧条目——命中/拖动均读本帧新表）
+	## 交互矩形每帧重建（防 hover 重绘期累积陈旧条目——命中/拖动均读本帧新表；
+	## 【m176 B2 T-05】_clip_rects 一并清——旧矩形=拖第二段改第一段的根因之一）
 	_ch_bars.clear()
 	_cc_rects.clear()
 	_trig_stamps.clear()
 	_bg_blocks.clear()
+	_clip_rects.clear()
 	if rows.is_empty():
 		draw_string(ThemeDB.fallback_font, Vector2(12, 30), "（无章节——在关卡工作区新建章节后回到此时间轴）", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, C_TEXT_DIM)
 		return
@@ -449,6 +452,7 @@ func _draw() -> void:
 func _draw_chara_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -> void:
 	var row: Dictionary = rows[ri]
 	var cn := str(vr["name"])
+	var cn_base: String = str(ChapterData.split_chara_tag(cn)["base"]) ## 【m176 B2 T-13】moves 按 base（数据=实体名）
 	var lane_want := int(vr.get("lane", 0))
 	var dur_frames := int(float(x1 - x0) / px_per_frame)
 	for p in _pack_chara(row, cn):
@@ -471,10 +475,10 @@ func _draw_chara_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -
 		draw_rect(bar, C_ACCENT if sel else C_BORDER, false, 2.0 if sel else 1.0) ## 【m173 作者令】点选高亮
 		var lbl := cn + (" #%d" % (lane_want + 1) if int(vr.get("lane", 0)) > 0 else "")
 		draw_string(ThemeDB.fallback_font, Vector2(bx0 + 3, ly + _lane_h - 8), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("e8e8e8") if not sel else Color.WHITE)
-	for mv in _moves_of(str(row.get("moves", "")), cn):
+	for mv in _moves_of(str(row.get("moves", "")), cn_base):
 		var mx: float = x0 + mv * px_per_frame
 		var my := ly + _lane_h / 2.0
-		var hot: bool = (_kf_drag >= 0 and _kf_drag_name == cn and _kf_drag == ri)
+		var hot: bool = (_kf_drag >= 0 and _kf_drag_name == cn_base and _kf_drag == ri)
 		var mtx := (x0 + _kf_drag_tick * px_per_frame) if (hot and _kf_drag_tick >= 0) else mx
 		draw_colored_polygon(PackedVector2Array([
 			Vector2(mtx, my - 6), Vector2(mtx + 6, my), Vector2(mtx, my + 6), Vector2(mtx - 6, my)]),
@@ -710,6 +714,7 @@ func _gui_input(event: InputEvent) -> void:
 					_cc_drag = ccr["ri"]
 					_cc_drag_chara = str(ccr["chara"])
 					_cc_drag_clip = str(ccr["clip"])
+					_cc_drag_tick = int(ccr["tick"])
 					_cc_drag_off = mb.position.x - (ccr["rect"] as Rect2).position.x
 					_cc_drag_dst = -1
 					_cc_sel_ri = _cc_drag
@@ -771,7 +776,13 @@ func _gui_input(event: InputEvent) -> void:
 						break
 				if _clip_drag_ctrl and not did:
 					var x0c: float = _row_offsets[_clip_drag]["x0"] if _clip_drag < _row_offsets.size() else 0.0
-					clip_copied.emit(_clip_drag, _clip_drag_name, maxi(int(round(((0.0) * 0 + (_clip_rects[0]["rect"] as Rect2).position.x - x0c) / px_per_frame)), 0)) if not _clip_rects.is_empty() else null
+					var copy_px := -1.0
+					for cr7 in _clip_rects:
+						if cr7["ri"] == _clip_drag and str(cr7["name"]) == _clip_drag_name:
+							copy_px = (cr7["rect"] as Rect2).position.x ## 【m176 B2 T-07】用被拖块
+							break
+					if copy_px >= 0.0:
+						clip_copied.emit(_clip_drag, _clip_drag_name, maxi(int(round((copy_px - x0c) / (px_per_frame * ChapterData.TICK_FRAMES))), 0))
 				_clip_drag = -1
 				_clip_drag_name = ""
 			_head_drag = false
@@ -794,7 +805,7 @@ func _gui_input(event: InputEvent) -> void:
 					var lastx: float = _cc_drag_off
 					var tick_src := -1
 					for ccr in _cc_rects:
-						if ccr["ri"] == _cc_drag and str(ccr["chara"]) == _cc_drag_chara and str(ccr["clip"]) == _cc_drag_clip:
+						if ccr["ri"] == _cc_drag and str(ccr["chara"]) == _cc_drag_chara and str(ccr["clip"]) == _cc_drag_clip and int(ccr["tick"]) == _cc_drag_tick:
 							lastx = (ccr["rect"] as Rect2).position.x
 							tick_src = int(ccr["tick"])
 							break
@@ -805,6 +816,7 @@ func _gui_input(event: InputEvent) -> void:
 				_cc_drag = -1
 				_cc_drag_chara = ""
 				_cc_drag_clip = ""
+				_cc_drag_tick = -1
 				_cc_drag_dst = -1
 			if _cc_len_drag >= 0:
 				if _cc_len_new > 0 and _cc_len_new != _cc_len_old:
@@ -814,12 +826,14 @@ func _gui_input(event: InputEvent) -> void:
 				_cc_len_clip = ""
 				_cc_len_new = -1
 			if _en_len_drag >= 0:
-				var old_en: int = int(_clip_rects[0].get("len", -1)) if not _clip_rects.is_empty() else -1
+				var old_en := -1
+				var found_en := false
 				for cr10 in _clip_rects:
 					if cr10["ri"] == _en_len_drag and str(cr10["name"]) == _en_len_name and int(cr10["tick"]) == _en_len_tick:
 						old_en = int(cr10.get("len", -1))
+						found_en = true
 						break
-				if _en_len_new > 0 and _en_len_new != old_en:
+				if found_en and _en_len_new > 0 and _en_len_new != old_en:
 					entrance_len_written.emit(_en_len_drag, _en_len_name, _en_len_tick, _en_len_new)
 				_en_len_drag = -1
 				_en_len_name = ""
@@ -887,7 +901,7 @@ func _gui_input(event: InputEvent) -> void:
 		var old7 := -1
 		var dst7 := _chapter_at_x(snapped7)
 		for ccr in _cc_rects:
-			if ccr["ri"] == _cc_drag and str(ccr["chara"]) == _cc_drag_chara and str(ccr["clip"]) == _cc_drag_clip:
+			if ccr["ri"] == _cc_drag and str(ccr["chara"]) == _cc_drag_chara and str(ccr["clip"]) == _cc_drag_clip and int(ccr["tick"]) == _cc_drag_tick:
 				var r7: Rect2 = ccr["rect"]
 				r7.position.x = snapped7
 				ccr["rect"] = r7
@@ -986,14 +1000,15 @@ func _hit_kf(p: Vector2) -> Dictionary:
 			var parts2 := seg.split(":")
 			if parts2.is_empty():
 				continue
-			var cn := str(parts2[0]).strip_edges()
+			var tg_k: Dictionary = ChapterData.split_chara_tag(str(parts2[0]).strip_edges())
+			var cn := str(tg_k["tag"])
 			var vi := _vrow_of_chara(cn)
 			if vi < 0:
 				continue
 			var ly0 := _lane_y(vi)
 			if p.y < ly0 - 8 or p.y > ly0 + _lane_h + 8:
 				continue
-			for mv in _moves_of(str(row.get("moves", "")), cn):
+			for mv in _moves_of(str(row.get("moves", "")), str(tg_k["base"])):
 				var mx: float = float(ro["x0"]) + mv * px_per_frame
 				var my := ly0 + _lane_h / 2.0
 				if absf(p.x - mx) <= 7.0 and absf(p.y - my) <= 9.0:

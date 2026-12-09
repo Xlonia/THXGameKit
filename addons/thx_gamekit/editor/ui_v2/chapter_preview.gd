@@ -207,15 +207,18 @@ func _sync_flow_to_anchor(anchor_f: int) -> void:
 	for mem0 in run_arr:
 		var mem: Dictionary = mem0 as Dictionary
 		var ch_id := str(mem.get("id", ""))
-		## 1. 先计算在 anchor_f 时刻已在场的角色（enter <= anchor_f 且未 exit）
-		for ce in ChapterData.parse_char_entries(str(mem.get("chars", ""))):
+		## 1. 先计算在 anchor_f 时刻已在场的角色（【m176 B2 P-06】三段键 章|tag|i+base——
+		## 与内核 chars_state 同构，_ch_entered_any/_ch_base_entered_any 才可见）
+		var ce_list: Array = ChapterData.parse_char_entries(str(mem.get("chars", "")))
+		for ce_i in ce_list.size():
+			var ce: Dictionary = ce_list[ce_i]
 			var enter_t: int = int(ce["enter"])
 			var exit_t: int = int(ce["exit"])
 			var nm := str(ce["name"])
 			if enter_t <= anchor_f and (exit_t < 0 or anchor_f < exit_t):
-				var key := ch_id + "|" + nm
+				var key := ch_id + "|" + nm + "|" + str(ce_i)
 				var cstate: Dictionary = flow.get("chars_state") as Dictionary
-				cstate[key] = {"entered": true}
+				cstate[key] = {"entered": true, "base": str(ce["base"])}
 				_on_char_enter(nm, ce["pos"] as Vector2)
 		## 2. 按当前 anchor_f 直接求值 moves 贝塞尔位置（或 phy 当前段）
 		if flow.has_method("moves_tick"):
@@ -551,6 +554,18 @@ func _on_char_exit(ent_name: String) -> void:
 		(_chars[ent_name] as Dictionary)["active"] = false
 
 func _on_char_drive(ent_name: String, pos: Vector2) -> void:
+	## 【m176 B2】char_driven 发 base——广播到同 base 全部实例（各自 trail）
+	var base_d: Dictionary = ChapterData.split_chara_tag(ent_name)
+	var matched := false
+	for tag_k in _chars.keys():
+		var tk_d: Dictionary = ChapterData.split_chara_tag(str(tag_k))
+		if str(tk_d["base"]) == str(base_d["base"]):
+			_drive_one(str(tag_k), pos)
+			matched = true
+	if not matched:
+		_drive_one(ent_name, pos)
+
+func _drive_one(ent_name: String, pos: Vector2) -> void:
 	var p := pos.clamp(Vector2.ZERO, Vector2(STAGE_SIZE, STAGE_SIZE))
 	if not _chars.has(ent_name):
 		_chars[ent_name] = {"pos": p, "active": true, "trail": PackedVector2Array([p])}
