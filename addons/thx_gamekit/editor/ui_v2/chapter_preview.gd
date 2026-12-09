@@ -269,18 +269,20 @@ func _load_chapter_schedule(ch: Dictionary, anchor_f: int) -> void:
 		var cd: ClipData = _resolve_clip(nm)
 		var snap_d: Dictionary = {}
 		var exp_f := 0
+		var exp_cap := 0
 		if cd != null:
-			snap_d = cd.ensure_snap(ev_resolver)
+			snap_d = cd.ensure_snap(ev_resolver, 7200) ## 【m176 B1 D-01】快照上限放宽（2 分钟——长片段后半段缺失修复）
 			exp_f = int(snap_d.get("expire_frame", 0))
 			if int(en.get("len", -1)) > 0:
-				exp_f = mini(exp_f, int(en["len"]) * 6) ## 【m174】len 裁剪=不完整播放（预览同宿主截断）
+				exp_f = mini(exp_f, int(en["len"])) ## 【m176 B1 时基契约】len=帧
+				exp_cap = exp_f
 		else:
 			if not _missing_clips.has(nm):
 				_missing_clips.append(nm)
 		max_end = maxi(max_end, tk + exp_f + 120)
 		var entry := {
 			"name": nm, "tick": tk, "clip": cd, "snap": snap_d,
-			"expire_frame": exp_f, "fired": false, "pruned": false,
+			"expire_frame": exp_f, "fired": false, "pruned": false, "exp_cap": exp_cap,
 		}
 		## 【全过期时间裁剪（作者架构定稿）】锚点前所有弹幕已完全过期 → 忽略跳过
 		if tk + exp_f <= anchor_f:
@@ -302,18 +304,20 @@ func _load_chapter_schedule(ch: Dictionary, anchor_f: int) -> void:
 		var cd2: ClipData = _resolve_clip(nm2)
 		var snap2: Dictionary = {}
 		var exp2 := 0
+		var exp_cap2 := 0
 		if cd2 != null:
-			snap2 = cd2.ensure_snap(ev_resolver)
+			snap2 = cd2.ensure_snap(ev_resolver, 7200) ## 【m176 B1】快照放宽
 			exp2 = int(snap2.get("expire_frame", 0))
 		elif not _missing_clips.has(nm2):
 			_missing_clips.append(nm2)
 		var len2 := int(cc.get("len", -1))
 		if len2 > 0:
-			exp2 = mini(exp2, len2 * 6) if exp2 > 0 else len2 * 6
+			exp2 = mini(exp2, len2) if exp2 > 0 else len2 ## 【m176】len=帧
+			exp_cap2 = exp2
 		max_end = maxi(max_end, tk2 + exp2 + 120)
 		var entry2 := {
 			"name": nm2, "tick": tk2, "clip": cd2, "snap": snap2,
-			"expire_frame": exp2, "fired": false, "pruned": false, "chara": cn2,
+			"expire_frame": exp2, "fired": false, "pruned": false, "chara": cn2, "exp_cap": exp_cap2,
 		}
 		if tk2 + exp2 <= anchor_f:
 			entry2["fired"] = true
@@ -323,7 +327,13 @@ func _load_chapter_schedule(ch: Dictionary, anchor_f: int) -> void:
 			entry2["fired"] = true
 			_spawn_snap_instance(nm2, tk2, snap2, exp2, _chara_origin(cn2), "chara_seek")
 		_sched.append(entry2)
-	_loop_len = max_end
+	## 【m176 P-01】loop_len 对齐内核 flow_until 估计（同算法=同一回卷拍；无 run 回落 max_end）
+	var uf := -1
+	if flow != null:
+		var ra: Array = flow.get("run") as Array
+		if not ra.is_empty():
+			uf = int((ra[0] as Dictionary).get("_until_frame", -1)) - int((ra[0] as Dictionary).get("_start_frame", 0))
+	_loop_len = uf if uf > 0 else max_end
 
 func _spawn_snap_instance(nm: String, start_f: int, snap_d: Dictionary, exp_f: int, origin: Vector2, src_tag: String) -> void:
 	if exp_f <= 0 or snap_d.is_empty():
@@ -377,8 +387,11 @@ func _physics_process(_delta: float) -> void:
 			var cd: ClipData = s["clip"] as ClipData
 			if cd != null:
 				## 若参数刚被改过导致 snap_ver 递增，自动惰性重建
-				var snap_d: Dictionary = cd.ensure_snap(Callable(self, "_resolve_event"))
+				var snap_d: Dictionary = cd.ensure_snap(Callable(self, "_resolve_event"), 7200) ## 【m176 B1 D-01】
 				var exp_f: int = int(snap_d.get("expire_frame", 0))
+				var cap3: int = int(s.get("exp_cap", 0))
+				if cap3 > 0:
+					exp_f = mini(exp_f, cap3) ## 【m176 P-03】正常发射同样尊重 len 裁剪（不再只 seek 路径截断）
 				s["snap"] = snap_d
 				s["expire_frame"] = exp_f
 				_spawn_snap_instance(str(s["name"]), lt, snap_d, exp_f,
@@ -386,7 +399,7 @@ func _physics_process(_delta: float) -> void:
 					"chara_clip" if cn_f != "" else "entrance")
 
 	## 渲染本帧所有活跃快照实例（并剔除已达全过期时间的实例）
-	_render_snap_frame()
+	_render_snap_frame() ## 假设自机在 _PreviewOverlay._draw 内渲染（46 条）
 
 	## F5 回卷演示：单章播放到达估算尾帧且已完结或仍在演示循环 → 回到锚点重演
 	if lt >= _loop_len:
@@ -591,6 +604,14 @@ class _PreviewOverlay extends Node2D:
 			draw_arc(o, 7.0, 0.0, TAU, 20, Color(0.7, 0.75, 0.9, 0.45), 1.2)
 			draw_line(o + Vector2(-10, 0), o + Vector2(10, 0), Color(0.7, 0.75, 0.9, 0.35), 1.0)
 			draw_line(o + Vector2(0, -10), o + Vector2(0, 10), Color(0.7, 0.75, 0.9, 0.35), 1.0)
+		## 【m176 作者令 46 条】假设自机参照（项目设置·assumed_player——预览补自机）
+		var ap_nm: String = str(THXKit.scenario_cfg.get("assumed_player", "")).strip_edges()
+		if ap_nm != "":
+			var ap_p := Vector2(60, 200)
+			draw_circle(ap_p, 6.0, Color(0.25, 0.55, 0.3, 0.7))
+			draw_arc(ap_p, 9.0, 0.0, TAU, 24, Color(0.4, 0.85, 0.5, 0.8), 1.6)
+			if fnt != null:
+				draw_string(fnt, ap_p + Vector2(-24, -13), "自机:" + ap_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.8, 1.0, 0.85, 0.9))
 		## 角色运动轨迹与剪影
 		for nm2 in host._chars:
 			var st: Dictionary = host._chars[nm2] as Dictionary

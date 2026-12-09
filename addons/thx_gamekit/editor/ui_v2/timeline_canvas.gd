@@ -162,10 +162,8 @@ func _fx(f: float) -> float:
 func _frame_at_x(x: float) -> int:
 	return maxi(int(round((x - LABEL_W) / px_per_frame)), 0)
 
-## 【m172 作者令】弹幕片段 tick 磁吸弹幕事件帧（0.1 秒=10 帧——强制；
-## 0.2.1 待办：片段自定义事件帧率——作者已有思考，随帧率改造批做）
-func _snap_event(t: int) -> int:
-	return int(round(float(t) / 10.0)) * 10
+## 【m176 B1 时基契约】磁吸=整 tick（事件帧网格）——像素→tick 换算内建取整；
+## "0.1 秒=10 帧"旧口径作废（TICK_FRAMES=6 为准）；0.2.1 待办：片段自定义事件帧率
 
 ## 【m172 跨章拖动】x 所在章节横带（-1=不在任何章内）
 func _chapter_at_x(x: float) -> int:
@@ -194,24 +192,29 @@ func _est_dur(row: Dictionary) -> int:
 		if at >= 0 and co > at:
 			var t := seg.substr(at + 1, co - at - 1).to_int()
 			dur = maxi(dur, t + 120)
-	var ec: String = str(row.get("entrance_clips", ""))
-	for seg in ec.split(";", false):
-		var at2 := seg.find("@")
-		var nm2 := seg.substr(0, at2) if at2 >= 0 else seg
-		var tk2 := seg.substr(at2 + 1).to_int() if at2 >= 0 else 0
-		dur = maxi(dur, tk2 + int(clip_lengths.get(nm2, 16)) + 30)
-	var lt: String = str(row.get("local_triggers", "")) + ";" + str(row.get("globe_triggers", ""))
-	var re := RegEx.new()
-	re.compile("\\d{2,}") ## 两位以上数字≈帧位（chaptertime 值）
-	for seg in lt.split(";", false):
-		for m in re.search_all(seg):
-			dur = maxi(dur, m.get_string().to_int() + 60)
+	## 【m176 B1 时基契约】章节级单元格时间值=帧；片段内部 tick×TICK_FRAMES
+	for en in ChapterData.parse_entrance(str(row.get("entrance_clips", ""))):
+		var nm2 := str(en["name"])
+		var nat_f := int(clip_lengths.get(nm2, 16)) * ChapterData.TICK_FRAMES
+		var len_f := nat_f if int(en.get("len", -1)) <= 0 else mini(nat_f, int(en["len"]))
+		dur = maxi(dur, int(en["tick"]) + len_f + 30)
+	for ct in _chaptertime_frames(str(row.get("local_triggers", "")) + ";" + str(row.get("globe_triggers", ""))):
+		dur = maxi(dur, ct + 60)
 	for cc in ChapterData.parse_chara_clips(str(row.get("chara_clips", ""))):
 		var cl := int(cc.get("len", -1)) if int(cc.get("len", -1)) > 0 else int(clip_lengths.get(str(cc["clip"]), 16))
-		dur = maxi(dur, int(cc["tick"]) + maxi(cl, 1) + 60)
+		dur = maxi(dur, int(cc["tick"]) + maxi(cl, 1) * ChapterData.TICK_FRAMES + 60)
 	for bg in ChapterData.parse_bg_cell(str(row.get("background", ""))):
 		dur = maxi(dur, int(bg["tick"]) + 60)
 	return dur
+
+## 【m176 B1】触发器时间提取=仅 chaptertime 条件数字（帧）——其余数字不再误当时间
+func _chaptertime_frames(text: String) -> Array:
+	var out: Array = []
+	var re := RegEx.new()
+	re.compile("chaptertime\\s*(?:>=|<=|>|<|==|=)\\s*(\\d+)")
+	for m in re.search_all(text):
+		out.append(m.get_string(1).to_int())
+	return out
 
 ## —— 泳道 y 布局（顶=刻度带+章名带，ROWS_TOP 起轨道树）——
 func _lane_y(i: int) -> float:
@@ -325,16 +328,18 @@ func _pack_entrances(row: Dictionary) -> Array:
 		var tk := int(en["tick"])
 		var nat := maxi(int(clip_lengths.get(nm, 16)), 1)
 		var ln := int(en.get("len", -1)) if int(en.get("len", -1)) > 0 else nat
+		var tk_f := tk * ChapterData.TICK_FRAMES ## 【m176】片段 tick→帧
+		var ln_f := ln * ChapterData.TICK_FRAMES
 		var placed := false
 		for r in rows_last.size():
-			if int(rows_last[r]) <= tk:
-				rows_last[r] = tk + ln
-				out.append({"name": nm, "tick": tk, "lane": r, "len": int(en.get("len", -1)), "eff": ln})
+			if int(rows_last[r]) <= tk_f:
+				rows_last[r] = tk_f + ln_f
+				out.append({"name": nm, "tick": tk, "tick_f": tk_f, "lane": r, "len": int(en.get("len", -1)), "eff_f": ln_f})
 				placed = true
 				break
 		if not placed:
-			rows_last.append(tk + ln)
-			out.append({"name": nm, "tick": tk, "lane": rows_last.size() - 1, "len": int(en.get("len", -1)), "eff": ln})
+			rows_last.append(tk_f + ln_f)
+			out.append({"name": nm, "tick": tk, "tick_f": tk_f, "lane": rows_last.size() - 1, "len": int(en.get("len", -1)), "eff_f": ln_f})
 	return out
 
 func _extra_needed() -> int:
@@ -385,14 +390,14 @@ func _draw() -> void:
 				lbl = "背景"
 		draw_string(ThemeDB.fallback_font, Vector2(4, ly + _lane_h - 8), lbl, HORIZONTAL_ALIGNMENT_LEFT, LABEL_W - 8.0, 10, lc)
 		draw_line(Vector2(LABEL_W - 2.0, ly), Vector2(LABEL_W - 2.0, ly + _lane_h), C_BORDER, 1.0)
-	## 时间刻度（事件帧=10 → 主刻度每 100 帧）
+	## 时间刻度（【m176 B1 时基契约】单位=帧·60fps——主刻度 60 帧=1 秒）
 	var total_frames := int((w - LABEL_W) / px_per_frame)
 	var f := 0
 	while f <= total_frames:
 		var x := _fx(f)
 		draw_line(Vector2(x, 14), Vector2(x, _lane_y(_vrows.size())), C_BORDER, 1.0)
 		draw_string(ThemeDB.fallback_font, Vector2(x + 2, 11), str(f), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_TEXT_DIM)
-		f += 100
+		f += 60
 	## 章块（章名带=ROWS_TOP 之上）
 	for ri in rows.size():
 		if ri >= _row_offsets.size():
@@ -488,8 +493,8 @@ func _draw_cclip_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -
 		var ln := int(cc.get("len", -1)) if int(cc.get("len", -1)) > 0 else nat
 		if _cc_len_drag == ri and _cc_len_chara == cn and _cc_len_clip == clipn and _cc_len_tick == tk and _cc_len_new > 0:
 			ln = _cc_len_new ## 右缘拖动实时跟随
-		var bx := x0 + tk * px_per_frame
-		var bw := maxf(ln * px_per_frame, 18.0)
+		var bx := x0 + tk * ChapterData.TICK_FRAMES * px_per_frame ## 【m176】tick→帧
+		var bw := maxf(ln * ChapterData.TICK_FRAMES * px_per_frame, 18.0)
 		var crect := Rect2(bx, ly + 5, bw, _lane_h - 10)
 		_cc_rects.append({"ri": ri, "chara": cn, "clip": clipn, "tick": tk, "len": int(cc.get("len", -1)), "rect": crect})
 		var hot := (_cc_drag == ri and _cc_drag_chara == cn and _cc_drag_clip == clipn)
@@ -513,12 +518,12 @@ func _draw_extra_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -
 			continue
 		var nm := str(p["name"])
 		var tk := int(p["tick"])
-		var blen: float = float(p.get("eff", clip_lengths.get(nm, 16))) * px_per_frame
+		var blen: float = float(p.get("eff_f", 0)) * px_per_frame
 		if _en_len_drag == ri and _en_len_name == nm and _en_len_new > 0:
-			blen = _en_len_new * px_per_frame ## 拖裁实时跟随
-		var bx := x0 + tk * px_per_frame
+			blen = _en_len_new * ChapterData.TICK_FRAMES * px_per_frame ## 拖裁实时跟随（len=tick→帧）
+		var bx := x0 + int(p["tick_f"]) * px_per_frame
 		var crect := Rect2(bx, ly + 5, maxf(blen, 18.0), _lane_h - 10)
-		_clip_rects.append({"ri": ri, "name": nm, "tick": tk, "rect": crect, "len": int(p.get("len", -1)), "eff": int(p.get("eff", 0))})
+		_clip_rects.append({"ri": ri, "name": nm, "tick": tk, "rect": crect, "len": int(p.get("len", -1)), "eff_f": int(p.get("eff_f", 0))})
 		var ccol := C_ACCENT if (_clip_drag == ri and _clip_drag_name == nm) else C_DM_BG
 		draw_rect(crect, ccol)
 		draw_rect(crect, C_ACCENT if (_clip_sel_ri == ri and _clip_sel_name == nm and _clip_sel_tick == tk) else C_BORDER, false, 2.0 if (_clip_sel_ri == ri and _clip_sel_name == nm and _clip_sel_tick == tk) else 1.0)
@@ -531,15 +536,13 @@ func _draw_extra_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -
 
 ## —— 触发器轨（楔形旗：可拖=条目含两位数字——拖动改写该数字）——
 func _draw_trig_row(ri: int, x0: float, ly: float) -> void:
-	var re := RegEx.new()
-	re.compile("\\d{2,}")
 	var tcount := 0
 	for pair in [["local", str(rows[ri].get("local_triggers", ""))], ["globe", str(rows[ri].get("globe_triggers", ""))]]:
 		var idx := 0
 		for seg in pair[1].split(";", false):
-			var nums := re.search_all(seg)
-			var drag := nums.size() > 0
-			var tk := nums[0].get_string().to_int() if drag else tcount * 120
+			var ct_nums := _chaptertime_frames(seg) ## 【m176】只认 chaptertime 条件数字（帧）
+			var drag := not ct_nums.is_empty()
+			var tk: int = int(ct_nums[0]) if drag else tcount * 120
 			var tx := x0 + tk * px_per_frame
 			if _tg_drag == ri and _tg_drag_scope == str(pair[0]) and _tg_drag_idx == idx:
 				tx = x0 + _tg_drag_tick * px_per_frame
@@ -593,16 +596,16 @@ func _draw_bg_row(row: Dictionary, ri: int, x0: float, x1: float, ly: float) -> 
 		draw_rect(brect, C_BORDER, false, 1.0)
 		draw_string(ThemeDB.fallback_font, Vector2(bx + 3, ly + _lane_h - 8), "▣ " + str(e["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color("9dc8e8"))
 
-## 【m173 作者令】弹幕片段轨事件帧小刻度（每 10 帧=0.1 秒一根——低缩放自动隐藏防糊）
+## 【m173 作者令】弹幕片段轨事件帧小刻度（【m176】每 tick=6 帧一根——低缩放自动隐藏）
 func _draw_event_ticks(ri: int, x0: float, ly: float) -> void:
-	if px_per_frame * 10.0 < 3.0:
+	if px_per_frame * ChapterData.TICK_FRAMES < 3.0:
 		return
 	var dur := int(_row_offsets[ri]["dur"]) if ri < _row_offsets.size() else 0
 	var tf := 0
 	while tf <= dur:
 		var x := x0 + tf * px_per_frame
 		draw_line(Vector2(x, ly + 1), Vector2(x, ly + 5), Color(C_TRIG, 0.35), 1.0)
-		tf += 10
+		tf += ChapterData.TICK_FRAMES
 
 ## 标签旗楔形图章（竖杆 10px+45°三角旗 7px+底横杠；drag=false=装饰位灰显）
 func _draw_pennant(p: Vector2, drag: bool) -> void:
@@ -795,7 +798,7 @@ func _gui_input(event: InputEvent) -> void:
 							lastx = (ccr["rect"] as Rect2).position.x
 							tick_src = int(ccr["tick"])
 							break
-					var tick_dst := _snap_event(maxi(int(round((lastx - xt) / px_per_frame)), 0))
+					var tick_dst := maxi(int(round((lastx - xt) / (px_per_frame * ChapterData.TICK_FRAMES))), 0)
 					cclip_moved_cross.emit(_cc_drag, _cc_drag_dst, _cc_drag_chara, _cc_drag_clip, tick_src, tick_dst)
 					_cc_sel_ri = _cc_drag_dst
 					_cc_sel_tick = tick_dst
@@ -872,7 +875,7 @@ func _gui_input(event: InputEvent) -> void:
 				old_tick = int(cr["tick"])
 				break
 		var x0r: float = _row_offsets[_clip_drag]["x0"] if _clip_drag < _row_offsets.size() else 0.0
-		var nt := _snap_event(maxi(int(round((snapped_x - x0r) / px_per_frame)), 0))
+		var nt := maxi(int(round((snapped_x - x0r) / (px_per_frame * ChapterData.TICK_FRAMES))), 0) ## 【m176】像素→tick
 		if nt != old_tick:
 			clip_moved.emit(_clip_drag, _clip_drag_name, old_tick, nt) ## 实时写回（编辑器 set_rows 同帧重算）
 	elif event is InputEventMouseMotion and _cc_drag >= 0:
@@ -896,18 +899,19 @@ func _gui_input(event: InputEvent) -> void:
 			return
 		_cc_drag_dst = -1
 		var x07: float = _row_offsets[_cc_drag]["x0"] if _cc_drag < _row_offsets.size() else 0.0
-		var nt7 := _snap_event(maxi(int(round((snapped7 - x07) / px_per_frame)), 0))
+		var nt7 := maxi(int(round((snapped7 - x07) / (px_per_frame * ChapterData.TICK_FRAMES))), 0) ## 【m176】像素→tick
 		if nt7 != old7:
 			cclip_moved.emit(_cc_drag, _cc_drag_chara, _cc_drag_clip, old7, nt7)
 	elif event is InputEventMouseMotion and _cc_len_drag >= 0:
 		## 【m171】角色片段右缘拖长度（实时跟随——release 落定；【m172】上限=终止符自然长·事件帧锚定）
 		var mm8 := event as InputEventMouseMotion
-		_cc_len_new = clampi(_snap_event(_frame_at_x(mm8.position.x) - _cc_len_tick), 1, _cc_len_nat)
+		var px_len := maxi(int(round((mm8.position.x - _cc_len_x0) / (px_per_frame * ChapterData.TICK_FRAMES))), 1)
+		_cc_len_new = clampi(px_len, 1, _cc_len_nat) ## len=tick（≤终止符）
 		queue_redraw()
 	elif event is InputEventMouseMotion and _en_len_drag >= 0:
 		## 【m174】入场片段右缘拖裁（事件帧锚定·上限=终止符自然长）
 		var mm10 := event as InputEventMouseMotion
-		_en_len_new = clampi(_snap_event(maxi(int(round((mm10.position.x - _en_len_x0) / px_per_frame)), 0)), 1, _en_len_nat)
+		_en_len_new = clampi(maxi(int(round((mm10.position.x - _en_len_x0) / (px_per_frame * ChapterData.TICK_FRAMES))), 0), 1, _en_len_nat) ## len=tick
 		queue_redraw()
 	elif event is InputEventMouseMotion and _row_drag >= 0:
 		## 【m174 作者令】行排序拖动实时跟随

@@ -58,6 +58,13 @@ func _draw() -> void:
 		var gy := o.y + 400.0 * sc * gcoord
 		draw_line(Vector2(gx, o.y), Vector2(gx, o.y + 400.0 * sc), Color(C_INFO, 0.18), 1.0)
 		draw_line(Vector2(o.x, gy), Vector2(o.x + 400.0 * sc, gy), Color(C_INFO, 0.18), 1.0)
+	## 【m176 作者令 46 条】假设自机参照（运动预览期——项目设置 assumed_player）
+	var ap_nm2: String = str(THXKit.scenario_cfg.get("assumed_player", "")).strip_edges()
+	if ap_nm2 != "" and motion_playing:
+		var app := o + Vector2(60, 200) * sc
+		draw_circle(app, 5.0 * sc, Color(0.25, 0.55, 0.3, 0.75))
+		draw_arc(app, 8.0 * sc, 0.0, TAU, 24, Color(0.4, 0.85, 0.5, 0.85), 1.4)
+		draw_string(ThemeDB.fallback_font, app + Vector2(10, -8), "自机:" + ap_nm2, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.8, 1.0, 0.85, 0.9))
 	## 【m175】运动预览剪影（模特按运动轨位置——叠加在火力点图上）
 	if motion_pos != Vector2.INF:
 		var mp2 := o + motion_pos * sc

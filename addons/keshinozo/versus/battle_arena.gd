@@ -1816,25 +1816,38 @@ func _ent_itemget_radius(e: BattleEntity) -> float:
 ## =============================================================
 func _chapter_entrance(mem: Dictionary) -> void:
 	## 入场片段：锚=演出方领队（敌方编排=敌方领队；无则我方）
+	## 【m176 B1 时基契约】入场 @tick=len=帧（宿主不再 ×6——与内核/预览同一口径）；
+	## run until 有界=章内估长（不再 10 分钟长驻——H-02/H-03）
 	var anchor = enemy_leader if enemy_leader != null and not enemy_leader.dead else player_leader
-	if anchor != null and str(mem.get("entrance_clips", "")) != "":
-		var run := {"ent": anchor, "tl": {"tl_name": "chapter_" + str(mem.get("id", "")), "ticks": {"0": []},
-			"flow_start": "", "flow_every": "", "steps_tick": []},
-			"start_frame": time_frames, "tick": -1, "svg": {}, "r": 80.0, "spell": null,
-			"steps_tick": [], "until_frame": time_frames + 36000} ## 章节级长驻（10 分钟上限）
-		_spell_runs.append(run)
-		for en in ChapterData.parse_entrance(String(mem.get("entrance_clips", ""))):
-			var cdx: ClipData = THXKit.resolve_clip(str(en["name"]))
-			if cdx == null:
-				print("[章节] 片段未解析：", str(en["name"]))
-				continue
-			var nat: int = maxi(cdx.effective_length(), 1)
-			var cut: int = nat if int(en.get("len", -1)) <= 0 else mini(nat, int(en["len"])) ## 【m174】len 裁剪=不完整播放（len 后条目不发）
-			var sched: Array = run.get("clip_sched", [])
-			for e in cdx.flat_entries():
-				if int(e["tick"]) < cut:
-					sched.append({"frames": int(e["tick"]) * 6 + int(en["tick"]) * 6, "name": String(e["name"])})
-			run["clip_sched"] = sched
+	if anchor == null:
+		print("[章节] 入场片段无锚（敌我领队皆空）——跳过")
+		return
+	if str(mem.get("entrance_clips", "")) == "":
+		return
+	var run := {"ent": anchor, "tl": {"tl_name": "chapter_" + str(mem.get("id", "")), "ticks": {"0": []},
+		"flow_start": "", "flow_every": "", "steps_tick": []},
+		"start_frame": time_frames, "tick": -1, "svg": {}, "r": 80.0, "spell": null,
+		"steps_tick": [], "until_frame": time_frames + 36000}
+	_spell_runs.append(run)
+	var max_end := 0
+	for en in ChapterData.parse_entrance(String(mem.get("entrance_clips", ""))):
+		var cdx: ClipData = THXKit.resolve_clip(str(en["name"]))
+		if cdx == null:
+			print("[章节] 片段未解析：", str(en["name"]))
+			continue
+		var nat_f: int = maxi(cdx.effective_length(), 1) * ChapterData.TICK_FRAMES
+		for k in cdx.ticks.keys():
+			nat_f = maxi(nat_f, (int(k) + 1) * ChapterData.TICK_FRAMES)
+		var cut_f: int = nat_f if int(en.get("len", -1)) <= 0 else mini(nat_f, int(en["len"])) ## len=帧（裁剪）
+		var base_f: int = int(en["tick"])
+		var sched: Array = run.get("clip_sched", [])
+		for e in cdx.flat_entries():
+			var ef: int = base_f + int(e["tick"]) * ChapterData.TICK_FRAMES
+			if ef - base_f < cut_f: ## len 后条目不发（停后续发射·已发不截——草案4）
+				sched.append({"frames": ef, "name": String(e["name"])})
+		run["clip_sched"] = sched
+		max_end = maxi(max_end, base_f + cut_f + 60)
+	run["until_frame"] = time_frames + maxi(600, max_end) ## 有界（B1·不再 10 分钟长驻）
 
 func _ch_char_enter(ent_name: String, pos: Vector2) -> void:
 	for e in entities:
@@ -1907,10 +1920,15 @@ func _clip_slots_scan() -> void:
 				_ch_start_char_clip(ent, str(sl.get("clip", "")), -1)
 
 func _ch_chapter_ended(_mem: Dictionary) -> void:
-	## 章界清：setclip 片段槽=章节作用域（removeclip 移除一次语义并存）
+	## 章界清：setclip 片段槽=章节作用域（removeclip 移除一次语义并存）；
+	## 【m176 B1】本章入场片段 run 一并收束（旧章片段跨章续发=H-03）
 	for e in entities:
 		if e is BattleEntity and (e as BattleEntity).has_meta("clip_slots"):
 			(e as BattleEntity).remove_meta("clip_slots")
+	for r2 in _spell_runs:
+		var tl2: Dictionary = r2.get("tl", {}) if r2.has("tl") else {}
+		if str(tl2.get("tl_name", "")).begins_with("chapter_"):
+			r2["until_frame"] = time_frames ## 章末即收（在飞弹幕保留）
 
 ## =============================================================
 ## 【m118→m120 背景画面（宿主渲染域——内核 background_changed 信号）】

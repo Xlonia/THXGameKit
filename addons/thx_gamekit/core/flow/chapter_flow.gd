@@ -190,24 +190,24 @@ func skip_hit(id: String) -> bool:
 	return false
 
 func flow_until(mem: Dictionary) -> int:
-	## flow=入场片段播完估算（30s 下限）；trigged=外部唤起（无时限）；
+	## flow=入场片段播完估算；trigged=外部唤起（无时限）；
 	## slug=事件帧冻结点（until 后不再处理触发器/条目，等待 trigged）
+	## 【m176 B1 时基契约】入场 @tick=len=帧；求和→**取大**（片段并行非串行）；
+	## 下限 600 帧（10 秒）——与编辑器/预览同一算法（四处对照验收）
 	if str(mem.get("loop", "flow")) == "trigged":
 		return -1
-	var total_ticks := 0
 	var max_end_frame := 0
 	for en in ChapterData.parse_entrance(String(mem.get("entrance_clips", ""))):
 		var nm := str(en["name"])
 		var start_f := int(en["tick"])
 		var cdx2: ClipData = THXKit.resolve_clip(nm)
 		if cdx2 != null:
-			var mx := cdx2.effective_length()
+			var nat_f := cdx2.effective_length() * ChapterData.TICK_FRAMES
 			for k in cdx2.ticks.keys():
-				mx = maxi(mx, int(k) + 1)
-			var run_len := mx if int(en.get("len", -1)) <= 0 else mini(mx, int(en["len"])) ## 【m174】len 裁剪（不完整播放）
-			total_ticks += maxi(1, run_len)
-			max_end_frame = maxi(max_end_frame, start_f + maxi(1, run_len) * 6 + 60)
-	return frames + maxi(30 * 60, maxi(total_ticks * 6 + 60, max_end_frame))
+				nat_f = maxi(nat_f, (int(k) + 1) * ChapterData.TICK_FRAMES)
+			var run_len_f := nat_f if int(en.get("len", -1)) <= 0 else mini(nat_f, int(en["len"])) ## len=帧（裁剪）
+			max_end_frame = maxi(max_end_frame, start_f + maxi(ChapterData.TICK_FRAMES, run_len_f) + 60)
+	return frames + maxi(600, max_end_frame)
 
 func begin(mem: Dictionary) -> void:
 	print("[章节] 进入 %s（%s） starter 触发%s" % [str(mem.get("id")), str(mem.get("name")),

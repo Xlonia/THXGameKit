@@ -681,6 +681,28 @@ func _open_project_settings(_id: int = 0) -> void:
 		pub_btn.focus_mode = Control.FOCUS_NONE
 		pub_btn.pressed.connect(_export_public_thxe_now)
 		og.add_child(pub_btn)
+		## 【m176 作者令】假设自机（两类预览的参照角色——敌方运动/剪辑预览缺自机）
+		var ap9 := HBoxContainer.new()
+		ap9.add_theme_constant_override("separation", 8)
+		og.add_child(ap9)
+		var apl9 := Label.new()
+		apl9.text = "假设自机"
+		apl9.custom_minimum_size = Vector2(90, 0)
+		apl9.tooltip_text = "敌方运动/剪辑预览中渲染的自机参照（角色名——空=不画）"
+		ap9.add_child(apl9)
+		var ape := LineEdit.new()
+		ape.text = str(THXKit.scenario_cfg.get("assumed_player", ""))
+		ape.custom_minimum_size = Vector2(140, 0)
+		ape.text_submitted.connect(func(t9: String):
+			THXKit.scenario_cfg["assumed_player"] = t9.strip_edges()
+			ContentFS.write_json("gameAssetBase/thx_kernel_cfg.json", THXKit.scenario_cfg)
+			_set_status("假设自机=%s 已落盘（预览即生效）" % t9.strip_edges()))
+		ape.focus_exited.connect(func():
+			var t10: String = ape.text.strip_edges()
+			if t10 != str(THXKit.scenario_cfg.get("assumed_player", "")):
+				THXKit.scenario_cfg["assumed_player"] = t10
+				ContentFS.write_json("gameAssetBase/thx_kernel_cfg.json", THXKit.scenario_cfg))
+		ap9.add_child(ape)
 		_proj_tabs.add_child(og)
 		pg.name = "插件"
 		pg.add_theme_constant_override("separation", 6)
@@ -1207,12 +1229,14 @@ func _tl_on_trig_moved(ri: int, scope: String, idx: int, old_tick: int, new_tick
 	_set_status("触发器已移至 tick %d（%s·章节页「保存」后落盘）" % [maxi(new_tick, 0), field])
 
 func _renum_nth(text: String, new_tick: int) -> String:
+	## 【m176】只改写 chaptertime 条件数字（帧——内核 chaptertime=章内帧）；
+	## 阈值常量/脚本内数字一律不动（外部审计 E-04/T-12）
 	var re := RegEx.new()
-	re.compile("\\d{2,}")
+	re.compile("chaptertime(\\s*(?:>=|<=|>|<|==|=)\\s*)(\\d+)")
 	var m := re.search(text)
 	if m == null:
 		return text
-	return text.substr(0, m.get_start()) + str(maxi(new_tick, 0)) + text.substr(m.get_end())
+	return text.substr(0, m.get_start(2)) + str(maxi(new_tick, 0)) + text.substr(m.get_end(2))
 
 func _tl_on_bg_moved(ri: int, idx: int, old_tick: int, new_tick: int) -> void:
 	## 背景换装点拖动=tick（名保留——单目无 @ 拖动即成 名@tick 换装列）

@@ -20,6 +20,12 @@ class_name ChapterData
 
 const NAMES_ORDER_FIELD := "order"
 
+## 【m176 B1 时基契约（作者统一口径 20261209·已入用户记忆 43 条）】
+## 内部时基=帧（60fps）；tick=事件帧=0.1 秒=TICK_FRAMES 帧——唯此一处常量，
+## 任何换算点禁止魔法数 6/10 散落。章节级单元格时间值（entrance@/chara_clips@/
+## background@/len）=帧（作者口径"默认帧率"）；片段内部事件 tick=0.1s（×本常量换算）。
+const TICK_FRAMES := 6
+
 static var _chapters: Array = []      ## 注册序（主表行：字符串字典）
 static var _by_id: Dictionary = {}
 
