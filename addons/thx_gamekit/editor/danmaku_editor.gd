@@ -947,14 +947,21 @@ func _process(delta: float) -> void:
 
 func _cp_refresh() -> void:
 	if _cp_canvas != null and _tl_canvas != null:
-		_cp_canvas.set_state(_ch_rows, _tl_canvas.playhead_frame, _clip_lengths_map())
+		## 【m193 作者实测根修】编辑章锁定——时间轴双击进章=章节剪辑模式（只显本章·
+		## 播放头=章内帧），画布同步锁定该章（此前 _chapter_at 全链自动选章=选错对象→
+		## 作者拖进编辑章的角色/运动/片段全不在重建里→圈静止/无轨迹/无弹幕）
+		var eri: int = (int(_tl_canvas.edit_ri) if bool(_tl_canvas.edit_mode) else -1)
+		_cp_canvas.set_state(_ch_rows, _tl_canvas.playhead_frame, _clip_lengths_map(), eri)
 
 func _build_preview_canvas() -> Control:
 	var cpc_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/clip_preview_canvas.gd")
 	_cp_canvas = cpc_cls.new()
 	_cp_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cp_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_cp_canvas.set_state(_ch_rows, 0, _clip_lengths_map())
+	## 【m193】初次构建同样带编辑章锁定+当前播放头（此前恒帧 0+全链——进页第一次显示错对象）
+	var eri0: int = (int(_tl_canvas.edit_ri) if (_tl_canvas != null and bool(_tl_canvas.edit_mode)) else -1)
+	var ph0: int = (int(_tl_canvas.playhead_frame) if _tl_canvas != null else 0)
+	_cp_canvas.set_state(_ch_rows, ph0, _clip_lengths_map(), eri0)
 	return _cp_canvas
 
 func _preview_active_clip() -> void:
@@ -1033,6 +1040,12 @@ func _build_timeline_panel() -> Control:
 		_tl_canvas.music_dur_written.connect(_tl_on_music_dur) ## 【m152】音乐结尾拖动=改播放时长
 	if not _tl_canvas.moves_moved.is_connected(_tl_on_moves_moved):
 		_tl_canvas.moves_moved.connect(_tl_on_moves_moved) ## 【m154 #10】关键帧菱形拖动
+		if not _tl_canvas.anim_moved.is_connected(_tl_on_anim_moved):
+			_tl_canvas.anim_moved.connect(_tl_on_anim_moved) ## 【m191 点41】动画菱形拖动写回
+		if not _tl_canvas.anim_selected.is_connected(_tl_on_anim_selected):
+			_tl_canvas.anim_selected.connect(_tl_on_anim_selected)
+		if not _tl_canvas.edit_mode_changed.is_connected(_tl_on_edit_mode_changed):
+			_tl_canvas.edit_mode_changed.connect(_tl_on_edit_mode_changed) ## 【m193】进出编辑章→画布锁定跟随
 	if not _tl_canvas.chara_moved.is_connected(_tl_on_chara_moved):
 		_tl_canvas.chara_moved.connect(_tl_on_chara_moved) ## 【m171 轨道树】角色出场块平移
 	if not _tl_canvas.chara_selected.is_connected(_tl_on_chara_selected):
@@ -1188,6 +1201,48 @@ func _tl_on_moves_moved(ri: int, mv_name: String, old_tick: int, new_tick: int) 
 	_ch_rows[ri]["moves"] = ";".join(out)
 	_tl_canvas.set_rows(_ch_rows)
 	_set_status("运动关键帧 %s 已移至 tick %d（章节页「保存」后落盘）" % [mv_name, new_tick])
+
+func _tl_on_anim_moved(ri: int, idx: int, old_tick: int, new_tick: int) -> void:
+	## 【m191 点41 作者旧计划】动画关键帧拖动=char_anims 条目 tick 改写（格内 idx 定位——
+	## 条目格式"角色:类型@tick:参数"·参数无分号=split 序稳定）
+	if ri < 0 or ri >= _ch_rows.size():
+		return
+	var cell := str(_ch_rows[ri].get("char_anims", ""))
+	var items := cell.split(";", false)
+	if idx < 0 or idx >= items.size():
+		return
+	var t := items[idx].strip_edges()
+	var c1 := t.find(":")
+	if c1 <= 0:
+		return
+	var nm := t.substr(0, c1).strip_edges()
+	var rest := t.substr(c1 + 1) ## 类型@tick:参数
+	var at := rest.find("@")
+	var c2 := rest.find(":")
+	if at < 0 or c2 < at:
+		return
+	var ty := rest.substr(0, at).strip_edges()
+	var arg := rest.substr(c2 + 1).strip_edges()
+	items[idx] = "%s:%s@%d:%s" % [nm, ty, maxi(new_tick, 0), arg]
+	_ch_rows[ri]["char_anims"] = ";".join(items)
+	_tl_canvas.set_rows(_ch_rows)
+	_set_status("动画关键帧 %s:%s 已移至 tick %d（章节页「保存」后落盘）" % [nm, ty, maxi(new_tick, 0)])
+
+func _tl_on_anim_selected(ri: int, idx: int, tick: int) -> void:
+	## 【m191 点41】动画菱形点选=状态提示（右坞编辑随后续批）
+	if ri < 0 or ri >= _ch_rows.size():
+		return
+	var items := str(_ch_rows[ri].get("char_anims", "")).split(";", false)
+	if idx < 0 or idx >= items.size():
+		return
+	_set_status("已选动画关键帧：%s（tick %d）——拖动改 tick；动画编辑=右坞随后续批" % [items[idx].strip_edges(), tick])
+
+func _tl_on_edit_mode_changed(on: bool, ri: int) -> void:
+	## 【m193 作者实测根修】进出章节剪辑模式→剪辑预览画布锁定跟随该章并立即重刷
+	## （此前信号无人消费——画布恒全链自动选章=编辑章数据不进重建）
+	_cp_refresh()
+	if on:
+		_set_status("章节剪辑模式——剪辑预览已锁定本章（播放头=章内帧）")
 
 func _tl_on_music_dur(ri: int, dur: int) -> void:
 	## 【m152 #6 追加】音乐条目结尾拖动=调整播放时长（章节属性 music_dur——表尾列）
@@ -2665,6 +2720,8 @@ func _on_ws_selected(key: String) -> void:
 func _ws_pick(page_key: String) -> void:
 	_show_main_page(page_key)
 	_mount_ws_docks(page_key) ## 【m189 作者令】子页切换=右坞随子页换装（位置=运动+模特/数据表单=弹幕）
+	if page_key == "clipview":
+		_cp_refresh() ## 【m192】切回剪辑预览页=按当前播放头重刷（改片段/章节后画布陈旧根除）
 	if _shell_v2 != null:
 		for k in _WS_TABS:
 			for t in _WS_TABS[k]:

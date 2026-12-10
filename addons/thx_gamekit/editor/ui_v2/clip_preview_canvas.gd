@@ -31,6 +31,9 @@ const SNAP_MAX_FRAMES := 7200 ## 快照采样上限（【m176 B1 D-01】2 分钟
 var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
 var lengths: Dictionary = {} ## 片段名 → tick 长度
 var playhead := 0
+var edit_row := -1 ## 【m193 作者实测"拖了角色/运动/片段还是没轨迹"根修】>=0=锁定编辑章
+## （时间轴双击进章=章节剪辑模式只显本章·播放头=章内帧——画布此前不知道编辑对象，
+## _chapter_at 全链自动选章=选到别的章→作者拖进编辑章的数据全不在重建里→圈静止/无弹幕）
 
 ## —— 帧状态重建缓存（m191）——
 var _last_f := -1 ## 上次重建帧（连续+1=增量 phy 步进；跳变=全量重积）
@@ -44,17 +47,22 @@ var _frame_chars: Array = [] ## 帧 f 在场角色 [{name,pos,row}]
 var _frame_bg: Texture2D = null ## 帧 f 生效背景
 var _frame_ch: Dictionary = {} ## 帧 f 覆盖章（信息大字用）
 
-func set_state(r: Array, ph: int, lens: Dictionary) -> void:
+func set_state(r: Array, ph: int, lens: Dictionary, edit_ri: int = -1) -> void:
 	rows = r
 	playhead = ph
 	lengths = lens
+	edit_row = edit_ri ## 【m193】编辑章锁定（-1=全链自动选章）
 	_rebuild_frame(ph)
 	queue_redraw()
 
-## —— 全部片段条（跨章节摊平）：[{name, tick, len, ch}] ——
+## —— 全部片段条（跨章节摊平）：[{name, tick, len, ch}]；【m193】锁定编辑章=只取本章
+## （编辑模式播放头=章内帧——全链带会错亮异章片段）
 func _clips() -> Array:
 	var out: Array = []
-	for ch in rows:
+	for ci in rows.size():
+		var ch: Dictionary = rows[ci]
+		if edit_row >= 0 and ci != edit_row:
+			continue
 		for seg in str(ch.get("entrance_clips", "")).split(";", false):
 			var at := seg.find("@")
 			var nm := seg.substr(0, at) if at >= 0 else seg
@@ -262,7 +270,9 @@ func _rebuild_frame(f: int) -> void:
 	var jump := not (f == _last_f + 1 or f == _last_f)
 	if jump:
 		_phy_pos.clear() ## 跳变=积分状态全量重置（出场位重积）
-	var ch: Dictionary = _chapter_at(f)
+	## 章选择：锁定编辑章（时间轴双击进章=章节剪辑模式·播放头=章内帧——直接用该章）
+	## 否则全链自动选章（关卡剪辑跨章视图）
+	var ch: Dictionary = (rows[edit_row] if edit_row >= 0 and edit_row < rows.size() else _chapter_at(f))
 	_frame_ch = ch
 	_last_f = f
 	if ch.is_empty():
