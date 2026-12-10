@@ -1523,7 +1523,7 @@ func _asset_cat(cat: String) -> void:
 			## 运动文件=chara/motion 的 .thx 代码态（role=motion）——扫描固定导出目录+内核/内容侧 chara/motion
 			_thx_pool.clear()
 			var scan_dirs9 := [THXKit.kpath("res://addons/thx_gamekit/data/chara/motion"),
-				ProjectSettings.globalize_path("thx_export")]
+				_thx_export_dir()] ## 【m179 B5 二期 E-07】固定导出目录（user:// 双环境可靠——裸 res 相对路径漏文件）
 			## 【m175 ⑥断点修复】content 项目池走 ContentFS（与 motion_panel 写入同语义——
 			## 此前 globalize 相对路径扫描漏文件=素材库看不见）
 			for f11 in ContentFS.list_dir("gameAssetBase/chara/motion"):
@@ -3525,7 +3525,7 @@ func _build_chapter_page() -> ScrollContainer:
 		refresh_list.call()
 		_ch_list.select(i - 1))
 	reloadb.pressed.connect(func():
-		_ch_rows = ChapterData.csv_rows()
+		_ch_rows = _ch_rows_ordered_load()
 		refresh_list.call()
 		status.text = "已重读 chapters.csv（%d 章）" % _ch_rows.size())
 	saveb.pressed.connect(func():
@@ -3538,8 +3538,11 @@ func _build_chapter_page() -> ScrollContainer:
 				_ch_rows[idx]["entrance_clips"] = (e_clips as LineEdit).text.strip_edges()
 				_ch_rows[idx]["chars"] = (e_chars as LineEdit).text.strip_edges()
 				_ch_rows[idx]["chara_clips"] = (e_cclips as LineEdit).text.strip_edges()
-				_ch_rows[idx]["local_triggers"] = (e_loc as LineEdit).text.strip_edges()
-				_ch_rows[idx]["globe_triggers"] = (e_glb as LineEdit).text.strip_edges()
+			_ch_rows[idx]["local_triggers"] = (e_loc as LineEdit).text.strip_edges()
+			_ch_rows[idx]["globe_triggers"] = (e_glb as LineEdit).text.strip_edges()
+		## 【m179 B5 二期 E-01】保存按编辑器行序重写 order 列（行序=真章序——
+		## 上下移/新建/重排后保存即定序；重读按 order 排序=行序回放·三面一致）
+		_ch_renumber_orders()
 		## 【m162 A9 分流（作者定稿）】模块归属：章节链=关卡数据→不写官方基线
 		## （写工程/发布包落盘）；=游戏数据→照旧基线
 		var mo_ch: int = int(THXKit.scenario_cfg.get("module_owner", {}).get("章节链", 1))
@@ -3553,9 +3556,22 @@ func _build_chapter_page() -> ScrollContainer:
 			status.text = "已保存并应用（%d 章活跃）" % n
 		else:
 			status.text = "保存失败：" + err)
-	_ch_rows = ChapterData.csv_rows()
+	_ch_rows = _ch_rows_ordered_load()
 	refresh_list.call()
 	return sc
+
+## —— 【m179 B5 二期 E-01/K-12 P0】章序 ordered 化（编辑器/预览/实机三面一致）——
+## 加载即按 order 列稳定排序（order 升序·注册序次键——与游戏 ChapterData.ordered()
+## 同法）；保存侧按编辑器行序重写 order 列（行序=真章序）——order 与行序永一致，
+## "order 列与物理行序不同则章序错"（审计 D1/E-01）不再可能。
+func _ch_rows_ordered_load() -> Array:
+	return ChapterData.order_rows(ChapterData.csv_rows())
+
+func _ch_renumber_orders() -> void:
+	## 【m179 B5 二期 E-01】行序=真章序——保存前把 order 列重写为行序 1..n
+	## （上下移/新建/重排后保存即定序；重读按 order 排序=行序回放）
+	for i in _ch_rows.size():
+		_ch_rows[i]["order"] = str(i + 1)
 
 ## —— 弹幕页（原主体：事件列表 + 标签页）——
 func _build_danmaku_page() -> HSplitContainer:

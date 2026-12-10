@@ -206,7 +206,7 @@ func _refresh_open_list() -> void:
 			_open_o.add_item(bn)
 			_open_o.set_item_metadata(_open_o.item_count - 1, bn)
 	for pth in [THXKit.kpath("res://addons/thx_gamekit/data/chara/motion"),
-			ProjectSettings.globalize_path("thx_export")]:
+			THXKit.PROJECTS_DIR.path_join("thx_export")]: ## 【m179 B5 二期 E-07】固定导出目录（user://——裸 res 相对路径双环境漏文件）
 		var da := DirAccess.open(pth)
 		if da == null:
 			continue
@@ -476,7 +476,7 @@ func _motion_path(nm: String) -> String:
 	var kp := THXKit.kpath("res://addons/thx_gamekit/data/chara/motion").path_join(nm + ".thx")
 	if FileAccess.file_exists(kp):
 		return kp
-	var xp := ProjectSettings.globalize_path("thx_export").path_join(nm + ".thx")
+	var xp := THXKit.PROJECTS_DIR.path_join("thx_export").path_join(nm + ".thx") ## 【m179 E-07】user:// 固定目录（同编辑器 _thx_export_dir 语义）
 	if FileAccess.file_exists(xp):
 		return xp
 	return ""

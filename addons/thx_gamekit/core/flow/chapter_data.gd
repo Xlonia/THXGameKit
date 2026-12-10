@@ -65,9 +65,15 @@ static func order_of(row: Dictionary) -> int:
 ## 按 order 字段排序的章节序列（总剪辑流转顺序；order 缺省=注册序；
 ## 同 order 并列块=注册序稳定邻接——m118 块扫描依赖，注册序作次键）
 static func ordered() -> Array:
+	return order_rows(_chapters)
+
+## 【m179 B5 二期 E-01/K-12】order_rows=章序排序纯函数（order 升序·注册序次键）
+## ——游戏 ordered() 与编辑器加载（_ch_rows_ordered_load）共用同一语义：
+## 编辑器/预览/实机三面章序一致（审计 D1/E-01 根治）。
+static func order_rows(rows: Array) -> Array:
 	var out: Array = []
-	for i in _chapters.size():
-		var r: Dictionary = (_chapters[i] as Dictionary).duplicate()
+	for i in rows.size():
+		var r: Dictionary = (rows[i] as Dictionary).duplicate()
 		r["_reg_idx"] = i
 		out.append(r)
 	out.sort_custom(func(a, b):

@@ -993,7 +993,11 @@ func _gui_input(event: InputEvent) -> void:
 		queue_redraw()
 	elif event is InputEventMouseMotion and _head_drag:
 		var nf := _frame_at_x((event as InputEventMouseMotion).position.x)
-		if nf != playhead_frame:
+		## 【m179 B5 二期 T-11 P0】拖楔形旗=写锚点（此前只 set_playhead——锚点不动，
+		## 只有右键/顶部带能改）；播放头非播放态视觉跟随锚点
+		if nf != anchor_frame:
+			set_anchor_frame(nf)
+		if not playing and nf != playhead_frame:
 			set_playhead(nf)
 			playhead_moved.emit(playhead_frame)
 	elif event is InputEventMouseMotion and _mus_drag < 0 and _kf_drag < 0:
