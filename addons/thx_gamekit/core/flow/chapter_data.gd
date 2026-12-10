@@ -96,7 +96,7 @@ static func order_rows(rows: Array) -> Array:
 ## =============================================================
 const CSV_PATH_DEFAULT := "res://addons/thx_gamekit/data/chapters.csv"
 const COLUMNS := ["id", "name", "order", "transition", "loop", "goto", "skip", "select", "fix",
-	"music_plan", "music_track", "music_start", "entrance_clips", "chars", "chara_clips", "local_triggers",
+	"music_plan", "music_track", "music_start", "entrance_clips", "chars", "chara_clips", "char_anims", "local_triggers",
 	"globe_triggers", "enemypcs", "boss_data", "background", "moves", "midboss"]
 
 ## 【m170 轨道树数据面（作者策划案"角色剪辑"定稿）】chara_clips=角色搭载片段列
@@ -291,7 +291,58 @@ static func parse_char_entries(cell: String) -> Array:
 				pos = Vector2(float(xy[0]), float(xy[1]))
 		out.append({"name": tg["tag"], "base": tg["base"], "enter": int(parts[1]) if parts.size() > 1 else 0,
 			"exit": int(parts[2]) if parts.size() > 2 else -1, "pos": pos,
-			"move": parts[4].strip_edges() if parts.size() > 4 else "stay"})
+			"move": parts[4].strip_edges() if parts.size() > 4 else "stay",
+			## 【m181 B6 D-05】第 6/7 可选位：timeout=超时强制离场（帧·空/-1=无——
+			## exit=-1 也可超时）；looping=搭载片段循环重发（1=循环——"Boss 循环到被打败"）
+			"timeout": (int(parts[5]) if parts[5].strip_edges() != "" else -1) if parts.size() > 5 else -1,
+			"looping": (1 if parts[6].strip_edges() == "1" else 0) if parts.size() > 6 else 0})
+	return out
+
+## 【m181 B6 D-04 数据面一期】char_anims=角色动画剪辑列（策划案"动画剪辑"定稿——
+## 资源=精灵图集·允许一章多图集）。格式 `角色名:类型@tick:参数;…` 四类型：
+##   play@tick:图集,起始帧,帧率[:长度帧]（动画片段——播至结束或下一动画/结束符）
+##   loop@tick:图集,起始帧,帧率（动画循环——播至被击败或下一动画/结束符）
+##   lock@tick:帧号（锁定=定格上一动画第几帧；同图集衔接=继承帧序号——策划案）
+##   rate@tick:帧率（时间切换=新帧率续播上一动画；同图集衔接=继承帧序号）
+## 消费=char_anim 信号（内核上升沿发·宿主/预览贴图面后续批接线）
+static func parse_char_anims(cell: String) -> Array:
+	var out: Array = []
+	for seg in cell.split(";", false):
+		var t := seg.strip_edges()
+		if t == "":
+			continue
+		var c1 := t.find(":")
+		if c1 <= 0:
+			continue
+		var nm := t.substr(0, c1).strip_edges()
+		var rest := t.substr(c1 + 1)
+		var at := rest.find("@")
+		var c2 := rest.find(":")
+		if at < 0 or c2 < at:
+			continue
+		var ty := rest.substr(0, at).strip_edges()
+		var tk := maxi(int(rest.substr(at + 1, c2 - at - 1).strip_edges()), 0)
+		var arg := rest.substr(c2 + 1).strip_edges()
+		var d := {"chara": nm, "type": ty, "tick": tk, "arg": arg}
+		match ty:
+			"play":
+				var ps := arg.split(",")
+				if ps.size() >= 3:
+					d["sheet"] = ps[0].strip_edges()
+					d["frame0"] = int(ps[1]) if ps[1].is_valid_int() else 0
+					d["fps"] = ps[2].to_float() if ps[2].is_valid_float() else 8.0
+					d["len"] = (int(ps[3]) if ps[3].is_valid_int() else -1) if ps.size() > 3 else -1
+			"loop":
+				var ps2 := arg.split(",")
+				if ps2.size() >= 3:
+					d["sheet"] = ps2[0].strip_edges()
+					d["frame0"] = int(ps2[1]) if ps2[1].is_valid_int() else 0
+					d["fps"] = ps2[2].to_float() if ps2[2].is_valid_float() else 8.0
+			"lock":
+				d["frame_lock"] = int(arg) if arg.is_valid_int() else -1
+			"rate":
+				d["fps"] = arg.to_float() if arg.is_valid_float() else -1.0
+		out.append(d)
 	return out
 
 ## 【m174 作者令】入场片段单元=`名@tick[:长度];…`——长度=裁剪（事件帧锚定·

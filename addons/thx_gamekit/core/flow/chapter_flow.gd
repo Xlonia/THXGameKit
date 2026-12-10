@@ -20,6 +20,7 @@ signal char_exited(ent_name: String)
 signal char_driven(ent_name: String, pos: Vector2)            ## 运动关键帧逐拍编排位
 signal background_changed(path: String)                       ## 背景画面（""=恢复默认）
 signal char_clip_due(ent_name: String, clip_name: String, tick: int, len_ticks: int) ## 【m171】角色搭载片段到点（宿主锚该角色播放；len>0=截断长度）
+signal char_anim(tag: String, entry: Dictionary) ## 【m181 D-04】动画剪辑到点（play/loop/lock/rate——宿主/预览贴图面消费）
 signal chapter_started(mem: Dictionary)
 signal chapter_ended(mem: Dictionary)
 signal flow_finished()                                        ## the_fin 完结
@@ -215,18 +216,34 @@ func flow_until(mem: Dictionary) -> int:
 func begin(mem: Dictionary) -> void:
 	print("[章节] 进入 %s（%s） starter 触发%s" % [str(mem.get("id")), str(mem.get("name")),
 		"" if int(mem.get("_loops", 0)) == 0 else "（第 %d 次循环重进）" % int(mem["_loops"])])
-	chapter_started.emit(mem)
-	## 【m129b 关卡覆盖层（作者裁定"优先关卡——防残缺 exe"）】章启动=
-	## ContentFS 关卡作用域 set（resolve 首查 chapter_<id>/ 覆盖源）
-	ContentFS.set_chapter_scope(str(mem.get("id", "")))
-	fire(mem, "starter")
+	## 【m181 B6 K-09】先清本章旧状态再发 chapter_started（预览收到事件时旧状态已清
+	## ——此前 emit 在清之前=预览拿到旧态后状态被抽走·调度不同步）
 	for key in chars_state.keys():
 		if str(key).begins_with(str(mem.get("id", "")) + "|"):
 			chars_state.erase(key) ## 循环重进：条目状态清（从头再来——scheme）
+	for key3 in _anim_state.keys():
+		if str(key3).begins_with(str(mem.get("id", "")) + "|"):
+			_anim_state.erase(key3) ## 动画剪辑上升沿态同步清（【m181 D-04】）
 	for key2 in _phy_state.keys():
 		if str(key2).begins_with(str(mem.get("id", "")) + "|"):
 			_phy_state.erase(key2) ## phy 积分态同步清（段位重算）
+	chapter_started.emit(mem)
+	## 【m129b 关卡覆盖层（作者裁定"优先关卡——防残缺 exe"）】章启动=
+	## ContentFS 关卡作用域 set（resolve 首查 chapter_<id>/ 覆盖源）
+	## 【m181 B6 K-08】fix 并列组=全部成员章目录并集（此前逐成员覆盖=最后成员胜·
+	## 并行章资源作用域互相覆盖）——resolve 逐 id 查（content_fs 多 id 语义）
+	ContentFS.set_chapter_scope(_run_scope_ids())
+	fire(mem, "starter")
 	entrance.emit(mem) ## 入场片段（宿主播——锚=演出方领队）
+
+func _run_scope_ids() -> String:
+	## 【m181 B6 K-08】当前 run 全部成员章 id 并集（逗号分隔——单章=单 id 向后兼容）
+	var ids: Array = []
+	for m in run:
+		var cid := str(m.get("id", ""))
+		if cid != "" and not ids.has(cid):
+			ids.append(cid)
+	return ",".join(ids)
 
 func end(mem: Dictionary) -> void:
 	fire(mem, "finner")
@@ -379,14 +396,23 @@ func chars_tick(mem: Dictionary) -> void:
 			char_entered.emit(str(ce["name"]), ce["pos"]) ## 【m176 B2】发实例标（宿主剥标·预览 tag 活态）
 			st["entered"] = true
 			st["base"] = str(ce["base"])
+			st["timeout"] = int(ce.get("timeout", -1)) ## 【m181 D-05】超时离场（帧·-1=无）
+			st["looping"] = int(ce.get("looping", 0)) ## 【m181 D-05】搭载片段循环（1=循环——Boss 循环到被打败）
 			chars_state[key] = st
 		elif bool(st["entered"]) and int(ce["exit"]) >= 0 and lt >= int(ce["exit"]):
 			st["entered"] = false
 			chars_state[key] = st
 			if not _ch_base_entered_any(ch_id, str(ce["base"])):
 				char_exited.emit(str(ce["name"])) ## 【m176 B2】发实例标（宿主剥标用 base；预览按 tag 活态）
+		elif bool(st["entered"]) and int(st.get("timeout", -1)) > 0 and lt >= int(ce["enter"]) + int(st["timeout"]):
+			## 【m181 B6 D-05】timeout=超时强制离场（exit=-1 也可超时——"出场到超时"）
+			st["entered"] = false
+			chars_state[key] = st
+			if not _ch_base_entered_any(ch_id, str(ce["base"])):
+				char_exited.emit(str(ce["name"]))
 	moves_tick(mem, lt, ch_id)
 	clips_tick(mem, lt, ch_id)
+	anims_tick(mem, lt, ch_id)
 	bg_tick(mem, lt, ch_id)
 
 ## 【m173】实例标级在场判定（搭载片段门——chara_clips 的 chara=带标全名）
@@ -414,15 +440,58 @@ func _ch_base_entered_any(ch_id: String, base: String) -> bool:
 func clips_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
 	for cc in ChapterData.parse_chara_clips(str(mem.get("chara_clips", ""))):
 		var key: String = ch_id + "|cc|" + str(cc["chara"]) + "|" + str(cc["clip"]) + "|" + str(cc["tick"])
-		var st: Dictionary = chars_state.get(key, {"fired": false})
-		if bool(st["fired"]):
-			continue
+		var st: Dictionary = chars_state.get(key, {"fired": false, "last_due": -1})
 		if not _ch_entered_any(ch_id, str(cc["chara"])):
 			continue ## 未出场不搭载（【m174】chara=实例标全名——精确到同名实例）
-		if lt >= int(cc["tick"]):
+		## 【m181 B6 D-05】looping=该角色搭载片段循环重发（角色级字段——chars 条目
+		## "Boss 循环到被打败"：片段播完一个周期再发·周期=自然长或 len 截断长）
+		var est: Dictionary = _ch_state_of(ch_id, str(cc["chara"]))
+		var looping := int(est.get("looping", 0)) == 1
+		if bool(st["fired"]) and not looping:
+			continue
+		var due := int(cc["tick"])
+		if looping and bool(st["fired"]):
+			due = int(st.get("last_due", due)) + _cc_period_f(str(cc["clip"]), int(cc.get("len", -1)))
+		if lt >= due:
 			st["fired"] = true
+			st["last_due"] = maxi(due, int(cc["tick"]))
 			chars_state[key] = st
 			char_clip_due.emit(str(cc["chara"]), str(cc["clip"]), int(cc["tick"]), int(cc.get("len", -1))) ## 【m176 B2】发实例标（宿主剥标 base 锚实体·预览按 tag 活态门）
+
+## 【m181 D-05】实例标状态回查（timeout/looping 消费——chars_tick 入场时写入）
+func _ch_state_of(ch_id: String, nm: String) -> Dictionary:
+	var pre := ch_id + "|" + nm + "|"
+	for k2 in chars_state.keys():
+		if str(k2).begins_with(pre):
+			return chars_state[k2]
+	return {}
+
+## 【m181 D-05】搭载片段循环周期=自然长（帧）；len 截断=按 len；解析失败=1 tick 兜底
+func _cc_period_f(clip_name: String, len_frames: int) -> int:
+	var cd: ClipData = THXKit.resolve_clip(clip_name)
+	var nat := (cd.effective_length() * ChapterData.TICK_FRAMES) if cd != null else ChapterData.TICK_FRAMES
+	if len_frames > 0:
+		nat = mini(nat, len_frames)
+	return maxi(nat, ChapterData.TICK_FRAMES)
+
+## 【m181 D-04 数据面一期】char_anims 上升沿（同 clips 门——未出场不发）；
+## 消费=char_anim 信号（宿主/预览贴图面后续批接线；触发器面已可用）
+var _anim_state: Dictionary = {} ## ch_id|anim序 → {fired}
+
+func anims_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
+	var ans := ChapterData.parse_char_anims(str(mem.get("char_anims", "")))
+	for i in ans.size():
+		var an: Dictionary = ans[i]
+		var key := ch_id + "|anim|" + str(i)
+		var st: Dictionary = _anim_state.get(key, {"fired": false})
+		if bool(st["fired"]):
+			continue
+		if not _ch_entered_any(ch_id, str(an["chara"])):
+			continue
+		if lt >= int(an["tick"]):
+			st["fired"] = true
+			_anim_state[key] = st
+			char_anim.emit(str(an["chara"]), an)
 
 ## 【m171 背景换装点】background 多目="名@tick;…"——章内到点换装（上升沿；
 ## tick<=0 目=章首——advance 已发过，此处不重发）

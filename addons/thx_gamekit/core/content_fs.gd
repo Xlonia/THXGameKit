@@ -53,18 +53,19 @@ static func content_root() -> String:
 static var _chapter_id := "" ## 当前章（ChapterFlow 章启动 set/flow 完结清）
 
 static func set_chapter_scope(id: String) -> void:
-	_chapter_id = id
+	_chapter_id = id ## 【m181 K-08】fix 并列组=逗号分隔多 id（resolve 逐 id 查——作用域并集非覆盖）
 
 static func chapter_scope() -> String:
 	return _chapter_id
 
 static func resolve(rel: String) -> String:
 	var rel2 := rel.trim_prefix("res://").trim_prefix("/")
-	## ⓪ 关卡覆盖层
+	## ⓪ 关卡覆盖层（【m181 K-08】多 id 逐个查——fix 并列组全部成员的章目录可用）
 	if _chapter_id != "":
-		var cp := content_root().path_join("chapter_" + _chapter_id).path_join(rel2)
-		if FileAccess.file_exists(cp):
-			return cp
+		for cid in _chapter_id.split(",", false):
+			var cp := content_root().path_join("chapter_" + cid.strip_edges()).path_join(rel2)
+			if FileAccess.file_exists(cp):
+				return cp
 	## ① content/（外置——唯一可写来源；开发环境=基线原位）
 	var p := content_root().path_join(rel2)
 	if FileAccess.file_exists(p):
