@@ -619,15 +619,16 @@ func _pv_drag_to(field_pos: Vector2) -> void:
 		on_playhead.call(_pv_t, _pv_pos, _pv_alpha, _pv_playing)
 
 func _pv_num(s2: String, t_f: float, dflt: float) -> float:
-	## 弹幕参数与运算（数值直读/表达式 t=段内帧）
+	## 弹幕参数与运算（数值直读/表达式 t=段内帧；【m191 点46】tx/ty=运动目标——
+	## 预览取假设自机位 (60,200) 与内核 target_pos 默认同款）
 	var ss := s2.strip_edges()
 	if ss == "":
 		return dflt
 	if ss.is_valid_float():
 		return ss.to_float()
 	var ex := DanmakuExpr.new()
-	if ex.compile(ss, PackedStringArray(["t"])):
-		return ex.execute_dict({"t": t_f}, dflt)
+	if ex.compile(ss, PackedStringArray(["t", "tx", "ty"])):
+		return ex.execute_dict({"t": t_f, "tx": 60.0, "ty": 200.0}, dflt)
 	return dflt
 
 func _pv_step() -> void:

@@ -41,6 +41,8 @@ signal clip_copied(chapter_idx: int, clip_name: String, tick: int) ## 【m147 Ct
 signal clip_dropped(ri: int, clip_name: String, tick_rel: int) ## 【m151 #6 素材片段拖入落轨】
 signal music_dur_written(ri: int, dur: int) ## 【m152 音乐结尾拖动=改播放时长】
 signal moves_moved(ri: int, mv_name: String, old_tick: int, new_tick: int) ## 【m154 #10 关键帧拖动】
+signal anim_moved(ri: int, idx: int, old_tick: int, new_tick: int) ## 【m191 点41 动画关键帧拖动=char_anims tick 写回】
+signal anim_selected(ri: int, idx: int, tick: int) ## 【m191 点41 动画关键帧点选】
 signal chara_moved(ri: int, chara_name: String, seg_i: int, old_enter: int, old_exit: int, new_enter: int) ## 【m171 角色块拖动=出场/离场平移】
 signal chara_selected(ri: int, chara_name: String, seg_i: int) ## 【m173 作者令】角色块点选（高亮+🗑 删出场条目）
 signal cclip_moved(ri: int, chara: String, clip: String, old_tick: int, new_tick: int) ## 【m171 角色片段子轨拖 tick】
@@ -72,6 +74,10 @@ var _kf_drag := -1 ## 【m154 #10】运动关键帧菱形拖动（章节 ri；-1
 var _kf_drag_name := ""
 var _kf_drag_old := -1
 var _kf_drag_tick := -1
+var _anim_drag := -1 ## 【m191 点41】动画关键帧拖动（章节 ri；-1=无）
+var _anim_drag_idx := -1
+var _anim_drag_old := 0
+var _anim_drag_tick := 0
 var _mus_hover := -1
 var _clip_drag_off := 0.0
 var snap_step := 1 ## 🧲吸附（10=对齐事件帧）
@@ -94,6 +100,7 @@ var edit_ri := -1
 signal edit_mode_changed(editing: bool, ri: int)
 var _ch_bars: Array = [] ## [{ri, seg_i, name, enter, exit, rect}]（角色出场块）
 var _cc_rects: Array = [] ## [{ri, chara, clip, tick, len, rect}]（角色片段块）
+var _anim_stamps: Array = [] ## 【m191 点41】[{ri, idx, chara, tick, rect}]（动画关键帧菱形）
 var _trig_stamps: Array = [] ## [{ri, scope, idx, tick, x, drag}]（触发器旗）
 var _bg_blocks: Array = [] ## [{ri, idx, tick, rect}]（背景换装块）
 var _cc_drag := -1
@@ -286,10 +293,21 @@ func _rebuild_tracks() -> void:
 		if bool(_expanded.get(str(cn4), false)):
 			var seen_c := {}
 			for row2 in rows:
-				for cc in ChapterData.parse_chara_clips(str(row2.get("chara_clips", ""))):
-					if str(cc["chara"]) == str(cn4) and not seen_c.has(str(cc["clip"])):
-						seen_c[str(cc["clip"])] = true
-						_vrows.append({"kind": "cclip", "chara": str(cn4), "clip": str(cc["clip"])})
+					for cc in ChapterData.parse_chara_clips(str(row2.get("chara_clips", ""))):
+						if str(cc["chara"]) == str(cn4) and not seen_c.has(str(cc["clip"])):
+							seen_c[str(cc["clip"])] = true
+							_vrows.append({"kind": "cclip", "chara": str(cn4), "clip": str(cc["clip"])})
+					## 【m191 点41 作者旧计划】动画轨=char_anims 类关键帧子轨（有条目才出现）
+					var has_anim := false
+					for row3 in rows:
+						for ca in ChapterData.parse_char_anims(str(row3.get("char_anims", ""))):
+							if str(ChapterData.split_chara_tag(str(ca["chara"]))["base"]) == str(ChapterData.split_chara_tag(cn4)["base"]):
+								has_anim = true
+								break
+						if has_anim:
+							break
+					if has_anim:
+						_vrows.append({"kind": "anim", "chara": str(cn4)})
 	for i in _extra_needed():
 		_vrows.append({"kind": "extra", "idx": i})
 	_vrows.append({"kind": "trig"})
@@ -392,6 +410,8 @@ func _draw() -> void:
 				lc = Color("d8e8f8")
 			"cclip":
 				lbl = "  ↳ " + str(vr["clip"])
+			"anim":
+				lbl = "  ↳ 动画"
 			"extra":
 				lbl = "附加轨" if int(vr.get("idx", 0)) == 0 else "附加+%d" % int(vr.get("idx", 0))
 			"trig":
@@ -438,6 +458,8 @@ func _draw() -> void:
 				_draw_chara_row(vr2, ri, x0, x1, ly2)
 			elif kind2 == "cclip":
 				_draw_cclip_row(vr2, ri, x0, x1, ly2)
+			elif kind2 == "anim":
+				_draw_anim_row(vr2, ri, x0, x1, ly2)
 			elif kind2 == "extra":
 				_draw_extra_row(vr2, ri, x0, x1, ly2)
 			elif kind2 == "trig":
@@ -499,6 +521,42 @@ func _draw_chara_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -
 		draw_colored_polygon(PackedVector2Array([
 			Vector2(mtx, my - 6), Vector2(mtx + 6, my), Vector2(mtx, my + 6), Vector2(mtx - 6, my)]),
 			Color("eeb30b") if hot else Color("eeb30b", 0.75))
+
+## —— 【m191 点41】动画轨（char_anims 类关键帧：四类型菱形+缩写字标——拖动=tick 写回）——
+## char_anims=章节级一列（单元格序=条目序）：过滤本 base 条目画菱形；
+## 命中表记 (ri=章行, idx=格内序)——宿主写回按格重建同序条目。
+func _draw_anim_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -> void:
+	var cn := str(vr["chara"])
+	var cn_base: String = str(ChapterData.split_chara_tag(cn)["base"])
+	var cell := str(rows[ri].get("char_anims", ""))
+	var ca_list := ChapterData.parse_char_anims(cell)
+	for it_i in ca_list.size():
+		var ca: Dictionary = ca_list[it_i]
+		if str(ChapterData.split_chara_tag(str(ca["chara"]))["base"]) != cn_base:
+			continue
+		var tk := int(ca["tick"])
+		var hot := (_anim_drag >= 0 and _anim_drag == ri and _anim_drag_idx == it_i)
+		var tx := _anim_drag_tick if hot else tk
+		var mx: float = x0 + tx * px_per_frame
+		var my := ly + _lane_h / 2.0
+		var col := Color("3bc5ff") ## play=蓝
+		match str(ca.get("type")):
+			"loop": col = Color("4ad06a")
+			"lock": col = Color("b88ce8")
+			"rate": col = Color("eeb30b")
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(mx, my - 6), Vector2(mx + 6, my), Vector2(mx, my + 6), Vector2(mx - 6, my)]),
+			col if hot else Color(col.r, col.g, col.b, 0.75))
+		var abbr: String = {"play": "P", "loop": "L", "lock": "K", "rate": "R"}.get(str(ca.get("type")), "?")
+		draw_string(ThemeDB.fallback_font, Vector2(mx + 8, my + 4), abbr, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, col)
+		_anim_stamps.append({"ri": ri, "idx": it_i, "chara": cn_base, "tick": tk, "rect": Rect2(mx - 7, my - 7, 14, 14)})
+
+## 【m191 点41】动画菱形命中
+func _hit_anim(p: Vector2) -> Dictionary:
+	for a in _anim_stamps:
+		if (a["rect"] as Rect2).has_point(p):
+			return a
+	return {}
 
 ## —— 片段子轨（chara_clips 该角色实例：拖块=tick·右缘拖=长度；左缘青条=所属角色）——
 func _draw_cclip_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -> void:
@@ -691,6 +749,15 @@ func _gui_input(event: InputEvent) -> void:
 				_kf_drag_tick = _kf_drag_old
 				kf_selected.emit(_kf_drag, _kf_drag_name, _kf_drag_tick) ## 【m187】选中→右坞跳运动数据
 				return
+			## 【m191 点41】动画关键帧菱形命中（拖动改 tick——金菱形同款交互）
+			var an := _hit_anim(mb.position)
+			if not an.is_empty():
+				_anim_drag = int(an["ri"])
+				_anim_drag_idx = int(an["idx"])
+				_anim_drag_old = int(an["tick"])
+				_anim_drag_tick = _anim_drag_old
+				anim_selected.emit(_anim_drag, _anim_drag_idx, _anim_drag_tick)
+				return
 			## 【m171】触发器楔形旗命中（可拖旗=条目含时间数字）
 			var tg := _hit_trig(mb.position)
 			if not tg.is_empty():
@@ -829,6 +896,12 @@ func _gui_input(event: InputEvent) -> void:
 					moves_moved.emit(_kf_drag, _kf_drag_name, _kf_drag_old, nf_tick)
 				_kf_drag = -1
 				_kf_drag_name = ""
+			if _anim_drag >= 0: ## 【m191 点41】动画菱形释放=tick 写回信号
+				var an_t := maxi(_anim_drag_tick, 0)
+				if an_t != _anim_drag_old:
+					anim_moved.emit(_anim_drag, _anim_drag_idx, _anim_drag_old, an_t)
+				_anim_drag = -1
+				_anim_drag_idx = -1
 			if _mus_drag >= 0:
 				var row_m: Dictionary = rows[_mus_drag]
 				var ro_m: Dictionary = _row_offsets[_mus_drag] if _mus_drag < _row_offsets.size() else {"x0": 0.0}
@@ -999,6 +1072,11 @@ func _gui_input(event: InputEvent) -> void:
 		var mmk := event as InputEventMouseMotion
 		var rok: Dictionary = _row_offsets[_kf_drag] if _kf_drag < _row_offsets.size() else {"x0": 0.0}
 		_kf_drag_tick = maxi(int(round((mmk.position.x - float(rok["x0"])) / px_per_frame)), 0)
+		queue_redraw()
+	elif event is InputEventMouseMotion and _anim_drag >= 0: ## 【m191 点41】动画菱形拖动实时跟随
+		var mma := event as InputEventMouseMotion
+		var roa: Dictionary = _row_offsets[_anim_drag] if _anim_drag < _row_offsets.size() else {"x0": 0.0}
+		_anim_drag_tick = maxi(int(round((mma.position.x - float(roa["x0"])) / px_per_frame)), 0)
 		queue_redraw()
 	elif event is InputEventMouseMotion and _mus_drag >= 0:
 		var mm2 := event as InputEventMouseMotion

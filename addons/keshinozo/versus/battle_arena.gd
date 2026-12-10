@@ -1337,6 +1337,9 @@ func _chapters_tick() -> void:
 		return
 	_ch_bg_video_tick() ## 视频背景首帧适配
 	_ent_mods_tick() ## 【m120】角色修饰操作（stop/setspeed/itemget 轮询+modifiremove 解除）
+	var _ce191 := _ctrl_ent() ## 【m191 点46】运动目标=真自机位（phy 表达式 tx/ty 朝自机运动）
+	if _ce191 != null:
+		_ch_flow.target_pos = _ce191.position
 	_ch_flow.tick()
 	_clip_slots_scan() ## 【m171】setclip 登记的片段槽到点消费（章内拍扫描）
 	if _ch_hud == null and hud != null:

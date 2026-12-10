@@ -109,7 +109,8 @@ func _chapter_at(f: int) -> Dictionary:
 					break
 	return best if not best.is_empty() else first
 
-## phy 表达式编译（chapter_flow._phy_exprs 同语义同源——DanmakuExpr·x;y;speed·上下文 t=段内帧）
+## phy 表达式编译（chapter_flow._phy_exprs 同语义同源——DanmakuExpr·x;y;speed·
+## 上下文 t=段内帧+tx/ty=运动目标【m191 点46】——预览取假设自机 (60,200) 同款默认）
 func _phy_exprs(key: String) -> Array:
 	if not _phy_memo.has(key):
 		var segs := EntityOps._split_top(key) ## 同 chapter_flow（嵌套括号安全拆分）
@@ -119,7 +120,7 @@ func _phy_exprs(key: String) -> Array:
 			var src: String = segs[i].strip_edges() if i < segs.size() else ""
 			if src == "":
 				src = "1" if i == 2 else "0"
-			if not ex.compile(src.replace(">>", ">").replace("<<", "<"), PackedStringArray(["t"])):
+			if not ex.compile(src.replace(">>", ">").replace("<<", "<"), PackedStringArray(["t", "tx", "ty"])):
 				ex = null
 			exs.append(ex)
 		_phy_memo[key] = exs
@@ -159,9 +160,10 @@ func _motion_pos(moves_cell: String, base: String, f: int, enter_pos: Vector2) -
 		var pos: Vector2 = (seg["pos"] as Vector2) if cont else enter_pos
 		var t_from: int = (int(seg["t_f"]) - t0) if cont else 0 ## 上次已积至 t_f-t0-1——续积自该步起
 		while t_from < f - t0:
-			var vx: float = ex_x.execute_dict({"t": float(t_from)}, 0.0) if ex_x != null else 0.0
-			var vy: float = ex_y.execute_dict({"t": float(t_from)}, 0.0) if ex_y != null else 0.0
-			var spd: float = ex_s.execute_dict({"t": float(t_from)}, 1.0) if ex_s != null else 1.0
+			var tctx := {"t": float(t_from), "tx": C_DEFAULT_ORIGIN.x, "ty": C_DEFAULT_ORIGIN.y} ## 【m191 点46】预览目标=默认火力点（假设自机参照域）
+			var vx: float = ex_x.execute_dict(tctx, 0.0) if ex_x != null else 0.0
+			var vy: float = ex_y.execute_dict(tctx, 0.0) if ex_y != null else 0.0
+			var spd: float = ex_s.execute_dict(tctx, 1.0) if ex_s != null else 1.0
 			pos += Vector2(vx, vy) * spd
 			t_from += 1
 		_phy_pos[base] = {"tick": t0, "pos": pos, "t_f": f}

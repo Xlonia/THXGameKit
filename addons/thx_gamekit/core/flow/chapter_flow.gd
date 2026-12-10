@@ -519,6 +519,10 @@ func bg_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
 ## 语义同物理弹幕 x/y/speed）；phy 段激活期间优先于贝塞尔关键帧。
 var _phy_memo: Dictionary = {} ## phy 参数串 → [ex_x, ex_y, ex_spd]
 var _phy_state: Dictionary = {} ## ch_id|名 → {tick, pos}
+## 【m191 点46 作者问"能否朝自机做运动"】运动目标上下文：phy 表达式可用 tx/ty
+## （目标位=宿主注入真自机位/预览注入假设自机位；默认=(60,200) 假设自机同款）。
+## 弹幕表达式引擎同源（DanmakuExpr——gettarget 式目标引用在 phy 用 tx/ty 简式）。
+var target_pos := Vector2(60.0, 200.0)
 
 func _phy_exprs(key: String) -> Array:
 	if not _phy_memo.has(key):
@@ -529,7 +533,7 @@ func _phy_exprs(key: String) -> Array:
 			var src: String = segs[i].strip_edges() if i < segs.size() else ""
 			if src == "":
 				src = "1" if i == 2 else "0"
-			if not ex.compile(src.replace(">>", ">").replace("<<", "<"), PackedStringArray(["t"])):
+			if not ex.compile(src.replace(">>", ">").replace("<<", "<"), PackedStringArray(["t", "tx", "ty"])):
 				ex = null
 			exs.append(ex)
 		_phy_memo[key] = exs
@@ -574,9 +578,12 @@ func moves_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
 		var ex_x = exs[0]
 		var ex_y = exs[1]
 		var ex_s = exs[2]
-		var vx: float = ex_x.execute_dict({"t": t_seg}, 0.0) if ex_x != null else 0.0
-		var vy: float = ex_y.execute_dict({"t": t_seg}, 0.0) if ex_y != null else 0.0
-		var spd: float = ex_s.execute_dict({"t": t_seg}, 1.0) if ex_s != null else 1.0
+		## 【m191 点46】ctx 加 tx/ty（目标位——朝自机运动"朝目标方向单位向量×速度"
+		## 可表达：x=(tx-起点x)/距离·spd 等；t 语义不变=段内帧）
+		var tctx := {"t": t_seg, "tx": target_pos.x, "ty": target_pos.y}
+		var vx: float = ex_x.execute_dict(tctx, 0.0) if ex_x != null else 0.0
+		var vy: float = ex_y.execute_dict(tctx, 0.0) if ex_y != null else 0.0
+		var spd: float = ex_s.execute_dict(tctx, 1.0) if ex_s != null else 1.0
 		seg["pos"] = (seg["pos"] as Vector2) + Vector2(vx, vy) * spd
 		_phy_state[stkey] = seg
 		char_driven.emit(str(nm2), seg["pos"])
