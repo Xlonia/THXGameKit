@@ -47,6 +47,7 @@ signal cclip_moved(ri: int, chara: String, clip: String, old_tick: int, new_tick
 signal cclip_moved_cross(src_ri: int, dst_ri: int, chara: String, clip: String, src_tick: int, dst_tick: int) ## 【m172 作者令：拖动不局限章节——跨章=条目搬家】
 signal cclip_selected(ri: int, chara: String, clip: String, tick: int) ## 【m172 作者令：点选高亮】
 signal entrance_len_written(ri: int, clip_name: String, tick: int, len_ticks: int) ## 【m174 作者令】入场片段右缘拖裁（len≤终止符——不完整播放）
+signal kf_selected(ri: int, mv_name: String, tick: int) ## 【m187 作者令】点选运动关键帧→右坞跳转运动数据界面
 signal cclip_len_written(ri: int, chara: String, clip: String, tick: int, len_ticks: int) ## 【m171 角色片段右缘拖长度】
 signal trig_moved(ri: int, scope: String, idx: int, old_tick: int, new_tick: int) ## 【m171 触发器楔形旗拖 tick】
 signal bg_moved(ri: int, idx: int, old_tick: int, new_tick: int) ## 【m171 背景换装点拖 tick】
@@ -64,6 +65,7 @@ var playing := false ## 【m155 A2】播放中镜像（编辑器同步——拖�
 var sel_row := -1
 var _lane_h := 26.0
 var _head_drag := false
+var _rt_anchor_drag := false ## 【m188】右键拖动锚点中
 var _mus_drag := -1 ## 【m152】音乐结尾拖柄（章节 ri）
 var _kf_drag := -1 ## 【m154 #10】运动关键帧菱形拖动（章节 ri；-1=无）
 var _kf_drag_name := ""
@@ -686,6 +688,7 @@ func _gui_input(event: InputEvent) -> void:
 				_kf_drag_name = str(kf["name"])
 				_kf_drag_old = int(kf["tick"])
 				_kf_drag_tick = _kf_drag_old
+				kf_selected.emit(_kf_drag, _kf_drag_name, _kf_drag_tick) ## 【m187】选中→右坞跳运动数据
 				return
 			## 【m171】触发器楔形旗命中（可拖旗=条目含时间数字）
 			var tg := _hit_trig(mb.position)
@@ -977,11 +980,17 @@ func _gui_input(event: InputEvent) -> void:
 		## 【m171】背景换装块拖动实时跟随
 		_bg_drag_tick = _frame_at_x((event as InputEventMouseMotion).position.x)
 		queue_redraw()
-	elif event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT \
-			and (event as InputEventMouseButton).pressed:
-		## 【m155 A2 修正】右键=锚点空降（播放头不受鼠标控制）
+	elif event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
+		## 【m188 作者令】右键=按住实时拖动锚点定位，放开右键落定（空降单击升级三段式）
 		var rbm := event as InputEventMouseButton
+		_rt_anchor_drag = rbm.pressed
 		set_anchor_frame(_frame_at_x(rbm.position.x))
+		if not playing:
+			set_playhead(anchor_frame)
+			playhead_moved.emit(playhead_frame)
+	elif event is InputEventMouseMotion and _rt_anchor_drag:
+		## 右键按住拖动=锚点实时跟随（播放头不受鼠标控制——m155 A2 语义保留）
+		set_anchor_frame(_frame_at_x((event as InputEventMouseMotion).position.x))
 		if not playing:
 			set_playhead(anchor_frame)
 			playhead_moved.emit(playhead_frame)

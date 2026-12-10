@@ -386,11 +386,33 @@ func _input(event: InputEvent) -> void:
 			else:
 				_slash_last = now9
 	## 【m154 A2 作者模型】空格=从锚点播放/暂停（剪辑/关卡 ws；输入态让路——双击"/"同款豁免）
+	## 【m188 作者令】角色工作区（位置页预览）空格=运动预览播放/暂停；Enter=停止/从头（剪辑+运动同步）
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE:
 		var fo: Control = get_viewport().gui_get_focus_owner()
-		if not (fo is LineEdit or fo is TextEdit) and (_ws_current == "clip" or _ws_current == "chapter"):
-			get_viewport().set_input_as_handled()
-			_tl_toggle_play()
+		if not (fo is LineEdit or fo is TextEdit):
+			if _ws_current == "clip" or _ws_current == "chapter":
+				get_viewport().set_input_as_handled()
+				_tl_toggle_play()
+			elif _ws_current == "chara" and _motion_panel != null:
+				get_viewport().set_input_as_handled()
+				_motion_panel._pv_toggle_play()
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ENTER:
+		var fo2: Control = get_viewport().gui_get_focus_owner()
+		if not (fo2 is LineEdit or fo2 is TextEdit):
+			if _ws_current == "clip" or _ws_current == "chapter":
+				get_viewport().set_input_as_handled()
+				_tl_stop_rewind() ## 停止/从头（⏹ 同款——锚点与播放头归零）
+			elif _ws_current == "chara" and _motion_panel != null:
+				get_viewport().set_input_as_handled()
+				_motion_panel._pv_stop_rewind()
+
+## 【m188】剪辑页停止/从头（Enter 与 ⏹ 同款语义）
+func _tl_stop_rewind() -> void:
+	if _tl_canvas == null:
+		return
+	_tl_canvas.set_anchor_frame(0)
+	_tl_canvas.set_playhead(0)
+	_set_status("已停止（锚点与播放头归零——Enter）")
 
 func _ready() -> void:
 	## 【m137 遮挡硬底】窗口模式最小尺寸（分割条被动适配的下限保护）
@@ -2623,7 +2645,7 @@ func _build_firemap_page() -> Control:
 	_firemap = fm
 	## —— 火力点设置（与角色运动不混谈——可视化下方独立条；数值列写回同检查器）——
 	var fp_cap := Label.new()
-	fp_cap.text = "火力点设置（主机/僚机排布位——px；剪影=中心·拖图即改｜角色运动见右侧竖框）"
+	fp_cap.text = "火力点设置（主机/僚机排布位——px；剪影=中心·拖图即改｜角色运动=右坞「角色运动」页）"
 	fp_cap.add_theme_font_size_override("font_size", 11)
 	fp_cap.add_theme_color_override("font_color", _shell_cls_v2.C_TEXT_DIM)
 	left.add_child(fp_cap)
@@ -2642,29 +2664,8 @@ func _build_firemap_page() -> Control:
 		fe.text_submitted.connect(func(t: String): _fp_field_save(fcol, t))
 		fe.focus_exited.connect(func(): _fp_field_save(fcol, fe.text))
 		fp_row.add_child(fe)
-	## —— 右竖框：角色运动（运动树）——
-	var mp_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/motion_panel.gd")
-	var mp: Control = mp_cls.new()
-	mp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	mp.size_flags_stretch_ratio = 1.0 ## 1/4 区
-	mp.custom_minimum_size = Vector2(250, 0)
-	mp.on_status = func(t: String): _set_status(t)
-	mp.on_playhead = func(t: float, pos: Vector2, alpha: float, playing: bool):
-		if _firemap != null:
-			_firemap.set_motion_frame(pos, alpha, playing) ## 【m175 作者令】运动预览=主画布
-	mp.on_fp_mode = func(on: bool):
-		if _firemap != null:
-			_firemap.set_fp_mode(on) ## 【m186 反转】默认运动预览·勾选=火力点预览
-	_firemap.on_silhouette_drag = func(fp: Vector2):
-		if _motion_panel != null:
-			_motion_panel._pv_drag_to(fp) ## 【m186】拖动剪影=摆继承起点
-	mp.on_land = func(): _motion_land_to_chapter() ## 【m178 B4b D-06】⤓轨→本章 moves 落地
-	h.add_child(mp)
-	_motion_panel = mp
 	if _chara_current != "":
 		fm.set_chara(_chara_current)
-		mp.set_chara(_chara_current)
 	return h
 
 func _fp_field_save(col: String, val: String) -> void:
@@ -2835,6 +2836,29 @@ func _build_chara_inspector() -> Control:
 	gob.pressed.connect(func(): _ws_pick("chara"))
 	evp.add_child(gob)
 	tabs.add_child(evp)
+	## 【m188 作者令】角色运动=右坞标签页（区域随右坞宽度调整而调整——UI 锚定右坞
+	## 左侧正常排布；此前中央右竖框+元件自适应=文字竖排/输入框巨大滑稽现状撤销；
+	## 位置页=主画布预览目标不变——预览桥跨坞引用运行时读取）
+	var mp_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/motion_panel.gd")
+	var mp: Control = mp_cls.new()
+	mp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mp.on_status = func(t: String): _set_status(t)
+	mp.on_playhead = func(t: float, pos: Vector2, alpha: float, playing: bool):
+		if _firemap != null:
+			_firemap.set_motion_frame(pos, alpha, playing) ## 【m175 作者令】运动预览=主画布
+	mp.on_fp_mode = func(on: bool):
+		if _firemap != null:
+			_firemap.set_fp_mode(on) ## 【m186 反转】默认运动预览·勾选=火力点预览
+	_firemap.on_silhouette_drag = func(fp: Vector2):
+		if _motion_panel != null:
+			_motion_panel._pv_drag_to(fp) ## 【m186】拖动剪影=摆继承起点
+	mp.on_land = func(): _motion_land_to_chapter() ## 【m178 B4b D-06】⤓轨→本章 moves 落地
+	mp.name = "角色运动"
+	tabs.add_child(mp)
+	if _chara_current != "":
+		mp.set_chara(_chara_current)
+	_motion_panel = mp
 	return v
 
 ## 字段写回（检查器统一出口——回车/失焦；占比>1 拒绝写回=警示语义）

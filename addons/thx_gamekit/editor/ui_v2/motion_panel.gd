@@ -35,6 +35,7 @@ var _sel_lbl: Label = null
 var _open_o: OptionButton = null ## 【m173】打开=池清单（三目录扫描）
 var _ppf := 0.9 ## 轨道 px/帧
 var _tr_drag := -1 ## 拖动段 idx
+var _rt_drag := false ## 【m188】右键拖动播放头中
 var _tr_drag_off := 0.0
 ## —— 【m175】运动预览（主画布播放——面板持播放态·帧回调桥接 firemap）——
 var on_playhead: Callable = Callable() ## (t_f, pos, alpha, playing) → 编辑器桥 _firemap.set_motion_frame
@@ -169,15 +170,16 @@ func _ready() -> void:
 	g.add_theme_constant_override("h_separation", 8)
 	v.add_child(g)
 	for fd in FIELDS:
+		## 【m188 作者令】标签=字段名（begin_x…——中文说明入 tooltip；此前显示中文
+		## 描述且换行自适应=文字竖排/输入框巨大滑稽现状撤销——右坞宽内正常排布）
 		var l := Label.new()
-		l.text = fd[1]
+		l.text = fd[0]
 		l.add_theme_color_override("font_color", C_TEXT_DIM)
 		l.tooltip_text = fd[1]
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART ## 【m187】竖框窄——标签换行不挤压输入框（偏右 UI 停靠）
 		g.add_child(l)
 		var e := LineEdit.new()
-		e.custom_minimum_size = Vector2(64, 0)
-		e.size_flags_horizontal = Control.SIZE_EXPAND_FILL ## 【m187】输入框停靠右侧（吃满剩余宽）
+		e.custom_minimum_size = Vector2(100, 0)
+		e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		e.placeholder_text = "表达式/数值"
 		var col: String = fd[0]
 		e.text_submitted.connect(func(_t: String): _save_motion())
@@ -450,9 +452,23 @@ func _track_hit(p: Vector2) -> int:
 	return -1
 
 func _track_input(event: InputEvent) -> void:
-	## 【m187 作者令】右键=播放头空降定位（弹幕时间轴同款交互·几轮补齐）
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and (event as InputEventMouseButton).pressed:
-		_pv_t = _snap10(maxi(int(round((event as InputEventMouseButton).position.x / _ppf)), 0))
+	## 【m188 作者令】右键=按住实时拖动播放头，放开右键落定（弹幕时间轴同款语义升级）
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		var mrb := event as InputEventMouseButton
+		if mrb.pressed:
+			_rt_drag = true
+			_pv_t = _snap10(maxi(int(round(mrb.position.x / _ppf)), 0))
+		else:
+			_rt_drag = false
+		_pv_seg_key = ""
+		if on_playhead.is_valid():
+			on_playhead.call(_pv_t, _pv_pos, _pv_alpha, _pv_playing)
+		if _track != null:
+			_track.queue_redraw()
+		return
+	## 右键按住拖动=播放头实时跟随
+	if event is InputEventMouseMotion and _rt_drag:
+		_pv_t = _snap10(maxi(int(round((event as InputEventMouseMotion).position.x / _ppf)), 0))
 		_pv_seg_key = ""
 		if on_playhead.is_valid():
 			on_playhead.call(_pv_t, _pv_pos, _pv_alpha, _pv_playing)
@@ -621,6 +637,29 @@ func _process(delta: float) -> void:
 		_track.queue_redraw() ## 轨上播放头随动
 	if on_playhead.is_valid():
 		on_playhead.call(_pv_t, _pv_pos, _pv_alpha, true)
+
+## 【m188 作者令】空格=播放/暂停切换（▶ 同源——不重置坐标·续播/暂停）
+func _pv_toggle_play() -> void:
+	if _pv_fp_mode: ## 火力点编辑态先切回运动预览
+		_pv_btn.button_pressed = false
+		_pv_set_enabled(false)
+	_pv_playing = not _pv_playing
+	if on_playhead.is_valid():
+		on_playhead.call(_pv_t, _pv_pos, _pv_alpha, _pv_playing)
+	if _track != null:
+		_track.queue_redraw()
+
+## 【m188 作者令】Enter=停止/从头（停播+播放头与坐标归起始点）
+func _pv_stop_rewind() -> void:
+	_pv_playing = false
+	_pv_t = 0.0
+	_pv_seg_key = ""
+	_pv_pos = Vector2(200, 200)
+	_pv_alpha = 1.0
+	if on_playhead.is_valid():
+		on_playhead.call(_pv_t, _pv_pos, _pv_alpha, false)
+	if _track != null:
+		_track.queue_redraw()
 
 ## 【m187 作者令】▶=从 0 播放（覆盖角色坐标为起始点——不保留上次末位/拖点位）
 func _pv_play_from_start() -> void:
