@@ -110,6 +110,11 @@ func set_spell(sp: SpellData) -> void:
 	queue_redraw()
 
 func _resolve_ev_any(n: String) -> DanmakuEventData:
+	## 【m192 根修】五级=工作集>THXKit.mod>THXKit.official>GameGlobals.mod>
+	## GameGlobals.official——工作集改参实时可见（预览忠实性）
+	var e: DanmakuEventData = THXKit.resolve_event_by_name(n)
+	if e != null:
+		return e
 	return GameGlobals.get_event(n)
 
 func _clip_cycle_len(c: ClipData) -> int:
@@ -298,7 +303,7 @@ func bullet_hit_query(_cx: float, _cy: float, _r: float, _s: int, _e) -> Diction
 func spawn_event_by_name(event_name: String, at: Vector2, side: int, depth: int) -> void:
 	if depth > Bullet.MAX_DEPTH:
 		return
-	var chain: DanmakuEventData = GameGlobals.get_event(event_name)
+	var chain: DanmakuEventData = _resolve_ev_any(event_name) ## 【m192】五级链统一
 	if chain == null:
 		return
 	var b := Bullet.new()

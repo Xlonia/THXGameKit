@@ -449,9 +449,12 @@ func official_csvs() -> Dictionary:
 
 ## 事件查询（mod 覆盖官方）
 func get_event(event_name: String) -> DanmakuEventData:
-	if mod_events.has(event_name):
-		return mod_events[event_name]
-	return official_events.get(event_name)
+	## 【m192 预览断链根修】三级解析=工作集>Mod>官方（与 resolve_event_by_name
+	## 同语义）。此前只查 mod/官方二级池——预览链（剪辑页帧重建快照/章节预览/
+	## 预览舞台/试炼场）的 resolver 全走本函数=**编辑器工作集事件（新建/改参
+	## 未固化）永远解析不到=快照静默 0 弹**（"剪辑页面预览一直不行"根因——
+	## 弹幕页预览直用 events 数组、角色页运动预览不走事件池，所以一直正常）。
+	return resolve_event_by_name(event_name)
 
 ## 取某角色某火力槽的全部事件
 ## 优先级：编辑器事件（仅试炼场模式，实时改参可见）> mod > 官方；同名去重

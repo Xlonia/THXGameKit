@@ -225,10 +225,12 @@ func _sync_flow_to_anchor(anchor_f: int) -> void:
 			flow.moves_tick(mem, anchor_f, ch_id)
 
 func _resolve_event(ev_name: String) -> DanmakuEventData:
-	var e: DanmakuEventData = GameGlobals.get_event(ev_name)
+	## 【m192 根修】五级=工作集>THXKit.mod>THXKit.official>GameGlobals.mod>
+	## GameGlobals.official——此前两级链漏工作集=作者新建事件片段预览 0 弹
+	var e: DanmakuEventData = THXKit.resolve_event_by_name(ev_name)
 	if e != null:
 		return e
-	return THXKit.get_event(ev_name)
+	return GameGlobals.get_event(ev_name)
 
 func _resolve_clip(clip_name: String) -> ClipData:
 	for c in GameGlobals.editor_clips:

@@ -197,12 +197,14 @@ func _chara_row(nm: String) -> Dictionary:
 			_db_memo[str(d.get("Name", ""))] = d
 	return _db_memo.get(nm, {})
 
-## 事件解析（编辑器工作集优先——同 chapter_preview._resolve_event 语义）
+## 事件解析（【m192 根修】五级=工作集>THXKit.mod>THXKit.official>GameGlobals.mod>
+## GameGlobals.official——此前两级链漏工作集=新建事件片段快照静默 0 弹=剪辑预览
+## "一直不行"根因；GameGlobals 与 THXKit 为独立池域（编辑器域 mod/官方在此））
 func _resolve_event(ev_name: String) -> DanmakuEventData:
-	var e: DanmakuEventData = GameGlobals.get_event(ev_name)
+	var e: DanmakuEventData = THXKit.resolve_event_by_name(ev_name)
 	if e != null:
 		return e
-	return THXKit.get_event(ev_name)
+	return GameGlobals.get_event(ev_name)
 
 func _resolve_clip(clip_name: String) -> ClipData:
 	for c in GameGlobals.editor_clips:
