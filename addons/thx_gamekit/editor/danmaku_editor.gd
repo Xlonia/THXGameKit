@@ -1417,7 +1417,8 @@ func _cp_mul_save(t: String) -> void:
 ## 【m189 作者令】单个运动事件拖到角色行=该角色 moves phy 编排条目（运动=速度
 ## 语义与内核 phy 同源——x/y/speed 直转 phy(x,y,speed)；预览/实机同一 moves_tick
 ## 消费者；运动事件=独立资产·用户在剪辑中自行编排分组）
-func _tl_on_motion_dropped(ri: int, motion_name: String, tick: int) -> void:
+func _tl_on_motion_dropped(ri: int, motion_name: String, tick: int, chara_name: String = "") -> void:
+	## 【m193】chara_name=落点角色行（拖给谁编谁——此前恒写首个角色行=拖给 B 编到 A）
 	if ri < 0 or ri >= _ch_rows.size() or motion_name == "":
 		return
 	var vx := "0"
@@ -1437,11 +1438,12 @@ func _tl_on_motion_dropped(ri: int, motion_name: String, tick: int) -> void:
 			vx = str(md.get("x")) if str(md.get("x")).strip_edges() != "" else "0"
 			vy = str(md.get("y")) if str(md.get("y")).strip_edges() != "" else "0"
 			spd = str(md.get("speed")) if str(md.get("speed")).strip_edges() != "" else "1"
-	var cn := ""
-	for vr in _tl_canvas._vrows:
-		if str(vr.get("kind")) == "chara":
-			cn = str(vr["name"])
-			break
+	var cn := str(chara_name).strip_edges()
+	if cn == "":
+		for vr in _tl_canvas._vrows: ## 兼容回落（无落点行信息=首行——旧行为）
+			if str(vr.get("kind")) == "chara":
+				cn = str(vr["name"])
+				break
 	if cn == "":
 		return
 	## 【m190 专项】引用注解 |m=运动名（内核忽略·引用面板反查该角色用过的运动事件）

@@ -50,7 +50,7 @@ signal cclip_moved_cross(src_ri: int, dst_ri: int, chara: String, clip: String, 
 signal cclip_selected(ri: int, chara: String, clip: String, tick: int) ## 【m172 作者令：点选高亮】
 signal entrance_len_written(ri: int, clip_name: String, tick: int, len_ticks: int) ## 【m174 作者令】入场片段右缘拖裁（len≤终止符——不完整播放）
 signal kf_selected(ri: int, mv_name: String, tick: int) ## 【m187 作者令】点选运动关键帧→右坞跳转运动数据界面
-signal motion_dropped(ri: int, motion_name: String, tick: int) ## 【m189 作者令】运动事件拖入角色行=moves phy 编排条目
+signal motion_dropped(ri: int, motion_name: String, tick: int, chara_name: String) ## 【m189→m193】运动事件拖入=moves phy 编排（chara_name=落点角色行——此前恒写首行）
 signal cclip_len_written(ri: int, chara: String, clip: String, tick: int, len_ticks: int) ## 【m171 角色片段右缘拖长度】
 signal trig_moved(ri: int, scope: String, idx: int, old_tick: int, new_tick: int) ## 【m171 触发器楔形旗拖 tick】
 signal bg_moved(ri: int, idx: int, old_tick: int, new_tick: int) ## 【m171 背景换装点拖 tick】
@@ -1253,12 +1253,17 @@ func _drop_data(pos: Vector2, data: Variant) -> void:
 		thx_dropped.emit(str((data as Dictionary).get("path", "")))
 		return
 	## 【m189 作者令】角色运动事件拖入角色行=该角色 moves phy 编排条目（单个事件
-	## 拖拽加入剪辑——运动=编排事件/剪辑中相当于关键帧）
+	## 拖拽加入剪辑——运动=编排事件/剪辑中相当于关键帧）；【m193】目标角色=落点行
+	## （pos.y 定位——此前恒写首个角色行=拖给 B 却编到 A）
 	if data is Dictionary and str((data as Dictionary).get("kind", "")) == "motion":
+		var drop_cn := ""
+		var vi_m := _vrow_at_y(pos.y)
+		if vi_m >= 0 and str(_vrows[vi_m].get("kind")) == "chara":
+			drop_cn = str(_vrows[vi_m]["name"])
 		for ro7 in _row_offsets:
 			if pos.x >= float(ro7["x0"]) and pos.x <= float(ro7["x1"]):
 				var tick_m := maxi(int(round((pos.x - float(ro7["x0"])) / px_per_frame)), 0)
-				motion_dropped.emit(int(ro7["ri"]), str((data as Dictionary).get("name", "")), tick_m)
+				motion_dropped.emit(int(ro7["ri"]), str((data as Dictionary).get("name", "")), tick_m, drop_cn)
 				return
 		return
 	## 【m169 作者纠正】角色拖入=出场条目（默认出场=落点 tick、不离场、出场位=场地中心）
