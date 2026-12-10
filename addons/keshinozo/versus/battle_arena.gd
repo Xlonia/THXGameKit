@@ -1861,17 +1861,22 @@ func _entrance_anchor_relay() -> BattleEntity:
 			return e2
 	return null
 
-func _ch_char_enter(ent_name: String, pos: Vector2) -> void:
+func _ch_char_enter(ent_name: String, pos: Vector2, entry: Dictionary) -> void:
 	var tg: Dictionary = ChapterData.split_chara_tag(ent_name) ## 【m176 B2】实例标→base（宿主单实体锚）
 	var base_nm: String = str(tg["base"])
 	for e in entities:
 		if e is BattleEntity and e.chara_name() == base_nm:
 			if e.dead:
 				e.dead = false
-				e.hp = [10, 20, 10] if e.kind == BattleEntity.Kind.PLAYER else [3, 5, 3]
+				e.hp = e.base_hp() ## 【m182】初始 HP=角色 HP0 列/内核统一门（硬编码撤除）
 				e.ap = e._initial_ap()
 			e.position = pos.clamp(Vector2.ZERO, Vector2(400, 400))
-			print("[章节] 角色出场：%s @ %s" % [base_nm, str(pos)])
+			## 【m182 作者令】剪辑 chars 条目第 8 位 hp_mul——该实例 HP 倍乘（逐部位取整）
+			var hpm: float = float(entry.get("hp_mul", 1.0))
+			if hpm > 0.0 and not is_equal_approx(hpm, 1.0):
+				for pi in e.hp.size():
+					e.hp[pi] = roundi(float(e.hp[pi]) * hpm)
+			print("[章节] 角色出场：%s @ %s%s" % [base_nm, str(pos), ("（HP×%s）" % str(hpm)) if not is_equal_approx(hpm, 1.0) else ""])
 			return
 	print("[章节] 角色出场：%s 不在阵容（跳过）" % base_nm)
 
@@ -4729,14 +4734,14 @@ func _use_item(keycode: int) -> void:
 	team_items[0][slot] = int(team_items[0][slot]) - 1
 	match slot:
 		0: ## 疗伤：部位 HP 回一半上限（上限=出厂部位值）
-			var mx: Array = [10, 20, 10] if sel.kind == BattleEntity.Kind.PLAYER else [3, 5, 3]
+			var mx: Array = sel.base_hp() ## 【m182】上限=角色 HP0/统一门（硬编码撤除）
 			for i in 3:
 				sel.hp[i] = mini(int(sel.hp[i]) + int(mx[i] * 0.5), int(mx[i]))
 		1: ## 修理：结界回初始
 			sel.ap = sel._initial_ap()
 		2: ## 复活：原位站起
 			sel.dead = false
-			sel.hp = [10, 20, 10] if sel.kind == BattleEntity.Kind.PLAYER else [3, 5, 3]
+			sel.hp = sel.base_hp() ## 【m182】复活 HP=角色 HP0/统一门
 			sel.ap = sel._initial_ap()
 	_toast("使用道具%d（%s）→ %s（剩 %d）" % [slot + 1, kind_name, sel.chara_name(), int(team_items[0][slot])])
 
@@ -4765,7 +4770,7 @@ func _item_ai_tick() -> void:
 		if dead_m != null and int(team_items[sd][2]) > 0:
 			team_items[sd][2] = int(team_items[sd][2]) - 1
 			dead_m.dead = false
-			dead_m.hp = [10, 20, 10] if dead_m.kind == BattleEntity.Kind.PLAYER else [3, 5, 3]
+			dead_m.hp = dead_m.base_hp() ## 【m182】复活 HP=角色 HP0/统一门
 			dead_m.ap = dead_m._initial_ap()
 			_item_ai_log(sd, 2, dead_m)
 			continue
@@ -4783,7 +4788,7 @@ func _item_ai_tick() -> void:
 		low_ap = low_ap.filter(func(x): return x.side == sd)
 		if int(team_items[sd][0]) > 0 and not low_hp.is_empty():
 			var t1 = low_hp[0]
-			var mx: Array = [10, 20, 10] if t1.kind == BattleEntity.Kind.PLAYER else [3, 5, 3]
+			var mx: Array = t1.base_hp() ## 【m182】上限=角色 HP0/统一门
 			for i in 3:
 				t1.hp[i] = mini(int(t1.hp[i]) + int(mx[i] * 0.5), int(mx[i]))
 			team_items[sd][0] = int(team_items[sd][0]) - 1
@@ -5083,13 +5088,22 @@ func _resolve_hits() -> void:
 		## 旧串匹配误删（约 55 行，角色完全不受伤）；从 battle_arena_20261109i
 		## 原样恢复（去掉已随抑制方案撤除的 clear_zone_reset 段）
 		var r: float = ent.barrier_radius() if ent.ap > 0 else ent.judge_radius()
+		## 【m182 作者令】受击判定自定义形状（仅本体——结界保持圆语义）：
+		## box=判定盒（半边长=judge_radius 即 Determine×Hit_Scale）——粗查询半径取
+		## 外接圆（×√2 保守不漏判），精确判定走 overlaps_shape AABB
+		var eshape := "circle"
+		var qr := r
+		if ent.ap <= 0:
+			eshape = ent.hit_shape()
+			if eshape == "box":
+				qr = r * 1.4143
 		## 【20261003修复·重大】skip_side=本侧（跳过本方法弹）——旧版传 1-ent.side
 		## 把敌方法弹全跳过了（只有友方物弹能打中自己，方向反转的隐性大坑）
 		var keys: Dictionary
 		if bullet_hash_cpp_enabled and bullet_hash_cpp != null and bullet_hash_cpp.count() > 0:
 			## 【防御】count()==0（begin_frame 未跑——smoke 手动直调 _resolve_hits）→跳过 C++（空格查询会越界）
 			## 【审计 Top2】C++ 粗查询（ref_ids）→GD 端 per-hit 成员判定/组装
-			var ids: PackedInt32Array = bullet_hash_cpp.query(ent.position.x, ent.position.y, r, ent.side)
+			var ids: PackedInt32Array = bullet_hash_cpp.query(ent.position.x, ent.position.y, qr, ent.side)
 			keys = {}
 			for rid in ids:
 				var hb: Bullet = _hash_objs[rid] if rid < _hash_objs.size() else null ## 【哈希映射修复】
@@ -5101,7 +5115,7 @@ func _resolve_hits() -> void:
 					continue ## 法弹不伤发射方（与 GD 版同语义）
 				if hb.source == ent and hb.ev.is_phy and not hb.beyond_mask():
 					continue ## 物弹未出友伤遮罩：不打发射者自己
-				if not hb.overlaps_circle(ent.position.x, ent.position.y, r):
+				if not hb.overlaps_shape(ent.position.x, ent.position.y, r, eshape):
 					continue
 				var mode_i: int = 0 if hb.ev.dmg_mode == "N" else (1 if hb.ev.dmg_mode == "I" else 2)
 				var key: int = hb.hit_damage() * 4 + mode_i
@@ -5109,7 +5123,8 @@ func _resolve_hits() -> void:
 					keys[key] = []
 				(keys[key] as Array).append((hb.pos - ent.position).angle())
 		else:
-			keys = bullet_hash.query_keys(ent.position.x, ent.position.y, r, ent.side, ent)
+			## GD 兜底（headless/无 C++）：box 走外接圆近似（qr 保守不漏判）
+			keys = bullet_hash.query_keys(ent.position.x, ent.position.y, qr, ent.side, ent)
 		if keys.is_empty():
 			continue
 		## 首个命中即结算——不排序（作者：能跳则跳）

@@ -59,7 +59,7 @@ static func privates_path() -> String:
 	return PRIVATES_OVERRIDE if PRIVATES_OVERRIDE != "" else _resolve_csv(DATA_BASE, "privates.csv")
 
 const INT_COLS := ["Cruise", "Normal", "Determine", "Defend", "Mag", "Phy", "ID", "Team", "Main_Cd", "Sub_Cd"]
-const FLOAT_COLS := ["Weapon_Muti", "Char_Raid", "Char_Allfire", "Char_Blitz", "Char_Cover", "Char_Elast", "Char_Delay", "Char_Feint",
+const FLOAT_COLS := ["Weapon_Muti", "Hit_Scale", "Char_Raid", "Char_Allfire", "Char_Blitz", "Char_Cover", "Char_Elast", "Char_Delay", "Char_Feint",
 	"main_para_rat", "main_seci_rat", "sub_para_rat"] ## 火力占比三列（作者 2026-10-03 提供）
 const EXPR_COLS := ["main_y", "sub_x", "sub_y", "main_poi_x", "main_poi_y", "sub_poi_x", "sub_poi_y"] ## 可表达式（建议±*/）
 const POI_VARS: PackedStringArray = ["wpcs", "to_c"]
@@ -126,6 +126,8 @@ const COL_DEFAULTS := {
 	"Char_Raid": "0.2", "Char_Allfire": "0.2", "Char_Blitz": "0.2", "Char_Cover": "0.2",
 	"Char_Elast": "0.2", "Char_Delay": "0.2", "Char_Feint": "0.2",
 	"main_para_rat": "0.3", "main_seci_rat": "0.3", "sub_para_rat": "0.3",
+	## 【m182 作者令】受击判定自定义形状与规格倍乘+初始 HP（空=kind 默认——表现不变）
+	"Hit_Shape": "circle", "Hit_Scale": "1", "HP0": "",
 	"NameZH": "未命名", "NameJP": "未命名", "NameEN": "Unnamed",
 }
 
@@ -165,7 +167,8 @@ static func save_row(chara_name: String, row: Dictionary) -> bool:
 	## 【自愈 20261020】角色弹幕列表列缺失时补入表头（写侧迁移——
 	## 防旧表无列时绑定数据被丢弃；新建表头含列的文件原样）
 	## 【m172】motion_track=角色运动单轨列（`名@tick;…`——运动树面板写回）
-	var need := ["main_evs", "sub_evs", "rest_evs", "skill_evs", "spell_evs", "motion_track"]
+	var need := ["main_evs", "sub_evs", "rest_evs", "skill_evs", "spell_evs", "motion_track",
+		"Hit_Shape", "Hit_Scale", "HP0"] ## 【m182】判定形状/规格倍乘/初始 HP（写侧自愈补头）
 	var hdr_keys := []
 	for h in header:
 		hdr_keys.append(String(h).strip_edges().replace("﻿", ""))

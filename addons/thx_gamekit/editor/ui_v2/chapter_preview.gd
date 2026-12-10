@@ -219,7 +219,7 @@ func _sync_flow_to_anchor(anchor_f: int) -> void:
 				var key := ch_id + "|" + nm + "|" + str(ce_i)
 				var cstate: Dictionary = flow.get("chars_state") as Dictionary
 				cstate[key] = {"entered": true, "base": str(ce["base"])}
-				_on_char_enter(nm, ce["pos"] as Vector2)
+				_on_char_enter(nm, ce["pos"] as Vector2, ce)
 		## 2. 按当前 anchor_f 直接求值 moves 贝塞尔位置（或 phy 当前段）
 		if flow.has_method("moves_tick"):
 			flow.moves_tick(mem, anchor_f, ch_id)
@@ -567,7 +567,7 @@ func _on_flow_finished() -> void:
 	_flow_done_flag = true
 	_show_toast("章节链完结（the_fin）——到尾自动回卷")
 
-func _on_char_enter(ent_name: String, pos: Vector2) -> void:
+func _on_char_enter(ent_name: String, pos: Vector2, _entry: Dictionary) -> void:
 	var p := pos.clamp(Vector2.ZERO, Vector2(STAGE_SIZE, STAGE_SIZE))
 	_chars[ent_name] = {"pos": p, "active": true, "trail": PackedVector2Array([p])}
 

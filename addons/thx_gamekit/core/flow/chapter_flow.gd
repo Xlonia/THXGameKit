@@ -15,7 +15,7 @@ extends Node
 
 signal op_requested(op: String, arg: String, where: String)  ## 脚本操作（宿主执行）
 signal entrance(mem: Dictionary)                              ## 章节入场（宿主播片段）
-signal char_entered(ent_name: String, pos: Vector2)
+signal char_entered(ent_name: String, pos: Vector2, entry: Dictionary) ## 【m182】entry=chars 条目（hp_mul 等宿主消费）
 signal char_exited(ent_name: String)
 signal char_driven(ent_name: String, pos: Vector2)            ## 运动关键帧逐拍编排位
 signal background_changed(path: String)                       ## 背景画面（""=恢复默认）
@@ -393,7 +393,7 @@ func chars_tick(mem: Dictionary) -> void:
 		var key: String = ch_id + "|" + str(ce["name"]) + "|" + str(i) ## 【m174 实例化】键=章|实例标|条目序（tag——同名#2 各自归属）
 		var st: Dictionary = chars_state.get(key, {"entered": false, "base": str(ce["base"])})
 		if not bool(st["entered"]) and lt >= int(ce["enter"]):
-			char_entered.emit(str(ce["name"]), ce["pos"]) ## 【m176 B2】发实例标（宿主剥标·预览 tag 活态）
+			char_entered.emit(str(ce["name"]), ce["pos"], ce) ## 【m176 B2】发实例标（宿主剥标·预览 tag 活态·【m182】附条目）
 			st["entered"] = true
 			st["base"] = str(ce["base"])
 			st["timeout"] = int(ce.get("timeout", -1)) ## 【m181 D-05】超时离场（帧·-1=无）

@@ -294,8 +294,10 @@ static func parse_char_entries(cell: String) -> Array:
 			"move": parts[4].strip_edges() if parts.size() > 4 else "stay",
 			## 【m181 B6 D-05】第 6/7 可选位：timeout=超时强制离场（帧·空/-1=无——
 			## exit=-1 也可超时）；looping=搭载片段循环重发（1=循环——"Boss 循环到被打败"）
+			## 【m182 作者令】第 8 可选位：hp_mul=该实例 HP 倍乘（空=1——初始 HP×倍乘）
 			"timeout": (int(parts[5]) if parts[5].strip_edges() != "" else -1) if parts.size() > 5 else -1,
-			"looping": (1 if parts[6].strip_edges() == "1" else 0) if parts.size() > 6 else 0})
+			"looping": (1 if parts[6].strip_edges() == "1" else 0) if parts.size() > 6 else 0,
+			"hp_mul": (parts[7].to_float() if parts[7].strip_edges().is_valid_float() else 1.0) if parts.size() > 7 else 1.0})
 	return out
 
 ## 【m181 B6 D-04 数据面一期】char_anims=角色动画剪辑列（策划案"动画剪辑"定稿——

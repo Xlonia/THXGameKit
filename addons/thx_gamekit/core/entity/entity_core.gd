@@ -101,16 +101,13 @@ func setup(chara_db_row: Dictionary, entity_side: int, entity_kind: int, player_
 	match kind:
 		Kind.PLAYER:
 			ap = 50
-			hp = [10, 20, 10]
 		Kind.MEMBER, Kind.ENEMY:
 			ap = 25
-			hp = [3, 5, 3]
 		Kind.PRIVATE:
 			ap = 5
-			hp = [1, 1, 1]
 			if is_elite_private:
 				ap = 10
-				hp = [2, 2, 2]
+	hp = base_hp() ## 【m182 作者令】初始 HP=角色 HP0 列/内核统一门→kind 默认（硬编码撤除）
 	## 【玩法插件覆盖点】上述默认=THX75 平衡值；插件按自己的数据表覆盖
 	## （例：自走棋插件从自身数据行读取结界/部位值）
 	dead = false
@@ -127,8 +124,56 @@ func setup_private(chara_db_row: Dictionary, entity_side: int, owner: EntityCore
 	local_pos = Vector2.ZERO
 
 ## —— 只读属性 ——
+## 【m182 作者令·受击判定自定义】形状（circle=判定圆默认/box=判定盒——以
+## judge_radius() 为**半径/半边长**）与规格倍乘（Hit_Scale×Determine）；
+## 内核统一覆盖门（scenario_cfg["unify_hit"]="circle:3"/"box:4"·空=不统一
+## ——各角色 CSV 自定义对战表现最终不变）。
+func _unify_hit() -> Dictionary:
+	var raw := str(THXKit.scenario_cfg.get("unify_hit", "")).strip_edges()
+	if raw == "":
+		return {}
+	var ps := raw.split(":")
+	if ps.size() < 2 or not ps[1].is_valid_float():
+		return {}
+	return {"shape": ps[0].strip_edges(), "spec": ps[1].to_float()}
+
+func hit_shape() -> String:
+	var u := _unify_hit()
+	if not u.is_empty():
+		return str(u["shape"])
+	var s := str(db.get("Hit_Shape", "circle")).strip_edges()
+	return s if s != "" else "circle"
+
 func judge_radius() -> float:
-	return float(db.get("Determine", 3)) ## 判定半径=狭义本体必填列
+	## 判定半径=狭义本体必填列 Determine×规格倍乘（box 语义=半边长）
+	var u := _unify_hit()
+	if not u.is_empty():
+		return float(u["spec"])
+	var d := float(db.get("Determine", 3))
+	var sc := float(db.get("Hit_Scale", 1))
+	return d * (sc if sc > 0.0 else 1.0)
+
+## 【m182】初始 HP 基准：统一门（unify_hp="10,20,10"/"10"）→HP0 列（同格式·
+## 空=kind 默认——THX75 平衡值不变）
+func base_hp() -> Array:
+	var raw := str(THXKit.scenario_cfg.get("unify_hp", "")).strip_edges()
+	if raw == "":
+		raw = str(db.get("HP0", "")).strip_edges()
+	if raw != "":
+		var ps := raw.split(",")
+		if ps.size() >= 3 and ps[0].is_valid_float() and ps[1].is_valid_float() and ps[2].is_valid_float():
+			return [int(ps[0].to_float()), int(ps[1].to_float()), int(ps[2].to_float())]
+		if ps.size() == 1 and ps[0].is_valid_float():
+			var v := int(ps[0].to_float())
+			return [v, v, v]
+	match kind:
+		Kind.PLAYER:
+			return [10, 20, 10]
+		Kind.MEMBER, Kind.ENEMY:
+			return [3, 5, 3]
+		Kind.PRIVATE:
+			return [2, 2, 2] if is_elite_private else [1, 1, 1]
+	return [1, 1, 1]
 ## 【结界半径=玩法插件追加】（自走棋：judge+Defend 列）——内核不含 Defend 假设
 func normal_speed() -> float:
 	return float(db.get("Normal", 2)) ## 慢机速度=狭义本体必填列

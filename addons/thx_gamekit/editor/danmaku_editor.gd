@@ -703,6 +703,39 @@ func _open_project_settings(_id: int = 0) -> void:
 				THXKit.scenario_cfg["assumed_player"] = t10
 				ContentFS.write_json("gameAssetBase/thx_kernel_cfg.json", THXKit.scenario_cfg))
 		ap9.add_child(ape)
+		## 【m182 作者令】角色统一（内核设置统一血量/受击判定——空=不统一·
+		## 各角色 CSV 自定义对战表现最终不变；设值=全体角色覆盖）
+		var uh_cap: Label = _shell_cls_v2.make_label(
+			"角色统一（消望插件内核设置——留空=不统一，各角色用自己在角色页设定的血量与判定；填值=全体角色覆盖）", true, 10)
+		uh_cap.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		uh_cap.custom_minimum_size = Vector2(0, 34)
+		og.add_child(uh_cap)
+		for uh in [["unify_hp", "统一血量", "如 10,20,10（武器,机体,机动 三部位）或 10（三部位同值）"],
+				["unify_hit", "统一判定", "形状:规格——如 circle:3（判定圆半径）或 box:4（判定盒半边长）"]]:
+			var uh9 := HBoxContainer.new()
+			uh9.add_theme_constant_override("separation", 8)
+			og.add_child(uh9)
+			var uhl := Label.new()
+			uhl.text = uh[1]
+			uhl.custom_minimum_size = Vector2(90, 0)
+			uhl.tooltip_text = uh[2]
+			uh9.add_child(uhl)
+			var uhe := LineEdit.new()
+			uhe.text = str(THXKit.scenario_cfg.get(uh[0], ""))
+			uhe.placeholder_text = "（不统一）"
+			uhe.custom_minimum_size = Vector2(140, 0)
+			uhe.tooltip_text = uh[2]
+			var uhkey: String = uh[0]
+			uhe.text_submitted.connect(func(t9: String):
+				THXKit.scenario_cfg[uhkey] = t9.strip_edges()
+				ContentFS.write_json("gameAssetBase/thx_kernel_cfg.json", THXKit.scenario_cfg)
+				_set_status("%s=%s 已落盘（空=各角色自定义）" % [uh[1], t9.strip_edges()]))
+			uhe.focus_exited.connect(func():
+				var t11: String = uhe.text.strip_edges()
+				if t11 != str(THXKit.scenario_cfg.get(uhkey, "")):
+					THXKit.scenario_cfg[uhkey] = t11
+					ContentFS.write_json("gameAssetBase/thx_kernel_cfg.json", THXKit.scenario_cfg))
+			uh9.add_child(uhe)
 		_proj_tabs.add_child(og)
 		pg.name = "插件"
 		pg.add_theme_constant_override("separation", 6)
@@ -2687,7 +2720,7 @@ func _build_chara_inspector() -> Control:
 		g.add_theme_constant_override("h_separation", 10)
 		sv.add_child(g)
 		var note: Label = _shell_cls_v2.make_label(
-			"ID/队伍=只读结构数据" if grp[1] == CHARA_EDIT_META else
+			"判定=半径(px)·Hit_Shape=circle圆/box盒(半边长)·Hit_Scale=规格倍乘·HP0=初始HP(三部位逗号或单值·空=默认)" if grp[1] == CHARA_EDIT_META else
 			("快/慢机=像素每帧；冷却=0.1秒；poi 支持 wpcs/to_c" if grp[1] == CHARA_EDIT_PERF else "战术卡偏好（非负；1 内为宜）"), true, 10)
 		note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		g.add_child(note)
@@ -7261,7 +7294,10 @@ func _set_status(t: String) -> void:
 ## 可编辑：元数据(判定/结界/魔弹/物弹/三语名) 表现(速度/冷却/乘数/poi)
 ##         性格(Char_*)；ID/Team 只读（队伍结构数据）。
 ## =============================================================
-const CHARA_EDIT_META := ["Determine", "Defend", "Mag", "Phy", "NameZH", "NameJP", "NameEN"]
+## 【m182 作者令】受击判定自定义（形状/规格倍乘）+初始 HP 入元数据组——
+## Hit_Shape=circle/box·Hit_Scale=Determine 倍乘（box 语义=半边长）·HP0=三部位
+## 逗号或单值（空=kind 默认——自定义对战表现不变）
+const CHARA_EDIT_META := ["Determine", "Hit_Shape", "Hit_Scale", "HP0", "Defend", "Mag", "Phy", "NameZH", "NameJP", "NameEN"]
 const CHARA_EDIT_PERF := ["Cruise", "Normal", "Main_Cd", "Sub_Cd", "Weapon_Muti",
 	"main_y", "sub_x", "sub_y", "main_poi_x", "main_poi_y", "sub_poi_x", "sub_poi_y",
 	"main_para_rat", "main_seco_rat", "sub_para_rat"]

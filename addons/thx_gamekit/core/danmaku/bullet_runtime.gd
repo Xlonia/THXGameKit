@@ -1056,6 +1056,24 @@ func overlaps_circle(cx: float, cy: float, r: float) -> bool:
 	var d := pos - Vector2(cx, cy)
 	return d.length_squared() <= (draw_radius + r) * (draw_radius + r)
 
+## 实体判定形状版（【m182 作者令】受击判定自定义形状——circle=原圆碰撞；
+## box=判定盒 vs 弹圆（AABB 膨胀近似：|dx|/|dy| ≤ 半边长 r + 弹半径——
+## 保守不漏判）；激光走原线段（形状仅本体圆/盒语义））
+func overlaps_shape(cx: float, cy: float, r: float, shape: String) -> bool:
+	if shape != "box":
+		return overlaps_circle(cx, cy, r)
+	## 特殊判定盒优先（与圆碰撞同语义——位图采样含判定规格膨胀）
+	if hitbox_bits.is_empty() == false and special_hitbox_enabled:
+		for off in [Vector2.ZERO, Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r)]:
+			if hitbox_sample(Vector2(cx, cy) + off):
+				return true
+		return false
+	if ev != null and ev.tag == DanmakuEventData.TAG_LASER:
+		return overlaps_circle(cx, cy, r)
+	var dx := absf(cx - pos.x)
+	var dy := absf(cy - pos.y)
+	return dx <= r + draw_radius and dy <= r + draw_radius
+
 func _seg_circle(a: Vector2, b: Vector2, cx: float, cy: float, r: float) -> bool:
 	var ab := b - a
 	var t := clampf(((Vector2(cx, cy) - a).dot(ab)) / maxf(ab.length_squared(), 0.0001), 0.0, 1.0)
