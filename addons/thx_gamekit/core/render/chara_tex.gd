@@ -107,6 +107,40 @@ static func invalidate(name_key: String, name_zh: String = "") -> void:
 	_cache.erase(name_key + "|" + name_zh)
 	_cache.erase(name_key + "|" + name_key) ## name_zh 兜底同键
 
+## 【m183 D-04 贴图消费面】多图集解析（动画剪辑 sheet 名→textures/chars/<名>.PNG
+## 同目录约定——策划案"允许一个章节使用多个精灵图集做剪辑"）；空名/未命中=空
+## Dictionary（渲染侧回落本体图集）
+static func get_sheet(sheet_name: String) -> Dictionary:
+	var nm := sheet_name.strip_edges()
+	if nm == "":
+		return {}
+	return get_chara(nm, "")
+
+## 【m183 D-04】动画剪辑帧计算（渲染循环消费——纯函数·探针可测）。
+## ov=anim 覆写态（char_anim 信号写——arena _ch_char_anim）：
+##   {}=默认循环（~8fps 相位错开）
+##   lock：定格 lock_frame（-1=回落默认）
+##   play：从 frame0 以 fps 前进·播至末帧定格（结束/结束符=下一动画中断）
+##   loop/rate：wrapi 循环（rate 从 carry=上一态继承帧位续播新率）
+static func anim_frame(ov: Dictionary, frames: int, now_f: int, id_salt: int) -> int:
+	var n := maxi(frames, 1)
+	var dflt := (now_f / 8 + id_salt % 64) % n
+	if ov.is_empty():
+		return dflt
+	var ty := str(ov.get("type", "play"))
+	if ty == "lock":
+		var lk := int(ov.get("lock_frame", -1))
+		return lk if (lk >= 0 and lk < n) else dflt
+	var fps := float(ov.get("fps", -1.0))
+	if fps <= 0.0:
+		return dflt
+	var el := now_f - int(ov.get("start_frame", now_f))
+	var base := int(ov.get("carry", ov.get("frame0", 0)))
+	var raw := base + int(float(el) * fps / 60.0)
+	if ty == "play":
+		return clampi(raw, 0, n - 1)
+	return wrapi(raw, 0, n)
+
 ## 【标题画面-选项 20261112】内容文件夹变更后整体重扫（下次 get_chara 触发）
 static func invalidate_all() -> void:
 	_dir_scanned = false

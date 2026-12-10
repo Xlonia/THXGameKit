@@ -1325,6 +1325,7 @@ func _chapters_start() -> void:
 		_ch_flow.char_entered.connect(_ch_char_enter)
 		_ch_flow.char_exited.connect(_ch_char_exit)
 		_ch_flow.char_driven.connect(_ch_char_drive)
+		_ch_flow.char_anim.connect(_ch_char_anim) ## 【m183 D-04 贴图消费面】动画剪辑→实体贴图态
 		_ch_flow.background_changed.connect(_ch_bg_changed)
 		_ch_flow.char_clip_due.connect(_ch_char_clip_due) ## 【m171】角色搭载片段到点
 		_ch_flow.chapter_ended.connect(_ch_chapter_ended) ## 【m171】章界清 setclip 片段槽
@@ -1888,6 +1889,23 @@ func _ch_char_exit(ent_name: String) -> void:
 			e.dead = true
 			print("[章节] 角色离场：%s" % base_nm2)
 			return
+
+func _ch_char_anim(tag: String, entry: Dictionary) -> void:
+	## 【m183 D-04 贴图消费面】动画剪辑→实体贴图态覆写（play/loop/lock/rate——
+	## 渲染循环 CharaTex.anim_frame 按此算帧）；rate 继承上一态帧位（carry）。
+	var tg: Dictionary = ChapterData.split_chara_tag(tag) ## 【m176 B2】实例标→base
+	var base_nm: String = str(tg["base"])
+	for e in entities:
+		if e is BattleEntity and e.chara_name() == base_nm:
+			var prev: Dictionary = e.get_meta("anim_ov", {}) if e.has_meta("anim_ov") else {}
+			var ov := {"type": str(entry.get("type", "play")), "start_frame": time_frames,
+				"sheet": str(entry.get("sheet", "")), "frame0": int(entry.get("frame0", 0)),
+				"fps": float(entry.get("fps", -1.0)), "lock_frame": int(entry.get("frame_lock", -1)),
+				"carry": int(prev.get("lock_frame", prev.get("carry", prev.get("frame0", 0))))}
+			e.set_meta("anim_ov", ov)
+			print("[章节] 动画剪辑：%s %s" % [base_nm, str(ov["type"])])
+			return
+	print("[章节] 动画剪辑：%s 不在阵容（跳过）" % base_nm)
 
 func _ch_char_drive(ent_name: String, pos: Vector2) -> void:
 	for e in entities:
@@ -6475,7 +6493,14 @@ func draw_entities(onto: CanvasItem) -> void:
 			if ct.is_empty():
 				onto.draw_line(ent.position, ent.position + ent.atk_facing * (r + 7.0), col, 1.5) ## 无贴图=攻击朝向刻线
 			else:
-				var fi: int = (time_frames / 8 + ent.get_instance_id() % 64) % int(ct["frames"])
+				## 【m183 D-04 贴图消费面】动画剪辑覆写态（char_anims 四类型——
+				## 多图集切换+play/loop/lock/rate 帧计算——anim_frame 纯函数）
+				var ov: Dictionary = ent.get_meta("anim_ov", {}) if ent.has_meta("anim_ov") else {}
+				if not ov.is_empty() and str(ov.get("sheet", "")) != "":
+					var ct2: Dictionary = CharaTex.get_sheet(str(ov["sheet"]))
+					if not ct2.is_empty():
+						ct = ct2 ## 动画剪辑指定图集（未命中=回落本体图集）
+				var fi: int = CharaTex.anim_frame(ov, int(ct["frames"]), time_frames, ent.get_instance_id())
 				## 【0.0.9·侧向图集占位（作者 20261111）】运动方向与攻击方向差>60°
 				## → 后续版本切换侧向移动精灵图集；本版占位钩子返回本图集同帧
 				## （不影响现版显示——切换实装时在此换帧表）
