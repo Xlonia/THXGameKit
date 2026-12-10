@@ -514,28 +514,11 @@ func _build_ui() -> void:
 	## "纹理"，搜索/树形随弹幕工作区批次补全）
 	var left: VBoxContainer = body.left_dock()
 	left.add_child(shell_cls.make_label("素材库", false, 12))
-	var cat_row := HFlowContainer.new()
-	cat_row.add_theme_constant_override("h_separation", 2)
-	cat_row.add_theme_constant_override("v_separation", 2)
-	left.add_child(cat_row)
-	var cat_group := ButtonGroup.new()
-	var cat_first := true
-	for cat in ["纹理", "音效", "弹幕", "片段", "符卡", "角色", "角色运动"]:
-		var cb := Button.new()
-		cb.text = cat
-		cb.toggle_mode = true
-		cb.button_group = cat_group
-		cb.focus_mode = Control.FOCUS_NONE
-		cb.custom_minimum_size = Vector2(0, 20)
-		cb.add_theme_font_size_override("font_size", 11)
-		cb.tooltip_text = "运动" if cat == "角色运动" else ""
-		if cat == "角色运动":
-			cb.tooltip_text = "角色运动文件（chara/motion 的 .thx 代码态·role=motion——begin_x/y/vanish/appear/x/y/speed）"
-		cb.pressed.connect(_asset_cat.bind(cat))
-		if cat_first:
-			cb.button_pressed = true
-			cat_first = false
-		cat_row.add_child(cb)
+	_asset_cat_row = HFlowContainer.new()
+	_asset_cat_row.add_theme_constant_override("h_separation", 2)
+	_asset_cat_row.add_theme_constant_override("v_separation", 2)
+	left.add_child(_asset_cat_row)
+	_rebuild_asset_cat_row(_WS_ASSET_CATS["chara"]) ## 【m191】初始=角色工作区分类集
 	_asset_cap = shell_cls.make_label("材质（纹理）", true, 10)
 	left.add_child(_asset_cap)
 	var al_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/assets_list.gd")
@@ -889,7 +872,7 @@ func _build_clipview_page() -> Control:
 	prev_b.focus_mode = Control.FOCUS_NONE
 	prev_b.pressed.connect(_preview_active_clip)
 	play.add_child(prev_b)
-	var note: Label = _shell_cls_v2.make_label("▶=逐帧推进（tick=帧）｜拖播放头竖线定位｜预演=片段首事件弹幕浮窗（Z 发射）", true, 10)
+	var note: Label = _shell_cls_v2.make_label("▶=逐帧推进（tick=帧）｜拖播放头竖线定位｜演练画面=播放头帧状态重建（场地背景+角色配置+弹幕快照·A7 锚点查表）｜预演=片段首事件弹幕浮窗", true, 10)
 	v.add_child(note)
 	return cc
 
@@ -1713,6 +1696,62 @@ func _tl_add_chapter() -> void:
 
 ## —— 左坞素材库类别标签实装（m147：点击切换列表内容，双击跳转对应工作区）——
 var _asset_mode := "纹理"
+var _asset_cat_row: HFlowContainer = null
+
+## 【m191 作者令】左坞素材库按工作区差异化：
+## · 角色=选取模特角色+示范弹幕片段+角色材质贴图相关文件夹图片（不再全量纹理）
+## · 弹幕=只展示弹幕素材库（像很久以前的版本那样）
+## · 关卡剪辑=全部保留
+## · 逻辑=只展示逻辑文件夹（chapters_flow 流程文件）
+## · 场地=左坞暂时消去（作者征询后同意——场地页素材库无用途，背景素材需求
+##   出现时再以"背景图"分类回归）
+const _WS_ASSET_CATS := {
+	"chara": ["角色", "片段", "角色贴图"],
+	"danmaku": ["弹幕"],
+	"clip": ["纹理", "音效", "弹幕", "片段", "符卡", "角色", "角色运动"],
+	"logic": ["逻辑"],
+}
+
+func _rebuild_asset_cat_row(cats: Array) -> void:
+	if _asset_cat_row == null:
+		return
+	for c in _asset_cat_row.get_children():
+		_asset_cat_row.remove_child(c)
+		c.queue_free()
+	var cat_group := ButtonGroup.new()
+	var cat_first := true
+	for cat in cats:
+		var cb := Button.new()
+		cb.text = str(cat)
+		cb.toggle_mode = true
+		cb.button_group = cat_group
+		cb.focus_mode = Control.FOCUS_NONE
+		cb.custom_minimum_size = Vector2(0, 20)
+		cb.add_theme_font_size_override("font_size", 11)
+		cb.tooltip_text = "运动" if cat == "角色运动" else ""
+		if cat == "角色运动":
+			cb.tooltip_text = "角色运动文件（chara/motion 的 .thx 代码态·role=motion——begin_x/y/vanish/appear/x/y/speed）"
+		elif cat == "角色贴图":
+			cb.tooltip_text = "角色材质贴图（textures/chars 内核默认+用户目录——CharaTex 同源扫描）"
+		elif cat == "逻辑":
+			cb.tooltip_text = "逻辑流程文件（chapters_flow/*.flow.json——节点图流程）"
+		cb.pressed.connect(_asset_cat.bind(cat))
+		if cat_first:
+			cb.button_pressed = true
+			cat_first = false
+		_asset_cat_row.add_child(cb)
+
+## 工作区→素材库换装（_on_ws_selected 挂钩——场地=左坞消去）
+func _apply_ws_assets(ws: String) -> void:
+	if _shell_v2 == null:
+		return
+	var left: VBoxContainer = _shell_v2.left_dock()
+	if not _WS_ASSET_CATS.has(ws):
+		left.visible = false
+		return
+	left.visible = true
+	_rebuild_asset_cat_row(_WS_ASSET_CATS[ws])
+	_asset_cat(str(_WS_ASSET_CATS[ws][0]))
 
 func _asset_cat(cat: String) -> void:
 	_asset_mode = cat
@@ -1807,6 +1846,40 @@ func _asset_cat(cat: String) -> void:
 			## 【m190 专项·分离定稿】纯独立运动事件列表（轨资产概念退役——分组=剪辑
 			## 编排 moves phy；旧 motion_track 池文件不再显示，可手动删）
 			_asset_cap.text = "角色运动— %d 项（独立运动事件——拖到剪辑时间轴角色行=moves 编排条目；拖到位置页运动轨=参考轨挂段）" % _assets.item_count
+		"角色贴图":
+			## 【m191 作者令】角色页素材库=仅角色材质贴图相关文件夹图片
+			## （THXKit.content_scan_dirs("chara_tex") 同源扫描——内核默认
+			## textures/chars+用户目录；res:// 域走 ContentFS——m129e 教训）
+			var seen_ct := {}
+			for d_ct in THXKit.content_scan_dirs("chara_tex"):
+				if str(d_ct).begins_with("res://"):
+					var rel_ct: String = str(d_ct).trim_prefix("res://")
+					for f_ct in ContentFS.list_dir(rel_ct):
+						if str(f_ct).to_lower().ends_with(".png") and not seen_ct.has(str(f_ct).get_basename().to_lower()):
+							seen_ct[str(f_ct).get_basename().to_lower()] = true
+							_assets.add_item("▸ %s" % str(f_ct).get_basename())
+							_assets.set_item_metadata(_assets.item_count - 1, ContentFS.rpath(rel_ct.path_join(str(f_ct))))
+				else:
+					var da_ct := DirAccess.open(str(d_ct))
+					if da_ct == null:
+						continue
+					da_ct.list_dir_begin()
+					var f2_ct := da_ct.get_next()
+					while f2_ct != "":
+						if f2_ct.to_lower().ends_with(".png") and not seen_ct.has(f2_ct.get_basename().to_lower()):
+							seen_ct[f2_ct.get_basename().to_lower()] = true
+							_assets.add_item("▸ %s" % f2_ct.get_basename())
+							_assets.set_item_metadata(_assets.item_count - 1, str(d_ct).path_join(f2_ct))
+						f2_ct = da_ct.get_next()
+			_asset_cap.text = "角色贴图— %d 项（textures/chars 角色材质——CharaTex 同源扫描）" % _assets.item_count
+		"逻辑":
+			## 【m191 作者令】逻辑工作区素材库=只展示逻辑文件夹（chapters_flow
+			## 流程文件——节点图 serialize 落盘面）
+			for f_lg in ContentFS.list_dir("gameAssetBase/chapters_flow"):
+				if str(f_lg).to_lower().ends_with(".flow.json"):
+					_assets.add_item("▸ %s" % str(f_lg).trim_suffix(".flow.json"))
+					_assets.set_item_metadata(_assets.item_count - 1, "gameAssetBase/chapters_flow/" + str(f_lg))
+			_asset_cap.text = "逻辑流程— %d 项（chapters_flow——双击跳转逻辑工作区并载入流程）" % _assets.item_count
 		_:
 			_asset_cap.text = "音效—（空——内容库未提供音效库）"
 
@@ -1833,6 +1906,16 @@ func _on_asset_cat_activated(idx: int) -> void:
 		if idx < _assets.item_count:
 			_select_chara(str(_assets.get_item_metadata(idx)).split("  ")[0])
 			_on_ws_selected("chara")
+	elif _asset_mode == "逻辑":
+		## 【m191】双击流程文件=跳逻辑工作区+载入该章流程（_ng_flow_load 同语义）
+		var rel_lg := str(_assets.get_item_metadata(idx))
+		var cid_lg := str(rel_lg).get_file().get_basename().trim_suffix(".flow")
+		_on_ws_selected("logic")
+		for ci2 in _ch_rows.size():
+			if str(_ch_rows[ci2].get("id", "")) == cid_lg:
+				_ng_flow_pick.select(ci2)
+				break
+		_ng_flow_load()
 
 func _tl_tool_stub(tname: String) -> void:
 	_set_status("【%s】随剪辑批二段接线（当前选中与播放头已可用）" % tname)
@@ -2577,6 +2660,7 @@ func _on_ws_selected(key: String) -> void:
 		_shell_v2.set_header_tabs(tabs, _ws_pick, tabs[0][0], _WS_TAB_COLORS)
 	_show_main_page(tabs[0][0])
 	_mount_ws_docks(tabs[0][0])
+	_apply_ws_assets(key) ## 【m191 作者令】左坞素材库随工作区换装（场地=消去）
 
 func _ws_pick(page_key: String) -> void:
 	_show_main_page(page_key)

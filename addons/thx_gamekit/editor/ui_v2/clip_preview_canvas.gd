@@ -1,9 +1,18 @@
 extends Control
 ## =============================================================
-## clip_preview_canvas —— v2 剪辑工作区·章节演练画面（m149 #4/#5）
-## 场地 400×400 框+网格（与场地画布同坐标语义）；片段条=entrance_clips
-## "名@tick"解析（长度=clip_lengths，缺省 100tick）；播放头红竖线随底坞
-## 时间轴联动；激活片段高亮+名称大字=播放时可见"在动"。
+## clip_preview_canvas —— v2 剪辑工作区·章节演练画面（m149→m191 特定帧预览）
+## 场地 400×400 框+网格（与战场同坐标）；片段条=entrance_clips"名@tick"解析；
+## 播放头红竖线随底坞时间轴联动（playhead_moved→_cp_refresh→set_state）。
+## 【m191 作者令"正确实现在特定帧的预览"（方案=A7 快照架构·作者 1203 定稿：
+##   锚点查表放置非逐帧累积·相对火力点坐标系·全过期时间裁剪）】：
+##   播放头帧 f → 帧状态重建：
+##   ①场地=背景图（background 单元"名[@tick]"解析→帧 f 生效者→纹理缓存直绘）
+##   ②角色配置=该帧在场角色（chars enter/exit 出入场门+moves 位置积分——
+##     kfs 贝塞尔纯求值 / phy 表达式步进积分：连续播放增量一步·跳变全量重积）
+##     +受击判定圈（Hit_Shape circle/box·Determine×Hit_Scale——m182 数据）
+##   ③弹幕=entrance/chara 片段 ClipData.ensure_snap（ver 失效缓存）→
+##     frames_map[f-tick] 绝对位直绘（origin=角色位/默认——改运动零重建）
+##   ④假设自机参照（46 条项目设置 assumed_player）
 ## 纯显示层（无交互——拖拽/步进在底坞时间轴）。无 class_name（自定位挂接）。
 ## =============================================================
 const C_CANVAS := Color("141419")
@@ -12,18 +21,37 @@ const C_TEXT_DIM := Color("9a9aa5")
 const C_TEXT := Color("e8e8e8")
 const C_ACCENT := Color("b50321")
 const C_CLIP := Color("3bc5ff")
+const C_CHAR := Color(0.32, 0.86, 1.0, 0.92)
+const C_CHAR_RING := Color(0.95, 0.55, 0.85, 0.85)
+const C_TRAIL := Color(0.32, 0.86, 1.0, 0.35)
+const C_DEFAULT_ORIGIN := Vector2(200.0, 120.0)
+const MAX_DRAW_BULLETS := 1200 ## Control 直绘预览红线（实机满弹走 chapter_preview MultiMesh 管线）
+const SNAP_MAX_FRAMES := 7200 ## 快照采样上限（【m176 B1 D-01】2 分钟——长片段后半段缺失修复）
 
 var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
 var lengths: Dictionary = {} ## 片段名 → tick 长度
 var playhead := 0
 
+## —— 帧状态重建缓存（m191）——
+var _last_f := -1 ## 上次重建帧（连续+1=增量 phy 步进；跳变=全量重积）
+var _phy_memo: Dictionary = {} ## phy 表达式编译缓存（key→[ex_x, ex_y, ex_s]）
+var _phy_pos: Dictionary = {} ## base→{tick, pos} phy 积分状态（增量步进基础）
+var _snap_memo: Dictionary = {} ## 片段名→snap_d（ensure_snap ver 失效自重建）
+var _bg_memo: Dictionary = {} ## 背景名→Texture2D
+var _db_memo: Dictionary = {} ## 角色名→CharaDB 行（判定圈数据）
+var _frame_bullets: Array = [] ## 帧 f 弹幕绝对位 [{pos,rot,tex,scale,col}|{laser,lw,col}]
+var _frame_chars: Array = [] ## 帧 f 在场角色 [{name,pos,row}]
+var _frame_bg: Texture2D = null ## 帧 f 生效背景
+var _frame_ch: Dictionary = {} ## 帧 f 覆盖章（信息大字用）
+
 func set_state(r: Array, ph: int, lens: Dictionary) -> void:
 	rows = r
 	playhead = ph
 	lengths = lens
+	_rebuild_frame(ph)
 	queue_redraw()
 
-## 全部片段条（跨章节摊平）：[{name, tick, len, ch}]
+## —— 全部片段条（跨章节摊平）：[{name, tick, len, ch}] ——
 func _clips() -> Array:
 	var out: Array = []
 	for ch in rows:
@@ -45,6 +73,261 @@ func _ready() -> void:
 	custom_minimum_size = Vector2(420, 380)
 	clip_contents = true
 
+## =============================================================
+## 帧状态重建（A7 锚点语义）
+## =============================================================
+## 帧覆盖章：激活片段所属章；无激活=已开始（tick<=f）最近章；全无=首章
+func _chapter_at(f: int) -> Dictionary:
+	var best: Dictionary = {}
+	var best_tk := -1
+	var first: Dictionary = {}
+	for ch in rows:
+		if first.is_empty():
+			first = ch
+		var started := false
+		for seg in str(ch.get("entrance_clips", "")).split(";", false):
+			var at := seg.find("@")
+			var tk := (seg.substr(at + 1).to_int() if at >= 0 else 0)
+			var nm := seg.substr(0, at) if at >= 0 else seg
+			if tk <= f and f < tk + int(lengths.get(nm, 100)):
+				started = true
+				break
+		if started:
+			var ck := rows.find(ch)
+			if ck > best_tk:
+				best_tk = ck
+				best = ch
+	if best.is_empty():
+		## 无激活片段——取已开始（片段 tick<=f）的最近章，全无=首章
+		for ch in rows:
+			for seg in str(ch.get("entrance_clips", "")).split(";", false):
+				var at2 := seg.find("@")
+				var tk2 := (seg.substr(at2 + 1).to_int() if at2 >= 0 else 0)
+				if tk2 <= f and rows.find(ch) >= best_tk:
+					best_tk = rows.find(ch)
+					best = ch
+					break
+	return best if not best.is_empty() else first
+
+## phy 表达式编译（chapter_flow._phy_exprs 同语义同源——DanmakuExpr·x;y;speed·上下文 t=段内帧）
+func _phy_exprs(key: String) -> Array:
+	if not _phy_memo.has(key):
+		var segs := EntityOps._split_top(key) ## 同 chapter_flow（嵌套括号安全拆分）
+		var exs: Array = []
+		for i in 3:
+			var ex := DanmakuExpr.new()
+			var src: String = segs[i].strip_edges() if i < segs.size() else ""
+			if src == "":
+				src = "1" if i == 2 else "0"
+			if not ex.compile(src.replace(">>", ">").replace("<<", "<"), PackedStringArray(["t"])):
+				ex = null
+			exs.append(ex)
+		_phy_memo[key] = exs
+	return _phy_memo[key]
+
+## 角色帧位置：moves 编排积分到 f（kfs 二次贝塞尔纯求值 / phy 步进积分）
+func _motion_pos(moves_cell: String, base: String, f: int, enter_pos: Vector2) -> Variant:
+	var kfs: Array = []
+	var phys: Array = []
+	for mv in ChapterData.parse_moves(moves_cell):
+		if str(mv.get("name", "")) != base:
+			continue
+		if mv.has("phy"):
+			phys.append(mv)
+		else:
+			kfs.append(mv)
+	if kfs.is_empty() and phys.is_empty():
+		return null
+	## phy 函数形态（激活段=最新 tick<=f 的条目；连续播放增量续积·跳变/段切换全量重积）
+	if not phys.is_empty():
+		phys.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
+		var active: Dictionary = {}
+		for pf in phys:
+			if f >= int(pf["tick"]):
+				active = pf
+		if active.is_empty():
+			return enter_pos
+		var t0: int = int(active["tick"])
+		var exs: Array = _phy_exprs(str(active["phy"]))
+		var ex_x = exs[0] ## DanmakuExpr=RefCounted 非Expression（类型标注会炸——免标注）
+		var ex_y = exs[1]
+		var ex_s = exs[2]
+		var seg: Dictionary = _phy_pos.get(base, {})
+		## 连续续积条件：同段且上次积分帧严格落后于 f（f==t_f+1）
+		var cont := (not seg.is_empty()) and int(seg.get("tick", -1)) == t0 \
+			and f == int(seg.get("t_f", -1)) + 1
+		var pos: Vector2 = (seg["pos"] as Vector2) if cont else enter_pos
+		var t_from: int = (int(seg["t_f"]) - t0) if cont else 0 ## 上次已积至 t_f-t0-1——续积自该步起
+		while t_from < f - t0:
+			var vx: float = ex_x.execute_dict({"t": float(t_from)}, 0.0) if ex_x != null else 0.0
+			var vy: float = ex_y.execute_dict({"t": float(t_from)}, 0.0) if ex_y != null else 0.0
+			var spd: float = ex_s.execute_dict({"t": float(t_from)}, 1.0) if ex_s != null else 1.0
+			pos += Vector2(vx, vy) * spd
+			t_from += 1
+		_phy_pos[base] = {"tick": t0, "pos": pos, "t_f": f}
+		return pos
+	## kfs 贝塞尔（de Casteljau——纯求值无状态）
+	if not kfs.is_empty():
+		kfs.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
+		var p0 := enter_pos
+		var t0k := 0
+		var target := p0
+		for kf in kfs:
+			var kt := int(kf["tick"])
+			if f < kt:
+				var denom := kt - t0k
+				var u := 0.0 if denom <= 0 else clampf(float(f - t0k) / float(denom), 0.0, 1.0)
+				var p1: Vector2 = kf["pos"]
+				var ctrl: Vector2 = p0.lerp(p1, 0.5) if not bool(kf.get("has_ctrl", false)) else (kf["ctrl"] as Vector2)
+				var q0 := p0.lerp(ctrl, u)
+				var q1 := ctrl.lerp(p1, u)
+				target = q0.lerp(q1, u)
+				break
+			p0 = kf["pos"]
+			t0k = kt
+			target = p0
+		return target
+	return null
+
+func _chara_row(nm: String) -> Dictionary:
+	if _db_memo.is_empty():
+		for d in CharaDB.load_all():
+			_db_memo[str(d.get("Name", ""))] = d
+	return _db_memo.get(nm, {})
+
+## 事件解析（编辑器工作集优先——同 chapter_preview._resolve_event 语义）
+func _resolve_event(ev_name: String) -> DanmakuEventData:
+	var e: DanmakuEventData = GameGlobals.get_event(ev_name)
+	if e != null:
+		return e
+	return THXKit.get_event(ev_name)
+
+func _resolve_clip(clip_name: String) -> ClipData:
+	for c in GameGlobals.editor_clips:
+		if str(c.clip_name) == clip_name:
+			return c as ClipData
+	return THXKit.resolve_clip(clip_name)
+
+func _snap_of(nm: String) -> Dictionary:
+	var cd: ClipData = _resolve_clip(nm)
+	if cd == null:
+		return {}
+	var d: Dictionary = cd.ensure_snap(Callable(self, "_resolve_event"), SNAP_MAX_FRAMES)
+	return d
+
+## 背景纹理（battle_arena._ch_bg_load 同语义多路径——ContentFS 优先）
+func _bg_tex(name_txt: String) -> Texture2D:
+	var t := name_txt.strip_edges()
+	if t == "":
+		return null
+	if _bg_memo.has(t):
+		return _bg_memo[t]
+	var tex: Texture2D = null
+	for rel2 in [t, "gameAssetBase/bg/" + t, "addons/thx_gamekit/data/bg/" + t,
+			"gameAssetBase/bg/" + t + ".png", "gameAssetBase/bg/" + t + ".bmp",
+			"addons/thx_gamekit/data/bg/" + t + ".png"]:
+		var rp := ContentFS.rpath(rel2)
+		if rp != "" and not rp.begins_with("res://"):
+			tex = ContentFS.load_texture(rp)
+			if tex != null:
+				break
+	if tex == null:
+		for p in [t, THXKit.kpath("res://addons/thx_gamekit/data/bg/") + t]:
+			if ResourceLoader.exists(p):
+				tex = load(p)
+				break
+	if tex == null:
+		for ext in [".png", ".bmp"]:
+			var p2: String = THXKit.kpath("res://addons/thx_gamekit/data/bg/") + t + ext
+			if ResourceLoader.exists(p2):
+				tex = load(p2)
+				break
+	_bg_memo[t] = tex
+	return tex
+
+## 帧状态重建主体：背景+角色+弹幕（A7 锚点查表）
+func _rebuild_frame(f: int) -> void:
+	_frame_bullets.clear()
+	_frame_chars.clear()
+	_frame_bg = null
+	_frame_ch = {}
+	if rows.is_empty():
+		_phy_pos.clear()
+		_last_f = f
+		return
+	var jump := not (f == _last_f + 1 or f == _last_f)
+	if jump:
+		_phy_pos.clear() ## 跳变=积分状态全量重置（出场位重积）
+	var ch: Dictionary = _chapter_at(f)
+	_frame_ch = ch
+	_last_f = f
+	if ch.is_empty():
+		return
+	## ①背景：background 单元"名[@tick]"→帧 f 生效者（最新 tick<=f）
+	var bg_nm := ""
+	for bg in ChapterData.parse_bg_cell(str(ch.get("background", ""))):
+		if int(bg["tick"]) <= f:
+			bg_nm = str(bg["name"])
+	if bg_nm != "":
+		_frame_bg = _bg_tex(bg_nm)
+	## ②角色：出入场门（enter<=f<(exit or ∞)）+moves 积分
+	var moves_cell := str(ch.get("moves", ""))
+	for ce in ChapterData.parse_char_entries(str(ch.get("chars", ""))):
+		var nm := str(ce["name"])
+		if int(ce["enter"]) <= f and (int(ce["exit"]) < 0 or f < int(ce["exit"])):
+			var ep: Vector2 = ce["pos"]
+			var pv: Variant = _motion_pos(moves_cell, nm, f, ep)
+			_frame_chars.append({"name": nm, "pos": (pv if pv != null else ep), "row": _chara_row(str(ce.get("base", nm)))})
+	## ③弹幕：entrance+chara 片段调度→快照查表（tick<=f 且 f<tick+expire——全过期裁剪）
+	var chara_pos := {}
+	for fc in _frame_chars:
+		chara_pos[str(fc["name"])] = fc["pos"]
+	var origin := C_DEFAULT_ORIGIN
+	for fc2 in _frame_chars:
+		origin = fc2["pos"]
+		break
+	for en in ChapterData.parse_entrance(str(ch.get("entrance_clips", ""))):
+		_collect_snap_bullets(str(en["name"]), int(en["tick"]), f, origin, int(en.get("len", -1)))
+	for cc in ChapterData.parse_chara_clips(str(ch.get("chara_clips", ""))):
+		var co: Vector2 = chara_pos.get(str(cc["chara"]), origin)
+		_collect_snap_bullets(str(cc["clip"]), int(cc["tick"]), f, co, int(cc.get("len", -1)))
+
+## 单条片段调度→快照 frames_map[f-tick] 绝对位收集（A7 时间裁剪：tick+expire<=f 跳过）
+func _collect_snap_bullets(nm: String, tick: int, f: int, origin: Vector2, len_cap: int) -> void:
+	if tick > f:
+		return
+	var snap_d: Dictionary = _snap_of(nm)
+	if snap_d.is_empty():
+		return
+	var exp_f: int = int(snap_d.get("expire_frame", 0))
+	if len_cap > 0:
+		exp_f = mini(exp_f, len_cap)
+	if exp_f <= 0 or tick + exp_f <= f:
+		return ## 全过期时间裁剪（作者 1203 定稿）
+	var rel_f: int = f - tick
+	if rel_f < 0 or rel_f >= exp_f:
+		return
+	var frames_map: Dictionary = snap_d.get("frames", {}) as Dictionary
+	if not frames_map.has(rel_f):
+		return
+	for item0 in (frames_map[rel_f] as Array):
+		if _frame_bullets.size() >= MAX_DRAW_BULLETS:
+			return
+		var item: Dictionary = item0 as Dictionary
+		if item.has("laser"):
+			var abs_pts := PackedVector2Array()
+			for pt in (item["laser"] as PackedVector2Array):
+				abs_pts.append(origin + pt)
+			_frame_bullets.append({"laser": abs_pts, "lw": float(item.get("lw", 2.0)), "col": item["col"]})
+		else:
+			_frame_bullets.append({
+				"pos": origin + (item["rel"] as Vector2),
+				"rot": float(item["rot"]),
+				"tex": item["tex"],
+				"scale": float(item["scale"]),
+				"col": item["col"],
+			})
+
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), C_CANVAS)
 	var s := minf(size.x, size.y) - 20.0
@@ -57,7 +340,63 @@ func _draw() -> void:
 		draw_line(org + Vector2(g * px, 0), org + Vector2(g * px, 400 * px), Color(1, 1, 1, 0.04), 1.0)
 		draw_line(org + Vector2(0, g * px), org + Vector2(400 * px, g * px), Color(1, 1, 1, 0.04), 1.0)
 		g += 50.0
-	## 片段条（场地下沿横带=时间向）
+	var fnt: Font = ThemeDB.fallback_font
+	## ①背景图（帧 f 生效——400 高适配·α0.85 同宿主）
+	if _frame_bg != null:
+		var k := 400.0 / maxf(float(_frame_bg.get_height()), 1.0)
+		var wsz := Vector2(float(_frame_bg.get_width()) * k, 400.0) * px
+		draw_texture_rect(_frame_bg, Rect2(org, wsz), false, Color(1, 1, 1, 0.85))
+	## ②弹幕（快照查表绝对位——旋转弹走 set_transform）
+	var drawn := 0
+	for b0 in _frame_bullets:
+		if drawn >= MAX_DRAW_BULLETS:
+			break
+		var b: Dictionary = b0
+		if b.has("laser"):
+			var pts := PackedVector2Array()
+			for pt in (b["laser"] as PackedVector2Array):
+				pts.append(org + pt * px)
+			draw_polyline(pts, b["col"], maxf(float(b.get("lw", 2.0)) * px, 1.0))
+		else:
+			var p := org + (b["pos"] as Vector2) * px
+			var tex: Texture2D = b["tex"]
+			var sc: float = float(b["scale"]) * px
+			if tex != null:
+				var half := Vector2(float(tex.get_width()), float(tex.get_height())) * sc * 0.5
+				if absf(float(b["rot"])) > 0.001:
+					draw_set_transform_matrix(Transform2D(float(b["rot"]), p))
+					draw_texture_rect(tex, Rect2(-half, half * 2.0), false, b["col"])
+					draw_set_transform_matrix(Transform2D())
+				else:
+					draw_texture_rect(tex, Rect2(p - half, half * 2.0), false, b["col"])
+			else:
+				draw_circle(p, maxf(3.0 * sc, 1.5), b["col"])
+		drawn += 1
+	## ③假设自机参照（46 条项目设置 assumed_player）
+	var ap_nm: String = str(THXKit.scenario_cfg.get("assumed_player", "")).strip_edges()
+	if ap_nm != "" and fnt != null:
+		var ap_p := org + Vector2(60, 200) * px
+		draw_circle(ap_p, 6.0 * px, Color(0.25, 0.55, 0.3, 0.7))
+		draw_arc(ap_p, 9.0 * px, 0.0, TAU, 24, Color(0.4, 0.85, 0.5, 0.8), 1.6)
+		draw_string(fnt, ap_p + Vector2(-24, -13), "自机:" + ap_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.8, 1.0, 0.85, 0.9))
+	## ④角色配置：在场角色剪影+运动轨迹（m191 帧重建）+受击判定圈（m182）
+	for fc0 in _frame_chars:
+		var fc: Dictionary = fc0
+		var p := org + (fc["pos"] as Vector2) * px
+		var row: Dictionary = fc["row"]
+		var jr: float = float(row.get("Determine", 3)) * (float(row.get("Hit_Scale", 1)) if float(row.get("Hit_Scale", 1)) > 0.0 else 1.0) * px
+		var shape := str(row.get("Hit_Shape", "circle")).strip_edges()
+		if shape == "box":
+			draw_rect(Rect2(p - Vector2(jr, jr), Vector2(jr, jr) * 2.0), Color(C_CHAR_RING.r, C_CHAR_RING.g, C_CHAR_RING.b, 0.18), true, 1.0)
+			draw_rect(Rect2(p - Vector2(jr, jr), Vector2(jr, jr) * 2.0), C_CHAR_RING, false, 1.2)
+		else:
+			draw_circle(p, jr, Color(C_CHAR_RING.r, C_CHAR_RING.g, C_CHAR_RING.b, 0.16))
+			draw_arc(p, jr, 0.0, TAU, 24, C_CHAR_RING, 1.2)
+		draw_circle(p, 7.0 * px, Color(0.18, 0.35, 0.55, 0.75))
+		draw_arc(p, 9.0 * px, 0.0, TAU, 24, C_CHAR, 1.8)
+		if fnt != null:
+			draw_string(fnt, p + Vector2(-20, -13), str(fc["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.92, 0.96, 1.0, 0.95))
+	## ⑤片段条（场地下沿横带=时间向）——保留既有
 	var clips := _clips()
 	var band_y := org.y + 400.0 * px + 4.0
 	if band_y + 26.0 > size.y:
@@ -80,14 +419,14 @@ func _draw() -> void:
 	var hx := 10.0 + bw * float(playhead) / float(max_tick)
 	draw_line(Vector2(hx, band_y - 2), Vector2(hx, band_y + 18), C_ACCENT, 1.5)
 	## 激活信息大字（章节/片段/tick）
-	var act: Dictionary = _active()
+	var act2: Dictionary = _active()
 	var chname := ""
-	for ch in rows:
-		if str(ch.get("id", "")) == str(act.get("ch", "")):
-			chname = "%s（%s）" % [str(ch.get("name", "")), str(ch.get("id", ""))]
-	var head := "tick %d　%s" % [playhead, ("▶ %s｜%s" % [str(act.get("name", "")), chname]) if not act.is_empty() else "（间隔——无激活片段）"]
+	for ch3 in rows:
+		if str(ch3.get("id", "")) == str(act2.get("ch", "")):
+			chname = "%s（%s）" % [str(ch3.get("name", "")), str(ch3.get("id", ""))]
+	var head := "tick %d　%s" % [playhead, ("▶ %s｜%s" % [str(act2.get("name", "")), chname]) if not act2.is_empty() else "（间隔——无激活片段）"]
 	draw_string(ThemeDB.fallback_font, Vector2(10, 18), head, HORIZONTAL_ALIGNMENT_LEFT, size.x - 16, 13,
-		C_TEXT if not act.is_empty() else C_TEXT_DIM)
+		C_TEXT if not act2.is_empty() else C_TEXT_DIM)
 	if clips.is_empty():
 		draw_string(ThemeDB.fallback_font, Vector2(10, size.y / 2.0),
 			"章节链暂无片段——底坞时间轴「＋新建章节」/素材库双击片段后在此演练", HORIZONTAL_ALIGNMENT_LEFT, size.x - 16, 11, C_TEXT_DIM)
