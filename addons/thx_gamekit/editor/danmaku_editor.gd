@@ -552,7 +552,10 @@ func _build_ui() -> void:
 	bph.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.bottom_dock().add_child(bph)
 	## 切换条（六工作区 Ctrl+1..6）
-	body.build_switchbar([["chara", "角色"], ["danmaku", "弹幕"], ["clip", "剪辑"], ["logic", "逻辑"], ["field", "场地"], ["chapter", "关卡"]])
+	## 【m184 作者令·三催】关卡剪辑与章节剪辑合并——不再有"关卡"独立工作区：
+	## 主界面=关卡剪辑（时间轴章块横排·双击章进入章节剪辑·⏴返回）；跨章流转
+	## （goto/skip/transition）=节点图承担（作者拍板）——chain 章节链页舍去不上台。
+	body.build_switchbar([["chara", "角色"], ["danmaku", "弹幕"], ["clip", "关卡剪辑"], ["logic", "逻辑"], ["field", "场地"]])
 	body.workspace_selected.connect(_on_ws_selected)
 	_on_ws_selected("chara")
 	## 底栏（锚定底部）
@@ -1495,6 +1498,10 @@ func _tl_sync_rows() -> void:
 		_ch_list.select(_ch_rows.size() - 1)
 	if _ch_strip != null:
 		_ch_strip.queue_redraw()
+	## 【m184 合并】章属性检查器并入关卡剪辑右坞（第四标签）——章集变化时同步刷新
+	## （合并前章坞独立建=建时数据即位；并入后坞常驻缓存·必须显式刷）
+	if _ci2_grid != null:
+		_refresh_ci2()
 
 func _tl_add_chapter() -> void:
 	_ch_create_now() ## 【m177】统一出口（唯一 id+全表面同步）
@@ -1582,7 +1589,21 @@ func _asset_cat(cat: String) -> void:
 						_assets.add_item("▸ %s（%s）" % [f9.get_basename(), summ])
 						_assets.set_item_metadata(_assets.item_count - 1, d9.path_join(f9))
 					f9 = da9.get_next()
-			_asset_cap.text = "角色运动— %d 项（chara/motion 的 .thx 代码态——拖到角色工作区「位置」页运动轨挂载）" % _assets.item_count
+			## 【m185 作者令】运动轨资产（motion_track/<角色>.thx——保存到资源库的轨）
+			## ——素材库「角色运动」分类可见；拖到运动轨=载入该轨段
+			var track_dir := ContentFS.content_root().path_join("gameAssetBase/chara/motion_track")
+			var da10 := DirAccess.open(track_dir)
+			if da10 != null:
+				da10.list_dir_begin()
+				var f10 := da10.get_next()
+				while f10 != "":
+					if f10.to_lower().ends_with(".thx"):
+						var tp := track_dir.path_join(f10)
+						var segs: Array = load("res://addons/thxgamekit/kit/addons/thx_gamekit/editor/ui_v2/motion_panel.gd")._parse_track_thx(FileAccess.get_file_as_string(tp))["segs"]
+						_assets.add_item("▤ %s（轨·%d 段）" % [f10.get_basename(), segs.size()])
+						_assets.set_item_metadata(_assets.item_count - 1, "track:" + tp)
+					f10 = da10.get_next()
+			_asset_cap.text = "角色运动— %d 项（▸=运动文件·拖到运动轨挂载｜▤=运动轨资产·拖到运动轨=载入整轨——保存自「保存到资源库」）" % _assets.item_count
 		_:
 			_asset_cap.text = "音效—（空——内容库未提供音效库）"
 
@@ -1689,6 +1710,11 @@ func _build_clip_right_dock() -> Control:
 	tr.add_child(_trig_list)
 	tr.add_child(_shell_cls_v2.make_label("条件/执行框回车或失焦=写回章节副本（保留类型前缀）——章节页「保存」后落盘", true, 10))
 	tabs.add_child(tr)
+	## 【m184 作者令·三催】关卡剪辑合并——章节属性检查器并入本右坞（原"关卡"
+	## 工作区撤除·章节数据页同区——章节编辑不再跨工作区）
+	var chp := _build_chapter_insp2()
+	chp.name = "章节属性"
+	tabs.add_child(chp)
 	_refresh_clip_prop()
 	_refresh_trigger_list()
 	return tabs
@@ -2317,10 +2343,11 @@ func _show_main_page(key: String) -> void:
 const _WS_TABS := {
 	"chara": [["firemap", "位置"], ["chara", "数据表单"], ["privates", "杂兵"]],
 	"danmaku": [["danmaku", "弹幕事件"], ["spell", "符卡"]],
-	"clip": [["clipview", "剪辑预览"], ["clip", "片段管理"]],
+	## 【m184 作者令·三催】关卡剪辑工作区=时间轴主界面（双击章进入章节剪辑）+
+	## 章节数据+片段管理——"章节链"标签舍去（跨章流转=节点图承担）；"关卡"工作区撤除
+	"clip": [["clipview", "关卡剪辑"], ["chapter", "章节数据"], ["clip", "片段管理"]],
 	"logic": [["logic", "节点图"]],
 	"field": [["fieldcv", "场地画布"], ["field", "规则表单"], ["formation", "排布"]],
-	"chapter": [["chain", "章节链"], ["chapter", "章节数据"]], ## 【m153 #9 板04】块链=关卡级主视图
 }
 ## 【m172 作者令】页签独立配色（缺省=主红；消望插件"杂兵"=铁青——插件归属可辨）
 const _WS_TAB_COLORS := {"privates": Color("3e5f6e")}
@@ -3589,8 +3616,12 @@ func _build_chapter_page() -> ScrollContainer:
 			status.text = "已保存并应用（%d 章活跃）" % n
 		else:
 			status.text = "保存失败：" + err)
-	_ch_rows = _ch_rows_ordered_load()
-	refresh_list.call()
+	## 【m184 口径45】工作集优先——页首挂载不再无条件重读 csv（此前时间轴/块链上
+	## 的未保存章集会被本页首开吞掉——空集重读覆盖族第二例）；空才读盘·有=刷新显示
+	if _ch_rows.is_empty():
+		_ch_rows = _ch_rows_ordered_load()
+	else:
+		refresh_list.call()
 	return sc
 
 ## —— 【m179 B5 二期 E-01/K-12 P0】章序 ordered 化（编辑器/预览/实机三面一致）——
@@ -3728,7 +3759,7 @@ const _PARAM_DOCS := {
 }
 const _HELP_WS := {
 	"danmaku": "弹幕工作区：中央=参数面板（通用参数/弹幕表达/使用者）；右坞=色板（含事件颜色 AB 面）/展示/工具；底坞=表达式速查。",
-	"clip": "剪辑工作区：中央=剪辑预览/片段管理；右坞=片段属性三标签；底坞=总剪辑时间轴（锚点楔形旗=播放起点·空格播放/暂停·⏹停止·播放坞点击=锚点+播放头齐动·拖片段块锚定 tick·Ctrl+拖=复制·右键=锚点空降·素材拖入=落点幽灵预览）。",
+	"clip": "关卡剪辑工作区（m184 作者令·主界面）：中央=关卡剪辑（时间轴章块横排——双击章节名带进入该章剪辑·⏴退出返回关卡剪辑）/章节数据/片段管理；右坞=片段属性三标签；底坞=总剪辑时间轴（锚点楔形旗=播放起点·空格播放/暂停·⏹停止·拖片段块锚定 tick·Ctrl+拖=复制·右键=锚点空降·素材拖入=落点幽灵预览）。跨章流转（goto/skip/transition）=逻辑工作区节点图承担。",
 	"chapter": "关卡工作区：中央=章节链块链（点选章块）/章节数据；右坞=章节属性（下拉/勾选/行编辑器）；底坞=时间轴。运动关键帧=时间轴金色菱形拖动。",
 	"chara": "角色工作区：中央=火力点配置图（拖拽写回）/数据表单/杂兵；右坞=四标签检查器。",
 	"logic": "逻辑工作区：节点图——右键划过连线=切断；左键点线±5px=抓起重连；左键端口=引线。",
@@ -4261,7 +4292,10 @@ func _asset_payload(idx: int) -> Dictionary:
 				return {"kind": "chara", "name": cn.split("  ")[0]}
 		"运动":
 			## 【m172 作者令】角色运动素材拖出（落点=位置页运动轨——motion_panel）
+			## 【m185】轨资产（▤·metadata="track:<路径>"）=kind:motion_track（拖到轨=载入整轨）
 			var mp := str(_assets.get_item_metadata(idx))
+			if mp.begins_with("track:"):
+				return {"kind": "motion_track", "path": mp.trim_prefix("track:")}
 			if mp != "" and mp != "null":
 				return {"kind": "motion", "name": str(mp).get_file().get_basename()}
 	return {}
@@ -6338,6 +6372,14 @@ func _build_chapter_insp2() -> Control:
 func _refresh_ci2() -> void:
 	if _ci2_grid == null:
 		return
+	## 【m184 合并自愈】章检查器并入 clip 坍=坞首建可早于章数据到位（此时 pick 空
+	## 无选中→永远"无章节"）——pick 条目与章集不同步时先重建并选中（_tl_sync_rows
+	## 同款语义搬入——刷新自足，不依赖调用方先跑同步）
+	if _chap_insp_pick != null and _chap_insp_pick.item_count != _ch_rows.size():
+		_chap_insp_pick.clear()
+		for i in _ch_rows.size():
+			_chap_insp_pick.add_item("%s（%s）" % [_ch_rows[i].get("name", ""), _ch_rows[i].get("id", "")])
+		_chap_insp_pick.select(_ch_rows.size() - 1)
 	var ri: int = _chap_insp_pick.selected if _chap_insp_pick != null and _chap_insp_pick.item_count > 0 else -1
 	for c in _ci2_grid.get_children():
 		_ci2_grid.remove_child(c)

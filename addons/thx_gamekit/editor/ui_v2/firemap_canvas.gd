@@ -79,6 +79,10 @@ func _draw() -> void:
 		else:
 			draw_circle(mp2, 10.0 * sc, Color(0.55, 0.75, 0.9, motion_alpha))
 		draw_circle(mp2, 2.5 * sc, Color("eeb30b"))
+	## 【m185 作者令】运动预览时火力点模特（结界圈/判定点/角色贴图/火力点）暂时消失
+	## ——剪影不与模特重叠；预览结束恢复
+	if motion_playing:
+		return
 	## 结界圈（青虚线椭圆——示意半径随 Defend）
 	var br := 40.0 + _f("Defend") * 6.0
 	for i in 24:

@@ -1041,7 +1041,7 @@ func overlaps_circle(cx: float, cy: float, r: float) -> bool:
 			if hitbox_sample(Vector2(cx, cy) + off):
 				return true
 		return false
-	if ev.tag == DanmakuEventData.TAG_LASER:
+	if ev != null and ev.tag == DanmakuEventData.TAG_LASER: ## 【m185】ev null 门（裸弹/池化前——AQ8 探针暴露）
 		## 【瞬时类性能修复 20261005】AABB 快速排除后再走线段
 		## （此前每查询线性扫最多 801 段——比 Nodes 单点判定贵百倍）
 		if cx < laser_aabb_pos.x - r or cx > laser_aabb_pos.x + laser_aabb_size.x + r:
