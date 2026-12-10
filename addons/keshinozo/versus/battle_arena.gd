@@ -1820,6 +1820,8 @@ func _chapter_entrance(mem: Dictionary) -> void:
 	## run until 有界=章内估长（不再 10 分钟长驻——H-02/H-03）
 	var anchor = enemy_leader if enemy_leader != null and not enemy_leader.dead else player_leader
 	if anchor == null:
+		## 【m180 B6 H-04】无锚=响亮（此前只 print——入场片段静默不播作者不可见）
+		_toast("章节入场片段未播放：敌我领队皆无（无演出锚）")
 		print("[章节] 入场片段无锚（敌我领队皆空）——跳过")
 		return
 	if str(mem.get("entrance_clips", "")) == "":
@@ -1827,7 +1829,7 @@ func _chapter_entrance(mem: Dictionary) -> void:
 	var run := {"ent": anchor, "tl": {"tl_name": "chapter_" + str(mem.get("id", "")), "ticks": {"0": []},
 		"flow_start": "", "flow_every": "", "steps_tick": []},
 		"start_frame": time_frames, "tick": -1, "svg": {}, "r": 80.0, "spell": null,
-		"steps_tick": [], "until_frame": time_frames + 36000}
+		"steps_tick": [], "until_frame": time_frames + 36000, "chapter": true} ## chapter=入场演出 run（H-05 不随锚死亡中断）
 	_spell_runs.append(run)
 	var max_end := 0
 	for en in ChapterData.parse_entrance(String(mem.get("entrance_clips", ""))):
@@ -1848,6 +1850,16 @@ func _chapter_entrance(mem: Dictionary) -> void:
 		run["clip_sched"] = sched
 		max_end = maxi(max_end, base_f + cut_f + 60)
 	run["until_frame"] = time_frames + maxi(600, max_end) ## 有界（B1·不再 10 分钟长驻）
+
+func _entrance_anchor_relay() -> BattleEntity:
+	## 【m180 B6 H-05】入场 run 续锚：敌方活体→我方活体（演出方优先同方）
+	for e in enemy_ents:
+		if is_instance_valid(e) and not e.dead:
+			return e
+	for e2 in player_ents:
+		if is_instance_valid(e2) and not e2.dead:
+			return e2
+	return null
 
 func _ch_char_enter(ent_name: String, pos: Vector2) -> void:
 	var tg: Dictionary = ChapterData.split_chara_tag(ent_name) ## 【m176 B2】实例标→base（宿主单实体锚）
@@ -2770,7 +2782,19 @@ func _spell_runs_tick() -> void:
 	for i in range(_spell_runs.size() - 1, -1, -1):
 		var run: Dictionary = _spell_runs[i]
 		var ent: BattleEntity = run["ent"]
-		if ent == null or not is_instance_valid(ent) or ent.dead:
+		## 【m180 B6 H-05 P0】章节入场 run 不随锚死亡中断——锚死=演出方活体续锚
+		## （敌方编排→敌方活体→我方领队）；全灭=演出失去参考（合理终止，非提前中断）。
+		## 符卡 run 照旧中断（m77 语义）。
+		if bool(run.get("chapter", false)):
+			var ent_dead := ent != null and is_instance_valid(ent) and ent.dead
+			if ent_dead:
+				var na := _entrance_anchor_relay()
+				if na != null:
+					run["ent"] = na
+				else:
+					_spell_runs.remove_at(i)
+					continue
+		elif ent == null or not is_instance_valid(ent) or ent.dead:
 			_exec_spellfin(run) ## 【m77】施放者死亡=符卡结束（中断流程照走）
 			_spell_runs.remove_at(i)
 			continue

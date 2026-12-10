@@ -24,6 +24,7 @@ const C_STILL := Color("232630")    ## 静止=暗灰
 const FIELDS := [["begin_x", "起点X(空=继承·场地px)"], ["begin_y", "起点Y(空=继承·场地px)"], ["vanish", "渐隐帧数(上动作)"],
 	["appear", "渐显帧数(本片段)"], ["x", "X速度(px/帧)"], ["y", "Y速度(px/帧)"], ["speed", "速度倍乘"]]
 
+const TAIL_DEMO_FRAMES := 300 ## 【m180 B6 M-10】轨无终止符——末段演示窗=5s（预览回卷点+积分尾关键帧·非运动终点语义）
 var chara_name := ""
 var entries: Array = [] ## [{name, tick}]（track 单轨——tick 升序渲染，后到覆盖先到）
 var sel_idx := -1 ## 选中段 idx（entries 序）
@@ -559,10 +560,14 @@ func _pv_step() -> void:
 		_pv_seg_key = key
 		_pv_md = _load_motion(str(e["name"])) ## 【m178 B4b】段切换才读（工作集优先）
 		if _pv_md != null:
-			var bx := str(_pv_md.get("begin_x"))
-			var by := str(_pv_md.get("begin_y"))
-			if bx.strip_edges() != "" and by.strip_edges() != "":
-				_pv_pos = Vector2(_pv_num(bx, 0.0, 200.0), _pv_num(by, 0.0, 200.0)) ## 绝对起点（留空=继承上段终点）
+			## 【m180 B6 M-09】begin_x/y 两轴独立（只填一轴=该轴重锚·另一轴继承上段终点——
+			## 此前要求同时非空=只填一个被整组忽略）
+			var bx := str(_pv_md.get("begin_x")).strip_edges()
+			var by := str(_pv_md.get("begin_y")).strip_edges()
+			if bx != "":
+				_pv_pos.x = _pv_num(bx, 0.0, _pv_pos.x)
+			if by != "":
+				_pv_pos.y = _pv_num(by, 0.0, _pv_pos.y)
 	var md: Variant = _pv_md
 	var vx := 0.0
 	var vy := 0.0
@@ -586,7 +591,7 @@ func _pv_step() -> void:
 				_pv_alpha *= clampf(remain / vh.to_float(), 0.0, 1.0)
 	_pv_pos += Vector2(vx, vy) * spd
 	## 【m176 B4 M-03】不 clamp（出屏/场外可见——与宿主 _ch_char_drive 边界一致）
-	var end_f: float = (float(entries[entries.size() - 1]["tick"]) + 300.0) if not entries.is_empty() else 600.0
+	var end_f: float = (float(entries[entries.size() - 1]["tick"]) + float(TAIL_DEMO_FRAMES)) if not entries.is_empty() else 600.0
 	if _pv_t >= end_f:
 		_pv_t = 0.0
 		_pv_seg_key = ""
@@ -604,13 +609,16 @@ func integrate_track(anchor: Vector2) -> Array:
 	for i in entries.size():
 		var e: Dictionary = entries[i]
 		var t0 := int(e["tick"])
-		var t1: int = int(entries[i + 1]["tick"]) if i + 1 < entries.size() else t0 + 300
+		var t1: int = int(entries[i + 1]["tick"]) if i + 1 < entries.size() else t0 + TAIL_DEMO_FRAMES
 		var md: Variant = _load_motion(str(e["name"]))
 		if md != null:
+			## 【m180 B6 M-09】begin_x/y 两轴独立重锚（同 _pv_step）
 			var bx := str(md.get("begin_x")).strip_edges()
 			var by := str(md.get("begin_y")).strip_edges()
-			if bx != "" and by != "":
-				pos = Vector2(_pv_num(bx, 0.0, 0.0), _pv_num(by, 0.0, 0.0)) ## 绝对起点=段界关键帧
+			if bx != "":
+				pos.x = _pv_num(bx, 0.0, pos.x)
+			if by != "":
+				pos.y = _pv_num(by, 0.0, pos.y)
 		if out.is_empty() or int((out[out.size() - 1] as Dictionary)["tick"]) != t0:
 			out.append({"tick": t0, "pos": pos}) ## 段界关键帧（同 tick 去重）
 		var dur := mini(t1 - t0, 3600) ## 开尾段封顶（轨无终止符语义——防失控积分）

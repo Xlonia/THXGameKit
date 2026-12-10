@@ -90,9 +90,12 @@ func tick() -> void:
 			chars_tick(mem)
 		if slug:
 			continue ## 迟滞：事件帧冻结后不自动流转，等待 trigged()
+		## 【m180 B6 深修】整块 until 处理此前错位在 continue 之后=死代码——
+		## loop 重进/flow 章末 end（finner/next/goto 转场）从未生效（探针 AO1 取证）
 		if int(mem.get("_until_frame", -1)) >= 0 and frames >= int(mem["_until_frame"]):
 			if lp == "loop":
 				mem["_loops"] = int(mem.get("_loops", 0)) + 1
+				mem["_start_frame"] = frames ## 【m180 B6 K-07】循环重进=章局部帧归零（此前 lt 继续累加——重进时角色立即入场/离场·循环演出错）
 				begin(mem) ## 循环章节：从头再来（scheme）
 				mem["_until_frame"] = flow_until(mem)
 			else:
@@ -429,11 +432,13 @@ func bg_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
 		return
 	for i in range(1, entries.size()):
 		var e: Dictionary = entries[i]
-		if int(e["tick"]) <= 0:
-			continue
 		var key: String = ch_id + "|bg|" + str(i)
 		var st: Dictionary = chars_state.get(key, {"fired": false})
-		if not bool(st["fired"]) and lt >= int(e["tick"]):
+		if bool(st["fired"]):
+			continue
+		var tk := int(e["tick"])
+		## 【m180 B6 K-11】tick<=0 目=章首即换（此前跳过不重发——移到 tick0 的换装点永不生效）
+		if tk <= 0 or lt >= tk:
 			st["fired"] = true
 			chars_state[key] = st
 			background_changed.emit(str(e["name"]))

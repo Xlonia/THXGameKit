@@ -483,7 +483,10 @@ func _draw_chara_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -
 		var sel := (_ch_sel_ri == ri and _ch_sel_seg == seg_i)
 		draw_rect(bar, C_CHAR_BG)
 		draw_rect(bar, C_ACCENT if sel else C_BORDER, false, 2.0 if sel else 1.0) ## 【m173 作者令】点选高亮
-		var lbl := cn + (" #%d" % (lane_want + 1) if int(vr.get("lane", 0)) > 0 else "")
+		## 【m180 B6 T-15】实例名已带 #n 标（A#2）——lane 层次号不再追加（"A#2 #2"双标根除）
+		var lbl := cn
+		if int(vr.get("lane", 0)) > 0 and not cn.contains("#"):
+			lbl += " #%d" % (int(vr.get("lane", 0)) + 1)
 		draw_string(ThemeDB.fallback_font, Vector2(bx0 + 3, ly + _lane_h - 8), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("e8e8e8") if not sel else Color.WHITE)
 	for mv in _moves_of(str(row.get("moves", "")), cn_base):
 		var mx: float = x0 + mv * px_per_frame
