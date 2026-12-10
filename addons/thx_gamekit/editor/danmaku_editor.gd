@@ -1056,6 +1056,8 @@ func _build_timeline_panel() -> Control:
 		_tl_canvas.chara_selected.connect(_tl_on_chara_selected) ## 【m173 作者令】角色块点选
 	if not _tl_canvas.entrance_len_written.is_connected(_tl_on_entrance_len):
 		_tl_canvas.entrance_len_written.connect(_tl_on_entrance_len) ## 【m174】入场片段裁剪写回
+	if not _tl_canvas.motion_dropped.is_connected(_tl_on_motion_dropped):
+		_tl_canvas.motion_dropped.connect(_tl_on_motion_dropped) ## 【m189 作者令】运动事件拖入=moves phy 条目
 	if not _tl_canvas.kf_selected.is_connected(_tl_on_kf_selected):
 		_tl_canvas.kf_selected.connect(_tl_on_kf_selected) ## 【m187 作者令】选中运动关键帧→右坞跳转
 	if not _tl_canvas.cclip_moved.is_connected(_tl_on_cclip_moved):
@@ -1248,6 +1250,170 @@ func _cc_cell(entries: Array) -> String:
 			tail = ":%d" % int(e["len"])
 		parts.append("%s:%s@%d%s" % [str(e["chara"]), str(e["clip"]), int(e["tick"]), tail])
 	return ";".join(parts)
+
+## —— 【m189 作者令】剪辑右坞「角色属性」（碰撞/HP 乘数/逻辑/指令——不用双击
+## 弹窗；选中角色块自动切到本页填充该角色）——
+var _cp_grid: GridContainer = null
+var _cp_chara := ""
+var _cp_ri := -1
+var _cp_tag := ""
+var _cp_mul_e: LineEdit = null
+
+func _build_chara_props_tab() -> Control:
+	var v := VBoxContainer.new()
+	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 4)
+	var cap: Label = _shell_cls_v2.make_label("选中时间轴角色块=填充本页（该角色属性直改——碰撞/HP 乘数/逻辑/指令）", true, 10)
+	cap.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(cap)
+	var pick := OptionButton.new()
+	for d in CharaDB.load_all():
+		pick.add_item(str(d["Name"]))
+		pick.set_item_metadata(pick.item_count - 1, str(d["Name"]))
+	if _chara_current != "":
+		for i in pick.item_count:
+			if str(pick.get_item_metadata(i)) == _chara_current:
+				pick.select(i)
+				break
+	pick.item_selected.connect(func(i: int): _cp_fill(str(pick.get_item_metadata(i))))
+	v.add_child(pick)
+	_cp_grid = GridContainer.new()
+	_cp_grid.columns = 2
+	_cp_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cp_grid.add_theme_constant_override("h_separation", 8)
+	v.add_child(_cp_grid)
+	if _chara_current != "":
+		_cp_fill(_chara_current)
+	## chars 条目 HP 乘数（当前章该角色——第 8 位）
+	var mul_lab: Label = _shell_cls_v2.make_label("本章 chars HP 乘数（该角色条目第 8 位·空=1）", true, 10)
+	mul_lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	mul_lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(mul_lab)
+	_cp_mul_e = LineEdit.new()
+	_cp_mul_e.placeholder_text = "1"
+	_cp_mul_e.text_submitted.connect(func(t: String): _cp_mul_save(t))
+	_cp_mul_e.focus_exited.connect(func(): _cp_mul_save(_cp_mul_e.text))
+	v.add_child(_cp_mul_e)
+	if _tl_canvas != null and not _tl_canvas.chara_selected.is_connected(_on_chara_sel_props):
+		_tl_canvas.chara_selected.connect(_on_chara_sel_props)
+	return v
+
+func _on_chara_sel_props(_ri: int, chara_name: String, _seg: int) -> void:
+	## 【m189】选中角色块=自动切「角色属性」页+填充
+	if _clip_dock_tabs != null:
+		for i in _clip_dock_tabs.get_tab_count():
+			if str(_clip_dock_tabs.get_tab_title(i)) == "角色属性":
+				_clip_dock_tabs.current_tab = i
+				break
+	_cp_fill(ChapterData.split_chara_tag(chara_name)["base"])
+
+func _cp_fill(chara_name: String) -> void:
+	## 角色属性字段填充（碰撞/HP0/逻辑指令——CharaDB 直改写回）
+	if _cp_grid == null:
+		return
+	_cp_chara = chara_name
+	for c in _cp_grid.get_children():
+		_cp_grid.remove_child(c)
+	var row := CharaDB.get_by_name(chara_name)
+	for fd in [["Determine", "判定半径(px)"], ["Hit_Shape", "受击形状 circle/box"], ["Hit_Scale", "受击规格倍乘"], ["HP0", "初始HP(10,20,10 或单值)"],
+			["main_evs", "主机弹幕逻辑"], ["sub_evs", "僚机弹幕逻辑"], ["skill_evs", "能力逻辑"], ["spell_evs", "符卡逻辑"]]:
+		var l := Label.new()
+		l.text = fd[0]
+		l.tooltip_text = fd[1]
+		l.add_theme_color_override("font_color", _shell_cls_v2.C_TEXT_DIM)
+		_cp_grid.add_child(l)
+		var e := LineEdit.new()
+		e.text = str(row.get(fd[0], "")) if not row.is_empty() else ""
+		e.custom_minimum_size = Vector2(70, 0)
+		e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var col: String = fd[0]
+		e.text_submitted.connect(func(t: String): _chara_field_save(col, t))
+		e.focus_exited.connect(func(): _chara_field_save(col, e.text))
+		_cp_grid.add_child(e)
+	_cp_mul_refresh()
+
+func _cp_mul_refresh() -> void:
+	## 当前章选中角色条目的 hp_mul 回填
+	if _cp_mul_e == null:
+		return
+	_cp_mul_e.text = ""
+	if _trig_sel < 0 or _trig_sel >= _ch_rows.size():
+		return
+	for ce in ChapterData.parse_char_entries(String(_ch_rows[_trig_sel].get("chars", ""))):
+		if str(ce["base"]) == _cp_chara:
+			var hm: float = float(ce.get("hp_mul", 1.0))
+			_cp_mul_e.text = "" if is_equal_approx(hm, 1.0) else str(hm)
+			_cp_ri = _trig_sel
+			_cp_tag = str(ce["name"])
+			return
+
+func _cp_mul_save(t: String) -> void:
+	## chars 条目第 8 位 hp_mul 写回（该角色全条目统一倍乘——实例共享属性）
+	if _cp_chara == "" or _trig_sel < 0 or _trig_sel >= _ch_rows.size():
+		return
+	var val := t.strip_edges()
+	var mul := 1.0
+	if val != "" and val.is_valid_float() and val.to_float() > 0.0:
+		mul = val.to_float()
+	var entries := ChapterData.parse_char_entries(String(_ch_rows[_trig_sel].get("chars", "")))
+	var changed := false
+	for ce in entries:
+		if str(ce["base"]) == _cp_chara:
+			ce["hp_mul"] = mul
+			changed = true
+	if not changed:
+		_set_status("⚠ 本章 chars 无角色 %s（HP 乘数无处写——先拖角色出场）" % _cp_chara)
+		return
+	var parts: PackedStringArray = []
+	for ce in entries:
+		parts.append("%s:%d:%d:%d,%d:%s:%s:%s:%s" % [str(ce["name"]), int(ce["enter"]), int(ce["exit"]),
+			int((ce["pos"] as Vector2).x), int((ce["pos"] as Vector2).y), str(ce["move"]),
+			str(int(ce.get("timeout", -1))), "1" if int(ce.get("looping", 0)) == 1 else "",
+			"" if is_equal_approx(float(ce.get("hp_mul", 1.0)), 1.0) else str(ce["hp_mul"])])
+	_ch_rows[_trig_sel]["chars"] = ";".join(parts)
+	if _tl_canvas != null:
+		_tl_canvas.set_rows(_ch_rows)
+	_set_status("HP 乘数 %s=%s 已写回本章 chars 条目（出场/复活血量×倍乘）" % [_cp_chara, "1" if is_equal_approx(mul, 1.0) else str(mul)])
+
+## 【m189 作者令】单个运动事件拖到角色行=该角色 moves phy 编排条目（运动=速度
+## 语义与内核 phy 同源——x/y/speed 直转 phy(x,y,speed)；预览/实机同一 moves_tick
+## 消费者；运动事件=独立资产·用户在剪辑中自行编排分组）
+func _tl_on_motion_dropped(ri: int, motion_name: String, tick: int) -> void:
+	if ri < 0 or ri >= _ch_rows.size() or motion_name == "":
+		return
+	var vx := "0"
+	var vy := "0"
+	var spd := "1"
+	var mtxt: String = ""
+	var rp := ContentFS.rpath("gameAssetBase/chara/motion/" + motion_name + ".thx")
+	if rp != "" and FileAccess.file_exists(rp):
+		mtxt = FileAccess.get_file_as_string(rp)
+	else:
+		var kp := THXKit.kpath("res://addons/thx_gamekit/data/chara/motion").path_join(motion_name + ".thx")
+		if FileAccess.file_exists(kp):
+			mtxt = FileAccess.get_file_as_string(kp)
+	if mtxt != "":
+		var md = (load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd")) as GDScript).parse_thx(mtxt)
+		if md != null:
+			vx = str(md.get("x")) if str(md.get("x")).strip_edges() != "" else "0"
+			vy = str(md.get("y")) if str(md.get("y")).strip_edges() != "" else "0"
+			spd = str(md.get("speed")) if str(md.get("speed")).strip_edges() != "" else "1"
+	var cn := ""
+	for vr in _tl_canvas._vrows:
+		if str(vr.get("kind")) == "chara":
+			cn = str(vr["name"])
+			break
+	if cn == "":
+		return
+	var entry := "%s@%d:phy(%s,%s,%s)" % [cn, maxi(tick, 0), vx, vy, spd]
+	var cur := String(_ch_rows[ri].get("moves", ""))
+	_ch_rows[ri]["moves"] = (cur + ";" if cur != "" else "") + entry
+	if _tl_canvas != null:
+		_tl_canvas.set_rows(_ch_rows)
+	if _kf_box != null:
+		_refresh_kf()
+	_set_status("已编排运动事件 %s → %s@%d phy(%s,%s,%s)（moves·运动=编排事件——可再拖调整分组）" % [motion_name, cn, maxi(tick, 0), vx, vy, spd])
 
 ## 【m187 作者令】选中角色运动关键帧=仅右坞跳转运动数据界面（不换主页面——
 ## 运动数据编辑本体=位置页右侧竖框七字段；此处=编排视角定位）
@@ -1754,6 +1920,11 @@ func _build_clip_right_dock() -> Control:
 	var chp := _build_chapter_insp2()
 	chp.name = "章节属性"
 	tabs.add_child(chp)
+	## 【m189 作者令】右坞「角色属性」——修改片段与角色属性（碰撞/HP 乘数/逻辑/
+	## 指令——原双击弹窗内容直入右坞；选中角色块自动切到本页）
+	var cpt := _build_chara_props_tab()
+	cpt.name = "角色属性"
+	tabs.add_child(cpt)
 	_refresh_clip_prop()
 	_refresh_trigger_list()
 	return tabs
@@ -2410,6 +2581,7 @@ func _on_ws_selected(key: String) -> void:
 
 func _ws_pick(page_key: String) -> void:
 	_show_main_page(page_key)
+	_mount_ws_docks(page_key) ## 【m189 作者令】子页切换=右坞随子页换装（位置=运动+模特/数据表单=弹幕）
 	if _shell_v2 != null:
 		for k in _WS_TABS:
 			for t in _WS_TABS[k]:
@@ -2728,6 +2900,8 @@ func _motion_land_to_chapter() -> void:
 
 ## —— 右坞四标签检查器（字段行回车/失焦写回——旧表单页保留为"数据表单"次级页签）——
 func _build_chara_inspector() -> Control:
+	## 【m189 作者令】数据表单子页右坞=仅「角色弹幕」（元数据/表现/性格在中央数据
+	## 表单页处理完——右坞不再堆标签）；角色运动/模特配置在位置子页右坞
 	var v := VBoxContainer.new()
 	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_theme_constant_override("separation", 4)
@@ -2745,100 +2919,34 @@ func _build_chara_inspector() -> Control:
 			break
 	pick.item_selected.connect(func(i: int): _select_chara(str(pick.get_item_metadata(i))))
 	v.add_child(pick)
-	var tabs := TabContainer.new()
-	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	v.add_child(tabs)
-	var rat_boxes: Array = []
-	var ratio_check := func(_t: String = ""):
-		if _ins_ratio_warn == null:
-			return
-		var sum := 0.0
-		for rb in rat_boxes:
-			sum += rb.text.to_float()
-		if sum > 1.0:
-			_ins_ratio_warn.visible = true
-			_ins_ratio_warn.get_child(0).text = "⚠ 火力占比合计 %.2f > 1——像输错密码一样提示：请改正后再应用（写回已被本检查器拒绝）" % sum
-		else:
-			_ins_ratio_warn.visible = false
-	for grp in [["元数据", CHARA_EDIT_META], ["角色表现", CHARA_EDIT_PERF], ["角色性格", CHARA_EDIT_CHAR]]:
-		var sv := ScrollContainer.new()
-		sv.name = grp[0]
-		sv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sv.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		tabs.add_child(sv)
-		var g := GridContainer.new()
-		g.columns = 2
-		g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		g.add_theme_constant_override("h_separation", 10)
-		sv.add_child(g)
-		var note: Label = _shell_cls_v2.make_label(
-			"判定=半径(px)·Hit_Shape=circle圆/box盒(半边长)·Hit_Scale=规格倍乘·HP0=初始HP(三部位逗号或单值·空=默认)" if grp[1] == CHARA_EDIT_META else
-			("快/慢机=像素每帧；冷却=0.1秒；poi 支持 wpcs/to_c" if grp[1] == CHARA_EDIT_PERF else "战术卡偏好（非负；1 内为宜）"), true, 10)
-		note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART ## 【m187 根因】长提示行不换行=一行撑宽整页（窄坞出横滚·输入框被推到可视区外）——换行收纳
-		note.custom_minimum_size = Vector2(0, 0)
-		var blank := Label.new()
-		g.add_child(blank)
-		for k in grp[1]:
-			var l := Label.new()
-			l.text = k
-			l.add_theme_color_override("font_color", _shell_cls_v2.C_TEXT_DIM)
-			g.add_child(l)
-			var e := LineEdit.new()
-			e.text = str(CharaDB.get_by_name(_chara_current).get(k, ""))
-			## 【m186 作者令】输入框停靠右侧=吃满坞内剩余宽（此前 min130 固定宽在窄
-			## 右坞被裁到可视区外——填写要左右滚）
-			e.custom_minimum_size = Vector2(70, 0)
-			e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			var col: String = k
-			var is_ratio := col in _RATIO_COLS
-			e.text_changed.connect(_on_insp_field_changed.bind(e, is_ratio, ratio_check))
-			e.text_submitted.connect(func(t: String): _chara_field_save(col, t))
-			e.focus_exited.connect(func(): _chara_field_save(col, e.text))
-			if is_ratio:
-				rat_boxes.append(e)
-			g.add_child(e)
-		if grp[1] == CHARA_EDIT_PERF:
-			var wp := PanelContainer.new()
-			var wsb := StyleBoxFlat.new()
-			wsb.bg_color = Color("eeb30b", 0.12)
-			wsb.border_color = _shell_cls_v2.C_ACCENT2
-			wsb.set_border_width_all(1)
-			wsb.set_corner_radius_all(4)
-			wsb.set_content_margin_all(6)
-			wp.add_theme_stylebox_override("panel", wsb)
-			var wl := Label.new()
-			wl.add_theme_color_override("font_color", _shell_cls_v2.C_ACCENT2)
-			wl.add_theme_font_size_override("font_size", 11)
-			wl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			wp.add_child(wl)
-			wp.visible = false
-			_ins_ratio_warn = wp
-			g.add_child(wp)
-	## 角色弹幕标签（三槽直编辑；精细分配在"数据表单"页——此处给快捷直改）
+	## 角色弹幕（三槽直编辑；精细分配在"数据表单"页——此处给快捷直改）
 	var evp := VBoxContainer.new()
 	evp.name = "角色弹幕"
 	evp.add_theme_constant_override("separation", 4)
 	var evh: Label = _shell_cls_v2.make_label("各槽挂载列表（分号分隔；事件名/片段名）——精细分配见「数据表单」页", true, 10)
 	evh.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	evh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	evp.add_child(evh)
+	v.add_child(evh)
 	for slot in [["主机 main_evs", "main_evs"], ["僚机 sub_evs", "sub_evs"], ["休止 rest_evs", "rest_evs"]]:
-		evp.add_child(_shell_cls_v2.make_label(slot[0], false, 11))
+		v.add_child(_shell_cls_v2.make_label(slot[0], false, 11))
 		var se := LineEdit.new()
 		se.text = str(CharaDB.get_by_name(_chara_current).get(slot[1], ""))
 		var scol: String = slot[1]
 		se.text_submitted.connect(func(t: String): _chara_field_save(scol, t))
 		se.focus_exited.connect(func(): _chara_field_save(scol, se.text))
-		evp.add_child(se)
+		v.add_child(se)
 	var gob := Button.new()
 	gob.text = "打开数据表单（精细分配）"
 	gob.pressed.connect(func(): _ws_pick("chara"))
-	evp.add_child(gob)
-	tabs.add_child(evp)
-	## 【m188 作者令】角色运动=右坞标签页（区域随右坞宽度调整而调整——UI 锚定右坞
-	## 左侧正常排布；此前中央右竖框+元件自适应=文字竖排/输入框巨大滑稽现状撤销；
-	## 位置页=主画布预览目标不变——预览桥跨坞引用运行时读取）
+	v.add_child(gob)
+	return v
+
+## 【m189 作者令】位置子页右坞=角色运动+模特配置（+运动轨时间轴）——随右坞宽度
+## 调整而调整；角色运动/模特配置必须绑定当前选中角色（"不能让它不属于任何角色"）
+func _build_chara_dock_pos() -> Control:
+	var v := VBoxContainer.new()
+	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 6)
 	var mp_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/motion_panel.gd")
 	var mp: Control = mp_cls.new()
 	mp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2854,11 +2962,28 @@ func _build_chara_inspector() -> Control:
 		if _motion_panel != null:
 			_motion_panel._pv_drag_to(fp) ## 【m186】拖动剪影=摆继承起点
 	mp.on_land = func(): _motion_land_to_chapter() ## 【m178 B4b D-06】⤓轨→本章 moves 落地
-	mp.name = "角色运动"
-	tabs.add_child(mp)
+	v.add_child(mp)
 	if _chara_current != "":
 		mp.set_chara(_chara_current)
 	_motion_panel = mp
+	## —— 模特配置（主机/僚机排布位——从位置页下条迁入右坞·随选中角色）——
+	var fp_cap: Label = _shell_cls_v2.make_label("模特配置（主机/僚机排布位——px；剪影=中心·拖图即改）", true, 10)
+	fp_cap.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	fp_cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(fp_cap)
+	var fmrow: Dictionary = CharaDB.get_by_name(_chara_current) if _chara_current != "" else {}
+	for fp in [["main_y", "main_y"], ["sub_x", "sub_x"], ["sub_y", "sub_y"]]:
+		var fl := Label.new()
+		fl.text = fp[1]
+		fl.tooltip_text = "模特排布位（%s）" % fp[1]
+		v.add_child(fl)
+		var fe := LineEdit.new()
+		fe.text = str(fmrow.get(fp[0], "0"))
+		fe.custom_minimum_size = Vector2(0, 0)
+		var fcol: String = fp[0]
+		fe.text_submitted.connect(func(t: String): _fp_field_save(fcol, t))
+		fe.focus_exited.connect(func(): _fp_field_save(fcol, fe.text))
+		v.add_child(fe)
 	return v
 
 ## 字段写回（检查器统一出口——回车/失焦；占比>1 拒绝写回=警示语义）
@@ -2921,11 +3046,22 @@ func _mount_ws_docks(page_key: String) -> void:
 		rd.remove_child(c)
 	for c in bc.get_children():
 		bc.remove_child(c)
-	if not _ws_dock_cache.has(ws):
+	## 【m189】缓存键按子页细分（角色工作区两子页右坞不同套——firemap=运动+模特/chara=弹幕）
+	var cache_key := ws
+	if ws == "chara":
+		cache_key = "chara:firemap" if page_key == "firemap" else "chara:chara"
+	if not _ws_dock_cache.has(cache_key):
 		match ws:
 			"chara":
-				_ws_dock_cache["chara"] = {"right": _build_chara_inspector(),
-					"bottom": _build_dock_note("弹幕显示预览——随弹幕工作区批次接入（角色主火力挂载预览）")}
+				## 【m189 作者令】右坞按子页切换：数据表单=角色弹幕；位置=角色运动+模特配置
+				var ckey := "chara:firemap" if page_key == "firemap" else "chara:chara"
+				if page_key == "firemap":
+					_ws_dock_cache[cache_key] = {"right": _build_chara_dock_pos(),
+						"bottom": _build_dock_note("弹幕显示预览——随弹幕工作区批次接入（角色主火力挂载预览）")}
+				else:
+					_ws_dock_cache[cache_key] = {"right": _build_chara_inspector(),
+						"bottom": _build_dock_note("弹幕显示预览——随弹幕工作区批次接入（角色主火力挂载预览）")}
+				
 			"danmaku":
 				## 【m154 A3】底坞=弹幕事件列表+符卡列表（中部面板下沉·m152 语义）
 				## +表达式速查框（下坞右侧·m124 批复2）；中央=参数+预览（见 _build_danmaku_page）
@@ -2951,10 +3087,10 @@ func _mount_ws_docks(page_key: String) -> void:
 					_build_chapter_page()
 				_ws_dock_cache["chapter"] = {"right": _build_chapter_insp2(), "bottom": _build_timeline_panel()} ## 【m153 #10 专用控件版】
 			_:
-				_ws_dock_cache[ws] = {"right": _build_dock_note("检查器（%s 工作区）——随批次迁移（解答案§4）" % ws),
+				_ws_dock_cache[cache_key] = {"right": _build_dock_note("检查器（%s 工作区）——随批次迁移（解答案§4）" % ws),
 					"bottom": _build_dock_note("预览 / 总剪辑时间轴（对换批复）——随批次迁移")}
-	rd.add_child(_ws_dock_cache[ws]["right"])
-	bc.add_child(_ws_dock_cache[ws]["bottom"])
+	rd.add_child(_ws_dock_cache[cache_key]["right"])
+	bc.add_child(_ws_dock_cache[cache_key]["bottom"])
 
 func _build_dock_note(text: String) -> Control:
 	var p: Control = _shell_cls_v2.make_field_placeholder(text)

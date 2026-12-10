@@ -48,6 +48,7 @@ signal cclip_moved_cross(src_ri: int, dst_ri: int, chara: String, clip: String, 
 signal cclip_selected(ri: int, chara: String, clip: String, tick: int) ## 【m172 作者令：点选高亮】
 signal entrance_len_written(ri: int, clip_name: String, tick: int, len_ticks: int) ## 【m174 作者令】入场片段右缘拖裁（len≤终止符——不完整播放）
 signal kf_selected(ri: int, mv_name: String, tick: int) ## 【m187 作者令】点选运动关键帧→右坞跳转运动数据界面
+signal motion_dropped(ri: int, motion_name: String, tick: int) ## 【m189 作者令】运动事件拖入角色行=moves phy 编排条目
 signal cclip_len_written(ri: int, chara: String, clip: String, tick: int, len_ticks: int) ## 【m171 角色片段右缘拖长度】
 signal trig_moved(ri: int, scope: String, idx: int, old_tick: int, new_tick: int) ## 【m171 触发器楔形旗拖 tick】
 signal bg_moved(ri: int, idx: int, old_tick: int, new_tick: int) ## 【m171 背景换装点拖 tick】
@@ -1144,6 +1145,12 @@ func _can_drop_data(pos: Vector2, data: Variant) -> bool:
 			if pos.x >= float(ro9["x0"]) and pos.x <= float(ro9["x1"]):
 				return true
 		return false
+	## 【m189 作者令】角色运动事件（独立资产）拖入=角色行 moves phy 编排条目
+	if data is Dictionary and str((data as Dictionary).get("kind", "")) == "motion":
+		for ro8 in _row_offsets:
+			if pos.x >= float(ro8["x0"]) and pos.x <= float(ro8["x1"]):
+				return true
+		return false
 	if not (data is Dictionary) or str((data as Dictionary).get("kind", "")) != "clip":
 		_drop_active = false
 		queue_redraw()
@@ -1166,6 +1173,15 @@ func _drop_data(pos: Vector2, data: Variant) -> void:
 	## 【m168】.thx 子文件拖入=并入工作集（并入=全局动作，不落轨）
 	if data is Dictionary and str((data as Dictionary).get("kind", "")) == "thx":
 		thx_dropped.emit(str((data as Dictionary).get("path", "")))
+		return
+	## 【m189 作者令】角色运动事件拖入角色行=该角色 moves phy 编排条目（单个事件
+	## 拖拽加入剪辑——运动=编排事件/剪辑中相当于关键帧）
+	if data is Dictionary and str((data as Dictionary).get("kind", "")) == "motion":
+		for ro7 in _row_offsets:
+			if pos.x >= float(ro7["x0"]) and pos.x <= float(ro7["x1"]):
+				var tick_m := maxi(int(round((pos.x - float(ro7["x0"])) / px_per_frame)), 0)
+				motion_dropped.emit(int(ro7["ri"]), str((data as Dictionary).get("name", "")), tick_m)
+				return
 		return
 	## 【m169 作者纠正】角色拖入=出场条目（默认出场=落点 tick、不离场、出场位=场地中心）
 	if data is Dictionary and str((data as Dictionary).get("kind", "")) == "chara":

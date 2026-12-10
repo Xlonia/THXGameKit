@@ -50,6 +50,7 @@ var _pv_alpha := 1.0
 var _pv_seg_key := ""
 var _ws: Dictionary = {} ## 【m178 B4b 口径45】内存工作集（名→MotionData）——编辑先入此，文件=尽力落
 var on_land: Callable = Callable() ## 【m178 B4b D-06】⤓落地本章 moves（编辑器接线 _motion_land_to_chapter）
+var _tn_in: LineEdit = null ## 【m189】轨资产名输入（独立分组——用户命名）
 var _pv_md: Variant = null ## 段内 MotionData 缓存（段切换才读——逐帧两次文件读撤除）
 
 func _ready() -> void:
@@ -106,6 +107,13 @@ func _ready() -> void:
 	tools.add_child(_open_o)
 	## 【m185 作者令】保存=保存到资源库（不再写 characters.csv——轨=资产
 	## motion_track 池·素材库「角色运动」分类可见）；⤓落地本章=另一职责（写 moves）
+	## 【m189 作者令】轨=独立分组资产（不绑角色——由用户命名分组）；装载=拖到轨套用
+	var tn_in := LineEdit.new()
+	tn_in.placeholder_text = "轨名（默认角色名）"
+	tn_in.custom_minimum_size = Vector2(120, 0)
+	tn_in.tooltip_text = "轨资产名（独立于角色——用户自行分组命名；空=用角色名）"
+	tools.add_child(tn_in)
+	_tn_in = tn_in
 	var saveb := Button.new()
 	saveb.text = "💾 保存到资源库"
 	saveb.focus_mode = Control.FOCUS_NONE
@@ -367,14 +375,21 @@ func _save_track() -> bool:
 		if on_status.is_valid():
 			on_status.call("⚠ 先在右坞检查器选定角色（运动轨为空）")
 		return false
+	var tname := _track_asset_name()
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(ContentFS.content_root().path_join(TRACK_POOL_REL)))
-	if not ContentFS.write_text(TRACK_POOL_REL.path_join(chara_name + ".thx"), _track_to_thx()):
+	if not ContentFS.write_text(TRACK_POOL_REL.path_join(tname + ".thx"), _track_to_thx()):
 		if on_status.is_valid():
 			on_status.call("⚠ 运动轨已入工作集但资源库写盘失败（content 不可写）——素材库暂不可见，预览不受影响")
 		return false
 	if on_status.is_valid():
-		on_status.call("运动轨已保存到资源库：%s（角色 %s·%d 段——素材库「角色运动」可见）" % [TRACK_POOL_REL.path_join(chara_name + ".thx"), chara_name, entries.size()])
+		on_status.call("运动轨已保存到资源库：%s（轨名 %s·%d 段——素材库「角色运动」可见）" % [TRACK_POOL_REL.path_join(tname + ".thx"), tname, entries.size()])
 	return true
+
+## 【m189】轨资产名（独立分组——用户命名优先·缺省=角色名）
+func _track_asset_name() -> String:
+	if _tn_in != null and _tn_in.text.strip_edges() != "":
+		return _tn_in.text.strip_edges()
+	return chara_name
 
 func _del_sel() -> void:
 	if sel_idx < 0 or sel_idx >= entries.size():
@@ -477,6 +492,7 @@ func _track_input(event: InputEvent) -> void:
 		return
 	## 【m187 作者令】Shift+滚轮=播放头滚读 ±10 帧（弹幕时间轴同款·几轮补齐）
 	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and (event as InputEventMouseButton).pressed and Input.is_key_pressed(KEY_SHIFT):
+		_track.accept_event() ## 【m189 作者令】阻止父 ScrollContainer 的 shift+滚=横滚同发（播放头滚读优先独占）
 		_pv_t = maxf(_pv_t + (10.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -10.0), 0.0)
 		_pv_seg_key = ""
 		if on_playhead.is_valid():
