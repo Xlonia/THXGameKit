@@ -373,7 +373,7 @@ func chars_tick(mem: Dictionary) -> void:
 		var key: String = ch_id + "|" + str(ce["name"]) + "|" + str(i) ## 【m174 实例化】键=章|实例标|条目序（tag——同名#2 各自归属）
 		var st: Dictionary = chars_state.get(key, {"entered": false, "base": str(ce["base"])})
 		if not bool(st["entered"]) and lt >= int(ce["enter"]):
-			char_entered.emit(str(ce["base"]), ce["pos"]) ## 宿主按实体名匹配——发 base
+			char_entered.emit(str(ce["name"]), ce["pos"]) ## 【m176 B2】发实例标（宿主剥标·预览 tag 活态）
 			st["entered"] = true
 			st["base"] = str(ce["base"])
 			chars_state[key] = st

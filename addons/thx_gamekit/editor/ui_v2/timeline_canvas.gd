@@ -85,6 +85,10 @@ var _row_offsets: Array = [] ## [{x0, x1, dur}]（每章横段——点击命中
 var _vrows: Array = [] ## 动态行 [{kind:"chara"/"cclip"/"extra"/"trig"/"music"/"bg", name, chara, clip, idx}]
 var _expanded := {} ## 实例标名→展开态（编辑器视图态——不入 CSV；缺省=折叠）
 var _row_order: Array = [] ## 【m174 作者令】角色实例行视图序（拖动上下换——视图态不入 CSV）
+## —— 【m177 作者令·共用剪辑模式（B5 一期：不新开页——关卡级/章节级同一视图原位切换）】——
+var edit_mode := false ## 章节剪辑模式（只显示 edit_ri 一章·满幅）
+var edit_ri := -1
+signal edit_mode_changed(editing: bool, ri: int)
 var _ch_bars: Array = [] ## [{ri, seg_i, name, enter, exit, rect}]（角色出场块）
 var _cc_rects: Array = [] ## [{ri, chara, clip, tick, len, rect}]（角色片段块）
 var _trig_stamps: Array = [] ## [{ri, scope, idx, tick, x, drag}]（触发器旗）
@@ -168,10 +172,9 @@ func _frame_at_x(x: float) -> int:
 
 ## 【m172 跨章拖动】x 所在章节横带（-1=不在任何章内）
 func _chapter_at_x(x: float) -> int:
-	for ri in _row_offsets.size():
-		var ro: Dictionary = _row_offsets[ri]
+	for ro in _row_offsets:
 		if x >= float(ro["x0"]) and x <= float(ro["x1"]):
-			return ri
+			return int(ro["ri"])
 	return -1
 
 ## —— 章节时长=内容驱动（m172 作者令：不定值上限——最后一个角色拖到哪终点在哪；
@@ -242,10 +245,13 @@ func _relayout() -> void:
 	_bg_blocks.clear()
 	_rebuild_tracks()
 	var x := LABEL_W ## 【m171】标签列右起——0 帧刻度/章块不与轨道树标签重叠
-	for row in rows:
+	for ri in rows.size():
+		if edit_mode and ri != edit_ri:
+			continue ## 【m177 章节剪辑模式】只显本章满幅（共用视图——不新开页）
+		var row: Dictionary = rows[ri]
 		var dur := _est_dur(row)
 		var w := dur * px_per_frame
-		_row_offsets.append({"x0": x, "x1": x + w, "dur": dur})
+		_row_offsets.append({"ri": ri, "x0": x, "x1": x + w, "dur": dur})
 		x += w + 8.0
 	custom_minimum_size = Vector2(0, clampf(_lane_y(_vrows.size()) + 8.0, 200.0, 420.0)) ## 行数驱动高度（轨道树自动生长——上限防底坞撑爆）
 
@@ -401,11 +407,15 @@ func _draw() -> void:
 		draw_line(Vector2(x, 14), Vector2(x, _lane_y(_vrows.size())), C_BORDER, 1.0)
 		draw_string(ThemeDB.fallback_font, Vector2(x + 2, 11), str(f), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_TEXT_DIM)
 		f += 60
-	## 章块（章名带=ROWS_TOP 之上）
-	for ri in rows.size():
-		if ri >= _row_offsets.size():
-			continue ## 【m163 防越界】rows/offsets 同步窗口期（外部直改 _ch_rows 未 set_rows）
-		var ro: Dictionary = _row_offsets[ri]
+	## 章块（章名带=ROWS_TOP 之上；【m177】按 offsets 自带 ri——编辑模式单章满幅）
+	var exit_rect := Rect2(LABEL_W + 6, 2, 118, 13)
+	if edit_mode:
+		draw_rect(exit_rect, Color("2a2a34"))
+		draw_rect(exit_rect, C_ACCENT2, false, 1.0)
+		draw_string(ThemeDB.fallback_font, Vector2(exit_rect.position.x + 6, 12), "⏴ 退出本章节的编辑", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_ACCENT2)
+		draw_string(ThemeDB.fallback_font, Vector2(exit_rect.position.x + 126, 12), "章节剪辑模式（改动与关卡同存——不询问）", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_TEXT_DIM)
+	for ro in _row_offsets:
+		var ri: int = int(ro["ri"])
 		var x0: float = ro["x0"]
 		var x1: float = ro["x1"]
 		var row: Dictionary = rows[ri]
@@ -632,6 +642,24 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
 		if mb.pressed:
+			## 【m177 作者令·共用剪辑】双击章名带=进入该章剪辑模式（单章满幅）
+			if mb.double_click and mb.position.y < ROWS_TOP:
+				var ceri := _chapter_at_x(mb.position.x)
+				if ceri >= 0:
+					edit_mode = true
+					edit_ri = ceri
+					_relayout()
+					queue_redraw()
+					edit_mode_changed.emit(true, ceri)
+				return
+			## 【m177】退出按钮
+			if edit_mode and Rect2(LABEL_W + 6, 2, 118, 13).has_point(mb.position):
+				edit_mode = false
+				edit_ri = -1
+				_relayout()
+				queue_redraw()
+				edit_mode_changed.emit(false, -1)
+				return
 			## 【m171】双击角色轨行=折叠/展开（▸/▾——片段子轨随行出现/隐藏）
 			if mb.double_click:
 				var vi := _vrow_at_y(mb.position.y)
@@ -991,11 +1019,10 @@ func _moves_of(cell: String, chara_name: String) -> Array:
 
 func _hit_kf(p: Vector2) -> Dictionary:
 	## 菱形命中（±7px）——返回 {ri, name, tick} 或空（m171=按角色行 y 命中）
-	for ri in rows.size():
+	for ro5 in _row_offsets:
+		var ri: int = int(ro5["ri"])
 		var row: Dictionary = rows[ri]
-		if ri >= _row_offsets.size():
-			continue
-		var ro: Dictionary = _row_offsets[ri]
+		var ro: Dictionary = ro5
 		for seg in str(row.get("chars", "")).split(";", false):
 			var parts2 := seg.split(":")
 			if parts2.is_empty():
@@ -1066,11 +1093,12 @@ func _hit_mus_end(p: Vector2) -> int:
 	var ly := _lane_y(vi)
 	if p.y < ly or p.y > ly + _lane_h:
 		return -1
-	for i in rows.size():
+	for ro4 in _row_offsets:
+		var i: int = int(ro4["ri"])
 		var row: Dictionary = rows[i]
-		if str(row.get("music_track", "")) == "" or i >= _row_offsets.size():
+		if str(row.get("music_track", "")) == "":
 			continue
-		var ro: Dictionary = _row_offsets[i]
+		var ro: Dictionary = ro4
 		var mdur_s := str(row.get("music_dur", ""))
 		var mus_w: float = (float(ro["x1"]) - float(ro["x0"])) if not (mdur_s != "" and mdur_s.is_valid_int()) else maxf(mdur_s.to_int() * px_per_frame, 12.0)
 		var ex := float(ro["x0"]) + mus_w
@@ -1105,10 +1133,9 @@ func _can_drop_data(pos: Vector2, data: Variant) -> bool:
 	_drop_hover = pos
 	_drop_active = true
 	_drop_ri = -1
-	for ri in _row_offsets.size():
-		var ro0: Dictionary = _row_offsets[ri]
+	for ro0 in _row_offsets:
 		if pos.x >= float(ro0["x0"]) and pos.x <= float(ro0["x1"]):
-			_drop_ri = ri
+			_drop_ri = int(ro0["ri"])
 	queue_redraw()
 	for ro in _row_offsets:
 		if pos.x >= float(ro["x0"]) and pos.x <= float(ro["x1"]):
@@ -1124,17 +1151,16 @@ func _drop_data(pos: Vector2, data: Variant) -> void:
 		return
 	## 【m169 作者纠正】角色拖入=出场条目（默认出场=落点 tick、不离场、出场位=场地中心）
 	if data is Dictionary and str((data as Dictionary).get("kind", "")) == "chara":
-		for ri9 in _row_offsets.size():
-			var ro9: Dictionary = _row_offsets[ri9]
+		for ro9 in _row_offsets:
 			if pos.x >= float(ro9["x0"]) and pos.x <= float(ro9["x1"]):
 				var t9 := int(round((pos.x - float(ro9["x0"])) / px_per_frame))
-				chara_dropped.emit(ri9, str((data as Dictionary).get("name", "")), maxi(t9, 0))
+				chara_dropped.emit(int(ro9["ri"]), str((data as Dictionary).get("name", "")), maxi(t9, 0))
 				return
 		return
-	for ri in _row_offsets.size():
-		var ro: Dictionary = _row_offsets[ri]
-		if pos.x >= float(ro["x0"]) and pos.x <= float(ro["x1"]):
-			var tick_rel := maxi(int(round((pos.x - float(ro["x0"])) / px_per_frame)), 0)
+	for ro10 in _row_offsets:
+		var ri: int = int(ro10["ri"])
+		if pos.x >= float(ro10["x0"]) and pos.x <= float(ro10["x1"]):
+			var tick_rel := maxi(int(round((pos.x - float(ro10["x0"])) / px_per_frame)), 0)
 			## 【m171 作者实现案"角色承接弹幕片段"】片段落在角色轨/片段子轨行=搭载
 			## （chara_clips）；落在附加轨/其余=无主入场片段（entrance_clips）
 			var vi := _vrow_at_y(pos.y)
