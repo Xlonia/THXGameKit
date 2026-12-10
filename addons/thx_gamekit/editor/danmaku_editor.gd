@@ -1406,7 +1406,8 @@ func _tl_on_motion_dropped(ri: int, motion_name: String, tick: int) -> void:
 			break
 	if cn == "":
 		return
-	var entry := "%s@%d:phy(%s,%s,%s)" % [cn, maxi(tick, 0), vx, vy, spd]
+	## 【m190 专项】引用注解 |m=运动名（内核忽略·引用面板反查该角色用过的运动事件）
+	var entry := "%s@%d:phy(%s,%s,%s)|m=%s" % [cn, maxi(tick, 0), vx, vy, spd, motion_name]
 	var cur := String(_ch_rows[ri].get("moves", ""))
 	_ch_rows[ri]["moves"] = (cur + ";" if cur != "" else "") + entry
 	if _tl_canvas != null:
@@ -1772,9 +1773,19 @@ func _asset_cat(cat: String) -> void:
 			## 此前 globalize 相对路径扫描漏文件=素材库看不见）
 			for f11 in ContentFS.list_dir("gameAssetBase/chara/motion"):
 				if str(f11).to_lower().ends_with(".thx"):
+					## 【m190 AT1 破案】content 池文件**直读直列**（此前 rp11=文件路径被
+					## 当目录 open=null→continue——content 池事件永不显示=素材库老样子真因）
 					var rp11 := ContentFS.rpath("gameAssetBase/chara/motion/" + str(f11))
 					if rp11 != "" and FileAccess.file_exists(rp11):
-						scan_dirs9.append(rp11)
+						var txt11 := FileAccess.get_file_as_string(rp11)
+						var md11 = (load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd")) as GDScript).parse_thx(txt11)
+						var summ11 := "?"
+						if md11 != null:
+							summ11 = "begin(%s,%s) x=%s y=%s spd=%s%s" % [md11.begin_x if md11.begin_x != "" else "继承",
+								md11.begin_y if md11.begin_y != "" else "继承", md11.x, md11.y, md11.speed,
+								"｜vanish/appear" if md11.vanish != "" or md11.appear != "" else ""]
+						_assets.add_item("▸ %s（%s）" % [str(f11).get_basename(), summ11])
+						_assets.set_item_metadata(_assets.item_count - 1, rp11)
 			for d9 in scan_dirs9:
 				var da9 := DirAccess.open(d9)
 				if da9 == null:
@@ -1793,21 +1804,9 @@ func _asset_cat(cat: String) -> void:
 						_assets.add_item("▸ %s（%s）" % [f9.get_basename(), summ])
 						_assets.set_item_metadata(_assets.item_count - 1, d9.path_join(f9))
 					f9 = da9.get_next()
-			## 【m185 作者令】运动轨资产（motion_track/<角色>.thx——保存到资源库的轨）
-			## ——素材库「角色运动」分类可见；拖到运动轨=载入该轨段
-			var track_dir := ContentFS.content_root().path_join("gameAssetBase/chara/motion_track")
-			var da10 := DirAccess.open(track_dir)
-			if da10 != null:
-				da10.list_dir_begin()
-				var f10 := da10.get_next()
-				while f10 != "":
-					if f10.to_lower().ends_with(".thx"):
-						var tp := track_dir.path_join(f10)
-						var segs: Array = load("res://addons/thxgamekit/kit/addons/thx_gamekit/editor/ui_v2/motion_panel.gd")._parse_track_thx(FileAccess.get_file_as_string(tp))["segs"]
-						_assets.add_item("▤ %s（轨·%d 段）" % [f10.get_basename(), segs.size()])
-						_assets.set_item_metadata(_assets.item_count - 1, "track:" + tp)
-					f10 = da10.get_next()
-			_asset_cap.text = "角色运动— %d 项（▸=运动文件·拖到运动轨挂载｜▤=运动轨资产·拖到运动轨=载入整轨——保存自「保存到资源库」）" % _assets.item_count
+			## 【m190 专项·分离定稿】纯独立运动事件列表（轨资产概念退役——分组=剪辑
+			## 编排 moves phy；旧 motion_track 池文件不再显示，可手动删）
+			_asset_cap.text = "角色运动— %d 项（独立运动事件——拖到剪辑时间轴角色行=moves 编排条目；拖到位置页运动轨=参考轨挂段）" % _assets.item_count
 		_:
 			_asset_cap.text = "音效—（空——内容库未提供音效库）"
 
@@ -2900,8 +2899,8 @@ func _motion_land_to_chapter() -> void:
 
 ## —— 右坞四标签检查器（字段行回车/失焦写回——旧表单页保留为"数据表单"次级页签）——
 func _build_chara_inspector() -> Control:
-	## 【m189 作者令】数据表单子页右坞=仅「角色弹幕」（元数据/表现/性格在中央数据
-	## 表单页处理完——右坞不再堆标签）；角色运动/模特配置在位置子页右坞
+	## 【m190 作者定稿】数据表单子页右坞=**引用面板**——该角色在剪辑中被引用过的
+	## 资源（弹幕事件/角色运动/片段——全章扫描·点击跳转对应页）；不再放编辑表单。
 	var v := VBoxContainer.new()
 	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_theme_constant_override("separation", 4)
@@ -2919,27 +2918,81 @@ func _build_chara_inspector() -> Control:
 			break
 	pick.item_selected.connect(func(i: int): _select_chara(str(pick.get_item_metadata(i))))
 	v.add_child(pick)
-	## 角色弹幕（三槽直编辑；精细分配在"数据表单"页——此处给快捷直改）
-	var evp := VBoxContainer.new()
-	evp.name = "角色弹幕"
-	evp.add_theme_constant_override("separation", 4)
-	var evh: Label = _shell_cls_v2.make_label("各槽挂载列表（分号分隔；事件名/片段名）——精细分配见「数据表单」页", true, 10)
-	evh.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	evh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v.add_child(evh)
-	for slot in [["主机 main_evs", "main_evs"], ["僚机 sub_evs", "sub_evs"], ["休止 rest_evs", "rest_evs"]]:
-		v.add_child(_shell_cls_v2.make_label(slot[0], false, 11))
-		var se := LineEdit.new()
-		se.text = str(CharaDB.get_by_name(_chara_current).get(slot[1], ""))
-		var scol: String = slot[1]
-		se.text_submitted.connect(func(t: String): _chara_field_save(scol, t))
-		se.focus_exited.connect(func(): _chara_field_save(scol, se.text))
-		v.add_child(se)
+	v.add_child(_build_chara_ref_panel(_chara_current))
 	var gob := Button.new()
-	gob.text = "打开数据表单（精细分配）"
+	gob.text = "打开数据表单（全字段编辑）"
 	gob.pressed.connect(func(): _ws_pick("chara"))
 	v.add_child(gob)
 	return v
+
+## 【m190】引用面板：全章扫描该角色引用（弹幕事件/角色运动 note=m=/片段）——
+## 引用=剪辑编排的事实记录（非表单）
+func _build_chara_ref_panel(chara_name: String) -> Control:
+	var sv := ScrollContainer.new()
+	sv.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sv.add_child(v)
+	var row := CharaDB.get_by_name(chara_name)
+	## ①弹幕事件（该角色四槽挂载列表去重）
+	var evs: Array = []
+	for col in ["main_evs", "sub_evs", "rest_evs", "skill_evs", "spell_evs"]:
+		for seg in str(row.get(col, "")).split(";", false):
+			var nm := seg.strip_edges()
+			if nm != "" and not evs.has(nm):
+				evs.append(nm)
+	var cap1: Label = _shell_cls_v2.make_label("▸ 弹幕事件（该角色挂载）— %d" % evs.size(), true, 11)
+	v.add_child(cap1)
+	for ev in evs:
+		var b := Button.new()
+		b.text = "▸ " + str(ev)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.flat = true
+		var evn := str(ev)
+		b.pressed.connect(func():
+			_on_ws_selected("danmaku")
+			for ei in events.size():
+				if str(events[ei].event_name) == evn:
+					_select(ei)
+					break)
+		v.add_child(b)
+	## ②角色运动（全章 moves 该角色条目的 note=m= 注解去重——引用事实）
+	var motions: Array = []
+	for ch2 in _ch_rows:
+		for mv2 in ChapterData.parse_moves(str(ch2.get("moves", ""))):
+			if str(mv2["name"]) != chara_name:
+				continue
+			var nt := str(mv2.get("note", ""))
+			if nt.begins_with("m="):
+				var mn := nt.trim_prefix("m=").strip_edges()
+				if mn != "" and not motions.has(mn):
+					motions.append(mn)
+	var cap2: Label = _shell_cls_v2.make_label("▸ 角色运动（剪辑编排引用）— %d" % motions.size(), true, 11)
+	v.add_child(cap2)
+	for mn2 in motions:
+		var b2 := Button.new()
+		b2.text = "▸ " + str(mn2)
+		b2.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b2.flat = true
+		v.add_child(b2)
+	## ③片段（chara_clips 该角色条目）
+	var clips: Array = []
+	for ch3 in _ch_rows:
+		for cc3 in ChapterData.parse_chara_clips(str(ch3.get("chara_clips", ""))):
+			if str(cc3["chara"]) == chara_name and not clips.has(str(cc3["clip"])):
+				clips.append(str(cc3["clip"]))
+	var cap3: Label = _shell_cls_v2.make_label("▸ 片段（剪辑搭载）— %d" % clips.size(), true, 11)
+	v.add_child(cap3)
+	for cl in clips:
+		var b3 := Button.new()
+		b3.text = "▸ " + str(cl)
+		b3.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b3.flat = true
+		v.add_child(b3)
+	if evs.is_empty() and motions.is_empty() and clips.is_empty():
+		v.add_child(_shell_cls_v2.make_label("（该角色尚无剪辑引用——拖角色出场/拖片段/拖运动事件组建后在此汇总）", true, 10))
+	return sv
 
 ## 【m189 作者令】位置子页右坞=角色运动+模特配置（+运动轨时间轴）——随右坞宽度
 ## 调整而调整；角色运动/模特配置必须绑定当前选中角色（"不能让它不属于任何角色"）
@@ -4479,12 +4532,10 @@ func _asset_payload(idx: int) -> Dictionary:
 			if cn != "":
 				return {"kind": "chara", "name": cn.split("  ")[0]}
 		"角色运动":
-			## 【m172 作者令】角色运动素材拖出（m186 修复=键同步）（落点=位置页运动轨——motion_panel）
-			## 【m185】轨资产（▤·metadata="track:<路径>"）=kind:motion_track（拖到轨=载入整轨）
+			## 【m172】角色运动事件拖出（m190 分离定稿：payload=纯 motion 事件——
+			## 落位置页运动轨=参考轨挂段；落剪辑时间轴角色行=moves phy 编排条目）
 			var mp := str(_assets.get_item_metadata(idx))
-			if mp.begins_with("track:"):
-				return {"kind": "motion_track", "path": mp.trim_prefix("track:")}
-			if mp != "" and mp != "null":
+			if mp != "" and mp != "null" and not mp.begins_with("track:"):
 				return {"kind": "motion", "name": str(mp).get_file().get_basename()}
 	return {}
 

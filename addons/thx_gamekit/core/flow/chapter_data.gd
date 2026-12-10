@@ -423,8 +423,10 @@ static func parse_moves(cell: String) -> Array:
 		if pp.begins_with("phy(") and pp.ends_with(")"):
 			## 函数形态（2c 作者 20261123 确认：同物理类弹幕术语）——
 			## phy(x速度式,y速度式[,速度乘数式])，t=运动段内帧数，逐帧积分位移
+			## 【m190】note=竖线后引用注解（m=运动名——引用面板反查）
+			var pnote := rest.substr(bi + 1).strip_edges() if bi >= 0 else ""
 			out.append({"name": nm, "tick": tick, "phy": pp.substr(4, pp.length() - 5),
-				"pos": Vector2.ZERO, "ctrl": Vector2.ZERO, "has_ctrl": false})
+				"pos": Vector2.ZERO, "ctrl": Vector2.ZERO, "has_ctrl": false, "note": pnote})
 			continue
 		var xy := pos_part.split(",")
 		if xy.size() == 2:
@@ -434,5 +436,16 @@ static func parse_moves(cell: String) -> Array:
 			if cxy.size() == 2:
 				ctrl = Vector2(float(cxy[0]), float(cxy[1]))
 				has_ctrl = true
-		out.append({"name": nm, "tick": tick, "pos": pos, "ctrl": ctrl, "has_ctrl": has_ctrl})
+		## 【m190 专项】note=竖线后非"cx,cy"段（引用注解如 m=运动名——内核忽略·
+		## 编辑器引用面板反查用；phy 形态的竖线段同存 note）
+		var note := ""
+		if bi >= 0:
+			var tail := rest.substr(bi + 1).strip_edges()
+			var tx := tail.split(",")
+			if not (tx.size() == 2 and tx[0].strip_edges().is_valid_float() and tx[1].strip_edges().is_valid_float()):
+				note = tail
+		var d := {"name": nm, "tick": tick, "pos": pos, "ctrl": ctrl, "has_ctrl": has_ctrl, "note": note}
+		if has_ctrl:
+			d["ctrl"] = ctrl
+		out.append(d)
 	return out

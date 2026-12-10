@@ -7,9 +7,8 @@ extends Control
 ## 下=运动数据七字段（新二定稿）：begin_x/begin_y（空=继承上一片段）·
 ##   vanish/appear（渐隐/渐显）·x/y/speed（运动参数与运算——作者令不冠"弹幕"）——回车/失焦写回
 ##   chara/motion/<名>.thx（THX1 role=motion——MotionData 序列化；不存在则建档）。
-## 轨道存储=characters.csv `motion_track` 列（`名@tick;…`·tick=章节局部帧同事件
-##   帧语义——chara_db 写侧自愈补头）；【m178 B4b 口径45】内存工作集优先——
-##   MotionData 编辑先入 _ws（未保存修改实时可见），写盘=尽力而为（失败响亮不丢）。
+## 轨道=该角色工作集参考轨（【m190 专项·分离定稿】不落盘——分组=剪辑编排
+##   moves phy；运动事件=独立资产 chara/motion 池·素材库「角色运动」可见）。
 ## 【m178 B4b D-06/C10"两张皮"根治】⤓落地本章=运动轨逐帧积分成关键帧写回当前章
 ##   moves 单元格（运动=关键帧——作者令；恒速段逐位同拍·预览/实机同一消费者）。
 ## 无 class_name（编辑器 load 自定位挂接——新类类缓存免疫 m126 范式）。
@@ -50,7 +49,6 @@ var _pv_alpha := 1.0
 var _pv_seg_key := ""
 var _ws: Dictionary = {} ## 【m178 B4b 口径45】内存工作集（名→MotionData）——编辑先入此，文件=尽力落
 var on_land: Callable = Callable() ## 【m178 B4b D-06】⤓落地本章 moves（编辑器接线 _motion_land_to_chapter）
-var _tn_in: LineEdit = null ## 【m189】轨资产名输入（独立分组——用户命名）
 var _pv_md: Variant = null ## 段内 MotionData 缓存（段切换才读——逐帧两次文件读撤除）
 
 func _ready() -> void:
@@ -105,22 +103,14 @@ func _ready() -> void:
 	_open_o.tooltip_text = "打开=池中运动载入到轨上编辑（已在轨=直接选中）"
 	_open_o.item_selected.connect(func(i: int): _open_motion(str(_open_o.get_item_metadata(i))))
 	tools.add_child(_open_o)
-	## 【m185 作者令】保存=保存到资源库（不再写 characters.csv——轨=资产
-	## motion_track 池·素材库「角色运动」分类可见）；⤓落地本章=另一职责（写 moves）
-	## 【m189 作者令】轨=独立分组资产（不绑角色——由用户命名分组）；装载=拖到轨套用
-	var tn_in := LineEdit.new()
-	tn_in.placeholder_text = "轨名（默认角色名）"
-	tn_in.custom_minimum_size = Vector2(120, 0)
-	tn_in.tooltip_text = "轨资产名（独立于角色——用户自行分组命名；空=用角色名）"
-	tools.add_child(tn_in)
-	_tn_in = tn_in
+	## 【m190 专项·分离定稿】💾=保存选中运动事件（字段写回 chara/motion/<名>.thx
+	## ——独立事件入库素材库可见）；轨=工作集参考不落盘（分组=剪辑编排 moves phy）
 	var saveb := Button.new()
-	saveb.text = "💾 保存到资源库"
+	saveb.text = "💾 保存运动"
 	saveb.focus_mode = Control.FOCUS_NONE
-	saveb.tooltip_text = "保存：字段写回运动文件+运动轨存为资源库资产（motion_track 池——素材库可见）；不再写 characters.csv"
+	saveb.tooltip_text = "保存：选中运动事件字段写回 chara/motion/<名>.thx（独立运动事件入库——素材库「角色运动」可见）"
 	saveb.pressed.connect(func():
 		_save_motion()
-		_save_track()
 		_refresh_open_list())
 	tools.add_child(saveb)
 	## 【m178 B4b D-06/C10】⤓落地本章=运动轨积分成关键帧写回当前章 moves（"两张皮"根治）
@@ -204,14 +194,9 @@ func _ready() -> void:
 
 func set_chara(nm: String) -> void:
 	chara_name = nm
-	## 【m185】轨装载=资源库轨资产优先（motion_track/<名>.thx）→characters.csv 旧列回落（兼容）
-	var cell := ""
-	var tp := _track_path(nm)
-	if tp != "":
-		cell = _cell_of(_parse_track_thx(FileAccess.get_file_as_string(tp))["segs"])
-	if cell == "":
-		cell = str(CharaDB.get_by_name(nm).get("motion_track", ""))
-	entries = _parse_track(cell)
+	## 【m190 专项·分离定稿】轨=纯工作集（切角色即空——由用户从素材库拖独立
+	## 运动事件组建；不再回落 csv 旧列/轨资产旧文件——"切 MarisaA 显示旧轨 a"根除）
+	entries = []
 	sel_idx = -1
 	if _sel_lbl != null:
 		_sel_lbl.text = "模特=%s（未选中段——点轨上运动块编辑其数据）" % nm
@@ -282,7 +267,6 @@ func _new_motion(nm: String) -> void:
 	for i in entries.size():
 		if str(entries[i]["name"]) == nm and int(entries[i]["tick"]) == tk:
 			sel_idx = i
-	_save_track()
 	_select_seg(sel_idx)
 	if _track != null:
 		_track.queue_redraw()
@@ -303,7 +287,6 @@ func _open_motion(nm: String) -> void:
 	for i in entries.size():
 		if str(entries[i]["name"]) == nm and int(entries[i]["tick"]) == tk:
 			sel_idx = i
-	_save_track()
 	_select_seg(sel_idx)
 	if _track != null:
 		_track.queue_redraw()
@@ -333,63 +316,9 @@ func _cell_of(list: Array) -> String:
 		parts.append("%s@%d" % [str(e["name"]), int(e["tick"])])
 	return ";".join(parts)
 
-## —— 【m185 作者令】运动轨=资源库资产（不再写 characters.csv）——
-## 轨存 `motion_track/<角色名>.thx`（THX1 role=motion_track·段列表 序列化）——
-## 素材库「角色运动」分类可见（motion 池+motion_track 池双扫）；杂兵/临时角色
-## 同样可存（不再依赖 characters.csv 在册）。
-const TRACK_POOL_REL := "gameAssetBase/chara/motion_track"
-
-func _track_to_thx() -> String:
-	var ls: Array = ["role=motion_track", "chara=" + chara_name, "version=1"]
-	for e in entries:
-		ls.append("seg=%s@%d" % [str(e["name"]), int(e["tick"])])
-	return "\n".join(ls)
-
-static func _parse_track_thx(txt: String) -> Dictionary:
-	var out := {"chara": "", "segs": []}
-	for ln in txt.split("\n", false):
-		var t := ln.strip_edges()
-		var eq := t.find("=")
-		if eq <= 0:
-			continue
-		var k := t.substr(0, eq).strip_edges()
-		var v := t.substr(eq + 1).strip_edges()
-		if k == "chara":
-			out["chara"] = v
-		elif k == "seg":
-			var at := v.find("@")
-			if at > 0:
-				out["segs"].append({"name": v.substr(0, at).strip_edges(), "tick": maxi(v.substr(at + 1).to_int(), 0)})
-	return out
-
-func _track_path(nm: String) -> String:
-	var rp := ContentFS.rpath(TRACK_POOL_REL.path_join(nm + ".thx"))
-	if rp != "" and FileAccess.file_exists(rp):
-		return rp
-	return ""
-
-func _save_track() -> bool:
-	## 【m185】保存到资源库（轨资产）——原 characters.csv 写回废弃（口径 45：
-	## 不锁死文件层；轨常驻工作集——保存=落资源库一份供素材库/跨会话）
-	if chara_name == "":
-		if on_status.is_valid():
-			on_status.call("⚠ 先在右坞检查器选定角色（运动轨为空）")
-		return false
-	var tname := _track_asset_name()
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(ContentFS.content_root().path_join(TRACK_POOL_REL)))
-	if not ContentFS.write_text(TRACK_POOL_REL.path_join(tname + ".thx"), _track_to_thx()):
-		if on_status.is_valid():
-			on_status.call("⚠ 运动轨已入工作集但资源库写盘失败（content 不可写）——素材库暂不可见，预览不受影响")
-		return false
-	if on_status.is_valid():
-		on_status.call("运动轨已保存到资源库：%s（轨名 %s·%d 段——素材库「角色运动」可见）" % [TRACK_POOL_REL.path_join(tname + ".thx"), tname, entries.size()])
-	return true
-
-## 【m189】轨资产名（独立分组——用户命名优先·缺省=角色名）
-func _track_asset_name() -> String:
-	if _tn_in != null and _tn_in.text.strip_edges() != "":
-		return _tn_in.text.strip_edges()
-	return chara_name
+## 【m190 专项·分离定稿】轨资产（motion_track 池/保存到资源库）整体退役——
+## 轨=该角色工作集参考轨（切角色即空·拖独立事件组建）；分组=剪辑编排 moves phy
+## （单事件拖入时间轴角色行=moves 条目带 |m=运动名 引用注解）。
 
 func _del_sel() -> void:
 	if sel_idx < 0 or sel_idx >= entries.size():
@@ -403,7 +332,6 @@ func _del_sel() -> void:
 		_sel_lbl.text = "（未选中段）"
 	for k in _fields:
 		(_fields[k] as LineEdit).text = ""
-	_save_track()
 	if _track != null:
 		_track.queue_redraw()
 	if on_status.is_valid():
@@ -492,7 +420,6 @@ func _track_input(event: InputEvent) -> void:
 		return
 	## 【m187 作者令】Shift+滚轮=播放头滚读 ±10 帧（弹幕时间轴同款·几轮补齐）
 	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and (event as InputEventMouseButton).pressed and Input.is_key_pressed(KEY_SHIFT):
-		_track.accept_event() ## 【m189 作者令】阻止父 ScrollContainer 的 shift+滚=横滚同发（播放头滚读优先独占）
 		_pv_t = maxf(_pv_t + (10.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -10.0), 0.0)
 		_pv_seg_key = ""
 		if on_playhead.is_valid():
@@ -516,20 +443,19 @@ func _track_input(event: InputEvent) -> void:
 						on_playhead.call(_pv_t, _pv_pos, _pv_alpha, _pv_playing)
 		elif _tr_drag >= 0:
 			_tr_drag = -1
-			_save_track()
-	elif event is InputEventMouseMotion and _tr_drag >= 0:
-		var nt := _snap10(maxi(int(round(((event as InputEventMouseMotion).position.x - _tr_drag_off) / _ppf)), 0))
-		if nt != int(entries[_tr_drag]["tick"]):
-			var nm_drag: String = str(entries[_tr_drag]["name"]) ## 排序后按名找回拖动段索引
-			entries[_tr_drag]["tick"] = nt
-			entries.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
-			_tr_drag = 0
-			for i in entries.size():
-				if str(entries[i]["name"]) == nm_drag:
-					_tr_drag = i
-					break
-			sel_idx = _tr_drag
-			_track.queue_redraw()
+		elif event is InputEventMouseMotion and _tr_drag >= 0:
+			var nt := _snap10(maxi(int(round(((event as InputEventMouseMotion).position.x - _tr_drag_off) / _ppf)), 0))
+			if nt != int(entries[_tr_drag]["tick"]):
+				var nm_drag: String = str(entries[_tr_drag]["name"]) ## 排序后按名找回拖动段索引
+				entries[_tr_drag]["tick"] = nt
+				entries.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
+				_tr_drag = 0
+				for i in entries.size():
+					if str(entries[i]["name"]) == nm_drag:
+						_tr_drag = i
+						break
+				sel_idx = _tr_drag
+				_track.queue_redraw()
 
 func _snap10(t: int) -> int:
 	return int(round(float(t) / 10.0)) * 10
@@ -549,29 +475,9 @@ func _select_seg(i: int) -> void:
 ## —— 素材库拖入（kind=motion）=插入段（【m175 ⑦断点修复】_track.mouse_filter=PASS
 ## —— 落点查询透传到面板虚拟方法；此前挂在面板但被轨控件 STOP 截停=永远收不到）——
 func _can_drop_data(_pos: Vector2, data: Variant) -> bool:
-	if data is Dictionary and str((data as Dictionary).get("kind", "")) == "motion_track":
-		return true ## 【m185】轨资产拖到轨=载入整轨
 	return data is Dictionary and str((data as Dictionary).get("kind", "")) == "motion"
 
 func _drop_data(pos: Vector2, data: Variant) -> void:
-	## 【m185】轨资产（▤）拖到轨=载入该轨全部段（替换本角色轨——资源库套用）
-	if str((data as Dictionary).get("kind", "")) == "motion_track":
-		var tp := str((data as Dictionary).get("path", ""))
-		if tp == "" or not FileAccess.file_exists(tp):
-			if on_status.is_valid():
-				on_status.call("⚠ 轨资产文件缺失：%s" % tp)
-			return
-		var td: Dictionary = _parse_track_thx(FileAccess.get_file_as_string(tp))
-		if chara_name == "":
-			chara_name = str(td.get("chara", ""))
-		entries = (td["segs"] as Array).duplicate(true)
-		entries.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
-		sel_idx = -1
-		if _track != null:
-			_track.queue_redraw()
-		if on_status.is_valid():
-			on_status.call("已载入运动轨资产：%s（角色 %s·%d 段——💾 保存到资源库落盘）" % [tp.get_file().get_basename(), chara_name, entries.size()])
-		return
 	var nm := str((data as Dictionary).get("name", ""))
 	if nm == "" or chara_name == "":
 		return
@@ -587,7 +493,6 @@ func _drop_data(pos: Vector2, data: Variant) -> void:
 	for i in entries.size():
 		if str(entries[i]["name"]) == nm and int(entries[i]["tick"]) == tk:
 			sel_idx = i
-	_save_track()
 	_select_seg(sel_idx)
 	_track.queue_redraw()
 	if on_status.is_valid():
