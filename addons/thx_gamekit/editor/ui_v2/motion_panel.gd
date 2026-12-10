@@ -2,10 +2,10 @@ extends Control
 ## =============================================================
 ## motion_panel —— 角色运动（运动树）面板（m172 作者令·角色工作区"位置"页右侧竖框）
 ## 上=运动轨：**单轨**（策划案"每个角色同一时间只能有一个运动片段"）——段=名@tick
-##   块（后到覆盖先到），空缺被"静止"覆盖；点选高亮/拖块=tick（弹幕事件帧=10
-##   磁吸）/素材库"角色运动"（📥 kind=motion）拖入=插入段/🗑 删选中。
+##   块（后到覆盖先到），空缺被"静止"覆盖；点选高亮/拖块=tick（帧·右键/Shift 滚轮
+##   定位）/素材库"角色运动"（📥 kind=motion）拖入=插入段/🗑 删选中。
 ## 下=运动数据七字段（新二定稿）：begin_x/begin_y（空=继承上一片段）·
-##   vanish/appear（渐隐/渐显）·x/y/speed（弹幕参数与运算）——回车/失焦写回
+##   vanish/appear（渐隐/渐显）·x/y/speed（运动参数与运算——作者令不冠"弹幕"）——回车/失焦写回
 ##   chara/motion/<名>.thx（THX1 role=motion——MotionData 序列化；不存在则建档）。
 ## 轨道存储=characters.csv `motion_track` 列（`名@tick;…`·tick=章节局部帧同事件
 ##   帧语义——chara_db 写侧自愈补头）；【m178 B4b 口径45】内存工作集优先——
@@ -58,7 +58,7 @@ func _ready() -> void:
 	v.add_theme_constant_override("separation", 4)
 	add_child(v)
 	var cap := Label.new()
-	cap.text = "角色运动（单轨——空缺被「静止」覆盖；tick=事件帧 0.1 秒）"
+	cap.text = "角色运动（单轨——空缺被「静止」覆盖；tick=帧·拖块/右键/Shift 滚轮定位）"
 	cap.add_theme_font_size_override("font_size", 12)
 	cap.add_theme_color_override("font_color", C_TEXT_DIM)
 	cap.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -138,6 +138,12 @@ func _ready() -> void:
 	pv_row.add_theme_constant_override("separation", 4)
 	v.add_child(pv_row)
 	## 【m185 作者令】预览=勾选门（默认没有——勾选才预览；播放时主画布火力点模特暂时消失）
+	var playb := Button.new()
+	playb.text = "▶ 播放"
+	playb.focus_mode = Control.FOCUS_NONE
+	playb.tooltip_text = "从 0 播放运动轨（每次从 0 播放=覆盖角色坐标为起始点——begin 留空段从拖动的剪影位/中心继承）"
+	playb.pressed.connect(_pv_play_from_start)
+	pv_row.add_child(playb)
 	_pv_btn = CheckBox.new()
 	_pv_btn.text = "火力点预览"
 	_pv_btn.button_pressed = false
@@ -167,10 +173,11 @@ func _ready() -> void:
 		l.text = fd[1]
 		l.add_theme_color_override("font_color", C_TEXT_DIM)
 		l.tooltip_text = fd[1]
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART ## 【m187】竖框窄——标签换行不挤压输入框（偏右 UI 停靠）
 		g.add_child(l)
 		var e := LineEdit.new()
-		e.custom_minimum_size = Vector2(0, 0)
-		e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		e.custom_minimum_size = Vector2(64, 0)
+		e.size_flags_horizontal = Control.SIZE_EXPAND_FILL ## 【m187】输入框停靠右侧（吃满剩余宽）
 		e.placeholder_text = "表达式/数值"
 		var col: String = fd[0]
 		e.text_submitted.connect(func(_t: String): _save_motion())
@@ -443,6 +450,24 @@ func _track_hit(p: Vector2) -> int:
 	return -1
 
 func _track_input(event: InputEvent) -> void:
+	## 【m187 作者令】右键=播放头空降定位（弹幕时间轴同款交互·几轮补齐）
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and (event as InputEventMouseButton).pressed:
+		_pv_t = _snap10(maxi(int(round((event as InputEventMouseButton).position.x / _ppf)), 0))
+		_pv_seg_key = ""
+		if on_playhead.is_valid():
+			on_playhead.call(_pv_t, _pv_pos, _pv_alpha, _pv_playing)
+		if _track != null:
+			_track.queue_redraw()
+		return
+	## 【m187 作者令】Shift+滚轮=播放头滚读 ±10 帧（弹幕时间轴同款·几轮补齐）
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and (event as InputEventMouseButton).pressed and Input.is_key_pressed(KEY_SHIFT):
+		_pv_t = maxf(_pv_t + (10.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -10.0), 0.0)
+		_pv_seg_key = ""
+		if on_playhead.is_valid():
+			on_playhead.call(_pv_t, _pv_pos, _pv_alpha, _pv_playing)
+		if _track != null:
+			_track.queue_redraw()
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
 		if mb.pressed:
@@ -596,6 +621,21 @@ func _process(delta: float) -> void:
 		_track.queue_redraw() ## 轨上播放头随动
 	if on_playhead.is_valid():
 		on_playhead.call(_pv_t, _pv_pos, _pv_alpha, true)
+
+## 【m187 作者令】▶=从 0 播放（覆盖角色坐标为起始点——不保留上次末位/拖点位）
+func _pv_play_from_start() -> void:
+	if _pv_fp_mode: ## 火力点编辑态先切回运动预览
+		_pv_btn.button_pressed = false
+		_pv_set_enabled(false)
+	_pv_t = 0.0
+	_pv_seg_key = ""
+	_pv_pos = Vector2(200, 200) ## 起始点（begin 绝对段=切换时重锚·空=继承此位）
+	_pv_alpha = 1.0
+	_pv_playing = true
+	if on_playhead.is_valid():
+		on_playhead.call(_pv_t, _pv_pos, _pv_alpha, true)
+	if _track != null:
+		_track.queue_redraw()
 
 func _pv_set_enabled(on: bool) -> void:
 	## 【m186 作者令·反转】默认不勾=运动预览（剪影常显）；勾选=火力点预览（模特恢复·剪影隐藏）

@@ -1034,6 +1034,8 @@ func _build_timeline_panel() -> Control:
 		_tl_canvas.chara_selected.connect(_tl_on_chara_selected) ## 【m173 作者令】角色块点选
 	if not _tl_canvas.entrance_len_written.is_connected(_tl_on_entrance_len):
 		_tl_canvas.entrance_len_written.connect(_tl_on_entrance_len) ## 【m174】入场片段裁剪写回
+	if not _tl_canvas.kf_selected.is_connected(_tl_on_kf_selected):
+		_tl_canvas.kf_selected.connect(_tl_on_kf_selected) ## 【m187 作者令】选中运动关键帧→右坞跳转
 	if not _tl_canvas.cclip_moved.is_connected(_tl_on_cclip_moved):
 		_tl_canvas.cclip_moved.connect(_tl_on_cclip_moved) ## 【m171】角色片段子轨拖 tick
 	if not _tl_canvas.cclip_moved_cross.is_connected(_tl_on_cclip_moved_cross):
@@ -1224,6 +1226,20 @@ func _cc_cell(entries: Array) -> String:
 			tail = ":%d" % int(e["len"])
 		parts.append("%s:%s@%d%s" % [str(e["chara"]), str(e["clip"]), int(e["tick"]), tail])
 	return ";".join(parts)
+
+## 【m187 作者令】选中角色运动关键帧=仅右坞跳转运动数据界面（不换主页面——
+## 运动数据编辑本体=位置页右侧竖框七字段；此处=编排视角定位）
+func _tl_on_kf_selected(ri: int, mv_name: String, tick: int) -> void:
+	if _clip_dock_tabs != null:
+		for i in _clip_dock_tabs.get_tab_count():
+			if str(_clip_dock_tabs.get_tab_title(i)) == "运动走向":
+				_clip_dock_tabs.current_tab = i
+				break
+	_trig_sel = ri
+	if _kf_pick != null and ri >= 0 and ri < _kf_pick.item_count:
+		_kf_pick.select(ri)
+	_refresh_kf()
+	_set_status("已选中运动关键帧 %s@%d——右坞「运动走向」=本章编排视角（运动数据编辑=位置页右侧竖框）" % [mv_name, tick])
 
 func _tl_on_cclip_moved(ri: int, chara: String, clip: String, old_tick: int, new_tick: int) -> void:
 	## 角色片段子轨拖动=锚定 tick（长度保留）
@@ -1647,6 +1663,7 @@ func _tl_on_pick_chapter(idx: int) -> void:
 func _build_clip_right_dock() -> Control:
 	var tabs := TabContainer.new()
 	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_clip_dock_tabs = tabs ## 【m187】引用化（运动关键帧选中→跳「运动走向」页）
 	## —— 片段属性 ——
 	var pa := VBoxContainer.new()
 	pa.name = "片段属性"
@@ -1885,6 +1902,7 @@ const _CH_INSP_FIELDS := ["name", "order", "loop", "goto", "skip", "select", "fi
 	"midboss", "music_plan", "music_track", "music_start", "background",
 	"enemypcs", "boss_data", "chars", "entrance_clips", "moves", ## 【m152 纠偏恢复】m148 误删 enemypcs——#8 原意=恶性输入框堆叠而非数据本身
 	"local_triggers", "globe_triggers"]
+var _clip_dock_tabs: TabContainer = null ## 【m187】关卡剪辑右坞标签组（运动走向跳转用）
 var _chap_insp_pick: OptionButton = null
 
 func _build_chapter_inspector() -> Control:
@@ -2756,7 +2774,8 @@ func _build_chara_inspector() -> Control:
 			"判定=半径(px)·Hit_Shape=circle圆/box盒(半边长)·Hit_Scale=规格倍乘·HP0=初始HP(三部位逗号或单值·空=默认)" if grp[1] == CHARA_EDIT_META else
 			("快/慢机=像素每帧；冷却=0.1秒；poi 支持 wpcs/to_c" if grp[1] == CHARA_EDIT_PERF else "战术卡偏好（非负；1 内为宜）"), true, 10)
 		note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		g.add_child(note)
+		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART ## 【m187 根因】长提示行不换行=一行撑宽整页（窄坞出横滚·输入框被推到可视区外）——换行收纳
+		note.custom_minimum_size = Vector2(0, 0)
 		var blank := Label.new()
 		g.add_child(blank)
 		for k in grp[1]:
