@@ -40,7 +40,9 @@ var _tr_drag_off := 0.0
 var on_playhead: Callable = Callable() ## (t_f, pos, alpha, playing) → 编辑器桥 _firemap.set_motion_frame
 var _pv_btn: CheckBox = null
 var _pv_playing := false
-var _pv_enabled := false ## 【m185 作者令】预览勾选门（默认关——勾选才预览·取消=剪影消失模特恢复）
+var _pv_fp_mode := false ## 【m186 作者令·反转】默认=运动预览（剪影常显·可拖模设定继承起点·轨点击看任一帧）；勾选=火力点预览（模特+火力点编辑视图）
+var on_fp_mode: Callable = Callable() ## 火力点模式切换桥（编辑器→firemap.set_fp_mode）
+var on_model_drag: Callable = Callable() ## 剪影拖动桥（firemap→_pv_drag_to）
 var _pv_t := 0.0 ## 播放头帧（轨上点击=定位）
 var _pv_pos := Vector2(200, 200)
 var _pv_alpha := 1.0
@@ -137,9 +139,9 @@ func _ready() -> void:
 	v.add_child(pv_row)
 	## 【m185 作者令】预览=勾选门（默认没有——勾选才预览；播放时主画布火力点模特暂时消失）
 	_pv_btn = CheckBox.new()
-	_pv_btn.text = "运动预览"
+	_pv_btn.text = "火力点预览"
 	_pv_btn.button_pressed = false
-	_pv_btn.tooltip_text = "勾选=在左侧主场地画布按运动轨播放（火力点模特暂时消失·只看运动剪影）；取消=恢复"
+	_pv_btn.tooltip_text = "默认=运动预览（运动剪影常显——拖动剪影摆继承起点·轨上点击定位看任一帧位置）；勾选=火力点预览（模特+火力点编辑视图）"
 	_pv_btn.toggled.connect(_pv_set_enabled)
 	_pv_btn.custom_minimum_size = Vector2(110, 0)
 	pv_row.add_child(_pv_btn)
@@ -449,8 +451,8 @@ func _track_input(event: InputEvent) -> void:
 				_tr_drag_off = mb.position.x - int(entries[_tr_drag]["tick"]) * _ppf
 				_select_seg(_tr_drag)
 			else:
-				## 【m185 作者令】未勾选预览=轨点击只算定位不渲染剪影（默认没有）
-				if _pv_enabled:
+				## 【m186 反转】运动预览态（默认）=轨点击定位看任一帧位置
+				if not _pv_fp_mode:
 					_pv_t = _snap10(maxi(int(round(mb.position.x / _ppf)), 0)) ## 【m175 作者令】播放定位
 					_pv_seg_key = ""
 					if on_playhead.is_valid():
@@ -586,7 +588,7 @@ func _save_motion() -> void:
 
 ## —— 【m175】运动预览（主画布播放——积分仍在面板·帧回调 on_playhead 桥 firemap）——
 func _process(delta: float) -> void:
-	if not _pv_playing:
+	if not _pv_playing or _pv_fp_mode:
 		return
 	_pv_t += delta * 60.0 ## 【m176 B4 M-01】按真实时间折算 60fps 帧（不随渲染帧率漂移——审计 C3）
 	_pv_step()
@@ -596,19 +598,25 @@ func _process(delta: float) -> void:
 		on_playhead.call(_pv_t, _pv_pos, _pv_alpha, true)
 
 func _pv_set_enabled(on: bool) -> void:
-	## 【m185 作者令】勾选=预览开（播放·剪影显示·模特消失）；取消=全部恢复
-	_pv_enabled = on
+	## 【m186 作者令·反转】默认不勾=运动预览（剪影常显）；勾选=火力点预览（模特恢复·剪影隐藏）
+	_pv_fp_mode = on
 	if on:
-		_pv_playing = true
-	else:
-		_pv_playing = false
-		_pv_t = 0.0
-		_pv_seg_key = ""
-		_pv_pos = Vector2.INF ## 剪影消失（firemap motion_pos=INF 不画·模特恢复）
+		_pv_playing = false ## 火力点编辑态不推进播放
+	if on_fp_mode.is_valid():
+		on_fp_mode.call(on)
 	if on_playhead.is_valid():
-		on_playhead.call(_pv_t, _pv_pos, _pv_alpha, _pv_playing)
+		on_playhead.call(_pv_t, Vector2.INF if on else _pv_pos, _pv_alpha, _pv_playing and not on)
 	if _track != null:
 		_track.queue_redraw()
+
+## 【m186 作者令】拖动预览剪影=摆运动起点（begin 留空段继承此位——继承起点调试）
+func _pv_drag_to(field_pos: Vector2) -> void:
+	if _pv_fp_mode:
+		return
+	_pv_pos = field_pos
+	_pv_seg_key = "" ## 下帧重积分（从新位起步）
+	if on_playhead.is_valid():
+		on_playhead.call(_pv_t, _pv_pos, _pv_alpha, _pv_playing)
 
 func _pv_num(s2: String, t_f: float, dflt: float) -> float:
 	## 弹幕参数与运算（数值直读/表达式 t=段内帧）

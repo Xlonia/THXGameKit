@@ -58,15 +58,15 @@ func _draw() -> void:
 		var gy := o.y + 400.0 * sc * gcoord
 		draw_line(Vector2(gx, o.y), Vector2(gx, o.y + 400.0 * sc), Color(C_INFO, 0.18), 1.0)
 		draw_line(Vector2(o.x, gy), Vector2(o.x + 400.0 * sc, gy), Color(C_INFO, 0.18), 1.0)
-	## 【m176 作者令 46 条】假设自机参照（运动预览期——项目设置 assumed_player）
+	## 【m176 作者令 46 条】假设自机参照（运动预览态——项目设置 assumed_player）
 	var ap_nm2: String = str(THXKit.scenario_cfg.get("assumed_player", "")).strip_edges()
-	if ap_nm2 != "" and motion_playing:
+	if ap_nm2 != "" and not fp_mode:
 		var app := o + Vector2(60, 200) * sc
 		draw_circle(app, 5.0 * sc, Color(0.25, 0.55, 0.3, 0.75))
 		draw_arc(app, 8.0 * sc, 0.0, TAU, 24, Color(0.4, 0.85, 0.5, 0.85), 1.4)
 		draw_string(ThemeDB.fallback_font, app + Vector2(10, -8), "自机:" + ap_nm2, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.8, 1.0, 0.85, 0.9))
-	## 【m175】运动预览剪影（模特按运动轨位置——叠加在火力点图上）
-	if motion_pos != Vector2.INF:
+	## 【m175/m186】运动预览剪影（默认态常显——拖动剪影=摆继承起点）
+	if not fp_mode and motion_pos != Vector2.INF:
 		var mp2 := o + motion_pos * sc
 		var ct2: Dictionary = CharaTex.get_chara(chara_name, String(row.get("NameZH", "")))
 		if not ct2.is_empty() and ct2.get("tex") != null:
@@ -79,9 +79,9 @@ func _draw() -> void:
 		else:
 			draw_circle(mp2, 10.0 * sc, Color(0.55, 0.75, 0.9, motion_alpha))
 		draw_circle(mp2, 2.5 * sc, Color("eeb30b"))
-	## 【m185 作者令】运动预览时火力点模特（结界圈/判定点/角色贴图/火力点）暂时消失
-	## ——剪影不与模特重叠；预览结束恢复
-	if motion_playing:
+	## 【m186 作者令·反转】火力点模特（结界圈/判定点/角色贴图/火力点）=仅"火力点预览"勾选态
+	## （默认=运动预览——剪影不与模特重叠）
+	if not fp_mode:
 		return
 	## 结界圈（青虚线椭圆——示意半径随 Defend）
 	var br := 40.0 + _f("Defend") * 6.0
@@ -128,6 +128,11 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
+		if mb.pressed and not fp_mode:
+			## 【m186】运动预览态=拖动剪影摆位（on_silhouette_drag→motion_panel 重积分）
+			if on_silhouette_drag.is_valid():
+				on_silhouette_drag.call((mb.position - (size - Vector2(400, 400) * _sc()) / 2.0) / _sc())
+			return
 		if mb.pressed:
 			_drag = _hit(mb.position)
 			if _drag != "":
@@ -159,6 +164,14 @@ func _gui_input(event: InputEvent) -> void:
 			row["sub_x"] = str(int(round(bx + (absf(local.x) - bx) * damp)))
 			row["sub_y"] = str(int(round(by + (-local.y - by) * damp)))
 		queue_redraw()
+
+## 【m186 作者令·反转】火力点预览模式（false=默认运动预览——剪影态；true=模特+火力点编辑视图）
+var fp_mode := false
+var on_silhouette_drag: Callable = Callable() ## 剪影拖动（firemap→motion_panel._pv_drag_to）
+
+func set_fp_mode(on: bool) -> void:
+	fp_mode = on
+	queue_redraw()
 
 ## 【m175】运动预览帧桥（motion_panel 每帧回调——pos=逻辑 400 坐标）
 func set_motion_frame(pos: Vector2, alpha: float, playing: bool) -> void:

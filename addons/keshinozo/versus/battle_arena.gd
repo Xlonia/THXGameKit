@@ -1938,7 +1938,7 @@ func _ch_start_char_clip(ent: BattleEntity, clip_name: String, len_ticks: int) -
 		"start_frame": time_frames, "tick": -1, "svg": {}, "r": 80.0, "spell": null,
 		"steps_tick": [], "until_frame": time_frames + 3600}
 	if len_ticks > 0:
-		run["until_frame"] = time_frames + len_ticks * 6 ## tick=事件帧（6 帧）
+		run["until_frame"] = time_frames + len_ticks ## 【m186】len=帧（B1 契约 chara_clips:len 全链帧——此前×6 与预览/编辑器不一致）
 	_spell_runs.append(run)
 	_sched_clip_entries(run, cdx)
 

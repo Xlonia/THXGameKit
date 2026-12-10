@@ -1558,8 +1558,8 @@ func _asset_cat(cat: String) -> void:
 				_assets.add_item("▸ %s  %s" % [d["Name"], d["NameZH"]])
 				_assets.set_item_metadata(_assets.item_count - 1, d["Name"])
 			_asset_cap.text = "角色— %d 项（双击跳转角色工作区）" % _assets.item_count
-		"运动":
-			## 【m170 作者策划案"角色剪辑·角色本身的运动"·m172 改名"角色运动"】
+		"角色运动":
+			## 【m170 作者策划案"角色剪辑·角色本身的运动"·m172 改名"角色运动"·m186 修复=match 键同步（此前分类永不命中=素材库空）】
 			## 运动文件=chara/motion 的 .thx 代码态（role=motion）——扫描固定导出目录+内核/内容侧 chara/motion
 			_thx_pool.clear()
 			var scan_dirs9 := [THXKit.kpath("res://addons/thx_gamekit/data/chara/motion"),
@@ -2635,6 +2635,12 @@ func _build_firemap_page() -> Control:
 	mp.on_playhead = func(t: float, pos: Vector2, alpha: float, playing: bool):
 		if _firemap != null:
 			_firemap.set_motion_frame(pos, alpha, playing) ## 【m175 作者令】运动预览=主画布
+	mp.on_fp_mode = func(on: bool):
+		if _firemap != null:
+			_firemap.set_fp_mode(on) ## 【m186 反转】默认运动预览·勾选=火力点预览
+	_firemap.on_silhouette_drag = func(fp: Vector2):
+		if _motion_panel != null:
+			_motion_panel._pv_drag_to(fp) ## 【m186】拖动剪影=摆继承起点
 	mp.on_land = func(): _motion_land_to_chapter() ## 【m178 B4b D-06】⤓轨→本章 moves 落地
 	h.add_child(mp)
 	_motion_panel = mp
@@ -2760,7 +2766,10 @@ func _build_chara_inspector() -> Control:
 			g.add_child(l)
 			var e := LineEdit.new()
 			e.text = str(CharaDB.get_by_name(_chara_current).get(k, ""))
-			e.custom_minimum_size = Vector2(130, 0)
+			## 【m186 作者令】输入框停靠右侧=吃满坞内剩余宽（此前 min130 固定宽在窄
+			## 右坞被裁到可视区外——填写要左右滚）
+			e.custom_minimum_size = Vector2(70, 0)
+			e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var col: String = k
 			var is_ratio := col in _RATIO_COLS
 			e.text_changed.connect(_on_insp_field_changed.bind(e, is_ratio, ratio_check))
@@ -4290,8 +4299,8 @@ func _asset_payload(idx: int) -> Dictionary:
 			var cn := str(_assets.get_item_metadata(idx))
 			if cn != "":
 				return {"kind": "chara", "name": cn.split("  ")[0]}
-		"运动":
-			## 【m172 作者令】角色运动素材拖出（落点=位置页运动轨——motion_panel）
+		"角色运动":
+			## 【m172 作者令】角色运动素材拖出（m186 修复=键同步）（落点=位置页运动轨——motion_panel）
 			## 【m185】轨资产（▤·metadata="track:<路径>"）=kind:motion_track（拖到轨=载入整轨）
 			var mp := str(_assets.get_item_metadata(idx))
 			if mp.begins_with("track:"):
@@ -4403,7 +4412,7 @@ func _asset_ref_lines(mode: String, nm: String) -> Array:
 				for cc2 in ChapterData.parse_chara_clips(str(ch2.get("chara_clips", ""))):
 					if str(cc2["chara"]) == nm:
 						out.append("章节 %s（搭载 %s@%d）" % [str(ch2.get("id", "?")), str(cc2["clip"]), int(cc2["tick"])])
-		"运动":
+		"角色运动":
 			out.append("（运动 thx 暂无消费点——角色运行面待接）")
 	return out
 

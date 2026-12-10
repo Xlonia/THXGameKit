@@ -79,7 +79,7 @@ func _ready() -> void:
 	_center_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	mid.add_child(_center_body)
 	_center = mid ## 中央槽=含头部行+主体的容器（编辑器往 _center_body 塞页）
-	_right = _dock_panel(270.0, false)
+	_right = _dock_panel(270.0, true, true) ## 【m186 作者令】右坞=双向滚动（内容超宽可左右滚——偏右元件不再被截）
 	inner_split.add_child(_right)
 	## 底坞（预览/时间轴——竖分割下半，用户可拖；最小 150）
 	## 【m138 修正】底坞不吃 EXPAND（曾与中部对半分多余高度=左坞被裁成 240
@@ -127,7 +127,9 @@ func _uidiag_run() -> void:
 	if OS.get_environment("THX_UIDIAG_QUIT") != "":
 		get_tree().quit()
 
-func _dock_panel(min_w: float, scroll: bool) -> VBoxContainer:
+## 【m186 作者令】右坞=双向滚动（scroll_h）——内容超宽可左右滚动（偏右 UI 元件
+## 不再被截断丢设置）；split 分隔柄本就可拖调宽（m137 两级分割）
+func _dock_panel(min_w: float, scroll: bool, scroll_h := false) -> VBoxContainer:
 	var d := VBoxContainer.new()
 	if min_w > 0.0:
 		d.custom_minimum_size = Vector2(min_w, 0)
@@ -149,8 +151,9 @@ func _dock_panel(min_w: float, scroll: bool) -> VBoxContainer:
 	var content: Control = wrap
 	if scroll:
 		## 【m137】内容超尺寸对策=纵向滚动（左坞素材树等——永不重叠裁切）
+		## 【m186】scroll_h=横向也滚（右坞——窄坞内偏右元件可滚到可视区）
 		var sc := ScrollContainer.new()
-		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS if scroll_h else ScrollContainer.SCROLL_MODE_DISABLED
 		sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		wrap.add_child(sc)
 		content = sc

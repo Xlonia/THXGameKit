@@ -510,8 +510,10 @@ func _draw_cclip_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -
 		var ln := int(cc.get("len", -1)) if int(cc.get("len", -1)) > 0 else nat
 		if _cc_len_drag == ri and _cc_len_chara == cn and _cc_len_clip == clipn and _cc_len_tick == tk and _cc_len_new > 0:
 			ln = _cc_len_new ## 右缘拖动实时跟随
-		var bx := x0 + tk * ChapterData.TICK_FRAMES * px_per_frame ## 【m176】tick→帧
-		var bw := maxf(ln * ChapterData.TICK_FRAMES * px_per_frame, 18.0)
+		## 【m186 错位根治】chara_clips@tick 与 :len 全链=帧（B1 契约）——此前 tk×6
+		## 绘制 vs drop 写帧 vs 拖块÷6 三方互相矛盾=配置错位
+		var bx := x0 + tk * px_per_frame
+		var bw := maxf(ln * px_per_frame, 18.0)
 		var crect := Rect2(bx, ly + 5, bw, _lane_h - 10)
 		_cc_rects.append({"ri": ri, "chara": cn, "clip": clipn, "tick": tk, "len": int(cc.get("len", -1)), "rect": crect})
 		var hot := (_cc_drag == ri and _cc_drag_chara == cn and _cc_drag_clip == clipn)
@@ -718,7 +720,7 @@ func _gui_input(event: InputEvent) -> void:
 				_cc_len_tick = int(cl["tick"])
 				_cc_len_old = int(cl["len"])
 				_cc_len_new = _cc_len_old
-				_cc_len_nat = maxi(int(clip_lengths.get(_cc_len_clip, 16)), 1) ## 【m172】终止符=最大长度
+				_cc_len_nat = maxi(int(clip_lengths.get(_cc_len_clip, 16)) * ChapterData.TICK_FRAMES, 6) ## 【m186】终止符自然长=帧（tick×6）
 				_cc_len_x0 = (cl["rect"] as Rect2).position.x
 				return
 			## 【m174 作者令】入场片段右缘拖裁（先于块体——len≤终止符·事件帧锚定）
@@ -944,14 +946,14 @@ func _gui_input(event: InputEvent) -> void:
 			return
 		_cc_drag_dst = -1
 		var x07: float = _row_offsets[_cc_drag]["x0"] if _cc_drag < _row_offsets.size() else 0.0
-		var nt7 := maxi(int(round((snapped7 - x07) / (px_per_frame * ChapterData.TICK_FRAMES))), 0) ## 【m176】像素→tick
+		var nt7 := maxi(int(round((snapped7 - x07) / px_per_frame)), 0) ## 【m186】像素→帧（chara_clips@tick=帧——此前÷6=写回小 6 倍内核提前发射）
 		if nt7 != old7:
 			cclip_moved.emit(_cc_drag, _cc_drag_chara, _cc_drag_clip, old7, nt7)
 	elif event is InputEventMouseMotion and _cc_len_drag >= 0:
 		## 【m171】角色片段右缘拖长度（实时跟随——release 落定；【m172】上限=终止符自然长·事件帧锚定）
 		var mm8 := event as InputEventMouseMotion
-		var px_len := maxi(int(round((mm8.position.x - _cc_len_x0) / (px_per_frame * ChapterData.TICK_FRAMES))), 1)
-		_cc_len_new = clampi(px_len, 1, _cc_len_nat) ## len=tick（≤终止符）
+		var px_len := maxi(int(round((mm8.position.x - _cc_len_x0) / px_per_frame)), 1)
+		_cc_len_new = clampi(px_len, 1, _cc_len_nat) ## 【m186】len=帧（≤终止符自然长帧）
 		queue_redraw()
 	elif event is InputEventMouseMotion and _en_len_drag >= 0:
 		## 【m174】入场片段右缘拖裁（事件帧锚定·上限=终止符自然长）
