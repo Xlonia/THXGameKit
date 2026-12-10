@@ -1411,23 +1411,60 @@ func _tl_add_clip() -> void:
 	_on_clip_btn("新建")
 	_set_status("已新建片段并在片段管理页选中——帧时间轴点选 tick 安放事件，「保存片段」落盘")
 
-func _tl_add_chapter() -> void:
-	if _ch_rows.is_empty():
-		_build_field_page() if false else _build_chapter_page()
-	var row := {"id": "chapter_%d" % (_ch_rows.size() + 1), "name": "新章节", "order": str(_ch_rows.size() + 1),
-		"entrance_clips": "", "local_triggers": "", "globe_triggers": "", "moves": "", "background": "",
-		"music_plan": "", "music_track": "", "music_start": "", "loop": "", "goto": "", "skip": "",
-		"select": "", "fix": "", "midboss": "", "enemypcs": "", "boss_data": "", "chars": "", "chara_clips": ""}
+## 【m177 作者实锤"新建章节有时做不到"】统一出口：唯一 id（去重）+order 顺延+
+## **全表面同步**（时间轴/块链/右坞章选/章节列表——此前两入口各刷一半=时灵时不灵）
+func _ch_id_taken(id: String) -> bool:
+	for r in _ch_rows:
+		if str(r.get("id", "")) == id:
+			return true
+	return false
+
+func _ch_max_order() -> int:
+	var mx := 0
+	for r in _ch_rows:
+		mx = maxi(mx, int(float(str(r.get("order", "0")))))
+	return mx
+
+func _ch_create_now() -> void:
+	var new_id := "chapter_%d" % [_ch_rows.size() + 1]
+	var k := 1
+	while _ch_id_taken(new_id):
+		k += 1
+		new_id = "chapter_%d_%d" % [_ch_rows.size() + 1, k]
+	var row := {"id": new_id, "name": "新章节", "order": str(_ch_max_order() + 1),
+		"transition": "next", "loop": "flow", "goto": "", "skip": "", "select": "", "fix": "",
+		"music_plan": "", "music_track": "", "music_start": "", "enemypcs": "", "boss_data": "",
+		"entrance_clips": "", "local_triggers": "", "globe_triggers": "", "background": "", "moves": "", "midboss": "",
+		"chars": "", "chara_clips": ""}
 	_ch_rows.append(row)
+	_tl_sync_rows()
+	_set_status("已新建章节 %s（三入口同款·全表面已同步——「保存」后落盘）" % new_id)
+
+func _tl_sync_rows() -> void:
+	## 章节工作集变化的全表面同步（单一出口——两入口半刷=作者"时灵时不灵"根因）
 	if _tl_canvas != null:
+		_tl_canvas.clip_lengths = _clip_lengths_map()
 		_tl_canvas.set_rows(_ch_rows)
-	if _chap_insp_pick != null:
+	if _chain_cv != null:
+		_chain_cv.set_rows(_ch_rows)
+	if _chap_insp_pick != null and _chap_insp_pick.item_count != _ch_rows.size():
 		_chap_insp_pick.clear()
 		for i in _ch_rows.size():
 			_chap_insp_pick.add_item("%s（%s）" % [_ch_rows[i].get("name", ""), _ch_rows[i].get("id", "")])
 		_chap_insp_pick.select(_ch_rows.size() - 1)
 		_refresh_chap_fields()
-	_set_status("已新建章节 %s（章节页「保存」后落盘）" % row["id"])
+	if _ch_list != null:
+		_ch_list.clear()
+		for i in _ch_rows.size():
+			var r: Dictionary = _ch_rows[i]
+			_ch_list.add_item("%s（%s） 顺序%s %s/%s 片段[%s]" % [str(r.get("id", "")), str(r.get("name", "")),
+				str(r.get("order", "")), str(r.get("transition", "")), str(r.get("loop", "")), str(r.get("entrance_clips", ""))])
+		_ch_list.select(_ch_rows.size() - 1)
+	if _ch_strip != null:
+		_ch_strip.queue_redraw()
+
+func _tl_add_chapter() -> void:
+	_ch_create_now() ## 【m177】统一出口（唯一 id+全表面同步）
 
 ## —— 左坞素材库类别标签实装（m147：点击切换列表内容，双击跳转对应工作区）——
 var _asset_mode := "纹理"
@@ -2538,6 +2575,7 @@ func _build_firemap_page() -> Control:
 	mp.on_playhead = func(t: float, pos: Vector2, alpha: float, playing: bool):
 		if _firemap != null:
 			_firemap.set_motion_frame(pos, alpha, playing) ## 【m175 作者令】运动预览=主画布
+	mp.on_land = func(): _motion_land_to_chapter() ## 【m178 B4b D-06】⤓轨→本章 moves 落地
 	h.add_child(mp)
 	_motion_panel = mp
 	if _chara_current != "":
@@ -2555,6 +2593,53 @@ func _fp_field_save(col: String, val: String) -> void:
 		if _firemap != null:
 			_firemap.set_chara(_chara_current)
 		_set_status("火力点 %s=%s 已写回（角色 %s）" % [col, val.strip_edges(), _chara_current])
+
+## —— 【m178 B4b D-06/C10"两张皮"根治】⤓轨→本章 moves 落地——
+## 运动轨（速度语义）逐帧积分成关键帧（integrate_track），写回当前选定章节
+## （_trig_sel=右坞共用选章）moves 单元格：本角色旧键全替换（重落地幂等）、
+## 其余角色键（含 phy 形态）原样保留。出场锚点=本章 chars 该角色（base）出场位。
+## 轨=源：轨改后可再点重新落地；预览/实机经 moves_tick 同一消费者。
+func _motion_land_to_chapter() -> void:
+	if _motion_panel == null:
+		return
+	if _trig_sel < 0 or _trig_sel >= _ch_rows.size():
+		_set_status("⚠ 落地失败：先在时间轴/章节数据页选定目标章节")
+		return
+	var nm: String = _motion_panel.chara_name
+	if nm == "":
+		_set_status("⚠ 落地失败：先在右坞检查器选定角色（运动轨空）")
+		return
+	var anchor := Vector2(200, 200)
+	var in_chars := false
+	for ce in ChapterData.parse_char_entries(String(_ch_rows[_trig_sel].get("chars", ""))):
+		if str(ce["base"]) == nm:
+			anchor = ce["pos"] as Vector2
+			in_chars = true
+			break
+	var kfs: Array = _motion_panel.integrate_track(anchor)
+	if kfs.is_empty():
+		_set_status("⚠ 落地失败：角色 %s 运动轨为空（先在右侧竖框拖入/新建运动段）" % nm)
+		return
+	var keep: PackedStringArray = []
+	for mv in ChapterData.parse_moves(String(_ch_rows[_trig_sel].get("moves", ""))):
+		if str(mv["name"]) == nm:
+			continue
+		if mv.has("phy"):
+			keep.append("%s@%d:phy(%s)" % [str(mv["name"]), int(mv["tick"]), str(mv["phy"])])
+		elif bool(mv.get("has_ctrl", false)):
+			keep.append("%s@%d:%.1f,%.1f|%.1f,%.1f" % [str(mv["name"]), int(mv["tick"]), (mv["pos"] as Vector2).x, (mv["pos"] as Vector2).y, (mv["ctrl"] as Vector2).x, (mv["ctrl"] as Vector2).y])
+		else:
+			keep.append("%s@%d:%.1f,%.1f" % [str(mv["name"]), int(mv["tick"]), (mv["pos"] as Vector2).x, (mv["pos"] as Vector2).y])
+	for kf in kfs:
+		var p: Vector2 = kf["pos"]
+		keep.append("%s@%d:%.1f,%.1f" % [nm, int(kf["tick"]), p.x, p.y])
+	_ch_rows[_trig_sel]["moves"] = ";".join(keep)
+	if _tl_canvas != null:
+		_tl_canvas.set_rows(_ch_rows)
+	if _kf_box != null:
+		_refresh_kf()
+	var warn := "" if in_chars else "（⚠ 本章 chars 无此角色——关键帧在其出场后才生效）"
+	_set_status("已落地 %s 运动轨 → %d 个关键帧入章节「%s」moves%s（轨=源·重编后可再点重新落地）" % [nm, kfs.size(), str(_ch_rows[_trig_sel].get("name", _ch_rows[_trig_sel].get("id", "?"))), warn])
 
 ## —— 右坞四标签检查器（字段行回车/失焦写回——旧表单页保留为"数据表单"次级页签）——
 func _build_chara_inspector() -> Control:
@@ -3415,14 +3500,12 @@ func _build_chapter_page() -> ScrollContainer:
 					break)
 
 	newb.pressed.connect(func():
-		_ch_rows.append({"id": "chapter_%d" % (_ch_rows.size() + 1), "name": "新章节", "order": str(_ch_rows.size() + 1),
-			"transition": "next", "loop": "flow", "goto": "", "skip": "", "select": "", "fix": "",
-			"music_plan": "", "music_track": "", "music_start": "", "enemypcs": "", "boss_data": "",
-			"entrance_clips": "", "local_triggers": "", "globe_triggers": "", "background": "", "moves": "", "midboss": "",
-			"chars": "", "chara_clips": ""})
+		var prev := _ch_rows.size()
+		_ch_create_now() ## 【m177】统一出口（时间轴/块链/右坞章选同步由 _tl_sync_rows 承担）
 		refresh_list.call()
-		_ch_list.select(_ch_rows.size() - 1)
-		load_from_row.call(_ch_rows.size() - 1))
+		if _ch_rows.size() > prev:
+			_ch_list.select(_ch_rows.size() - 1)
+			load_from_row.call(_ch_rows.size() - 1))
 	delb.pressed.connect(func():
 		var sel := _ch_list.get_selected_items()
 		if sel.is_empty():

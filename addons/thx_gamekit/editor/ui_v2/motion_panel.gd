@@ -8,7 +8,10 @@ extends Control
 ##   vanish/appear（渐隐/渐显）·x/y/speed（弹幕参数与运算）——回车/失焦写回
 ##   chara/motion/<名>.thx（THX1 role=motion——MotionData 序列化；不存在则建档）。
 ## 轨道存储=characters.csv `motion_track` 列（`名@tick;…`·tick=章节局部帧同事件
-##   帧语义——chara_db 写侧自愈补头）。
+##   帧语义——chara_db 写侧自愈补头）；【m178 B4b 口径45】内存工作集优先——
+##   MotionData 编辑先入 _ws（未保存修改实时可见），写盘=尽力而为（失败响亮不丢）。
+## 【m178 B4b D-06/C10"两张皮"根治】⤓落地本章=运动轨逐帧积分成关键帧写回当前章
+##   moves 单元格（运动=关键帧——作者令；恒速段逐位同拍·预览/实机同一消费者）。
 ## 无 class_name（编辑器 load 自定位挂接——新类类缓存免疫 m126 范式）。
 ## =============================================================
 const C_CANVAS := Color("141419")
@@ -40,6 +43,9 @@ var _pv_t := 0.0 ## 播放头帧（轨上点击=定位）
 var _pv_pos := Vector2(200, 200)
 var _pv_alpha := 1.0
 var _pv_seg_key := ""
+var _ws: Dictionary = {} ## 【m178 B4b 口径45】内存工作集（名→MotionData）——编辑先入此，文件=尽力落
+var on_land: Callable = Callable() ## 【m178 B4b D-06】⤓落地本章 moves（编辑器接线 _motion_land_to_chapter）
+var _pv_md: Variant = null ## 段内 MotionData 缓存（段切换才读——逐帧两次文件读撤除）
 
 func _ready() -> void:
 	var v := VBoxContainer.new()
@@ -102,6 +108,17 @@ func _ready() -> void:
 		_save_track()
 		_refresh_open_list())
 	tools.add_child(saveb)
+	## 【m178 B4b D-06/C10】⤓落地本章=运动轨积分成关键帧写回当前章 moves（"两张皮"根治）
+	var landb := Button.new()
+	landb.text = "⤓ 落地本章"
+	landb.focus_mode = Control.FOCUS_NONE
+	landb.tooltip_text = "把本角色运动轨逐帧积分成 moves 关键帧，写回当前选定章节（运动=关键帧；轨改后可再点重新落地覆盖）"
+	landb.pressed.connect(func():
+		if on_land.is_valid():
+			on_land.call()
+		elif on_status.is_valid():
+			on_status.call("落地入口未接线（编辑器未就绪）"))
+	tools.add_child(landb)
 	var hint := Label.new()
 	hint.text = "素材库可拖入"
 	hint.add_theme_font_size_override("font_size", 10)
@@ -222,11 +239,12 @@ func _new_motion(nm: String) -> void:
 	var md_cls: GDScript = load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd"))
 	var md: Variant = md_cls.new()
 	md.name = nm
+	_ws[nm] = md ## 【m178 B4b 口径45】建档先入工作集（写盘尽力——失败仍可编辑/预览）
 	if not ContentFS.write_text(POOL_REL.path_join(nm + ".thx"), md.to_thx()):
 		if on_status.is_valid():
-			on_status.call("运动建档失败（content 不可写？）：%s" % nm)
-		return
-	_refresh_open_list()
+			on_status.call("⚠ 运动 %s 已入工作集但建档写盘失败（content 不可写）——素材库暂不可见" % nm)
+	else:
+		_refresh_open_list()
 	var tk := (int(entries[entries.size() - 1]["tick"]) + 100) if not entries.is_empty() else 0
 	entries.append({"name": nm, "tick": tk})
 	entries.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
@@ -284,14 +302,20 @@ func _cell_of(list: Array) -> String:
 		parts.append("%s@%d" % [str(e["name"]), int(e["tick"])])
 	return ";".join(parts)
 
-func _save_track() -> void:
+func _save_track() -> bool:
 	if chara_name == "":
-		return
+		return false
 	var row := CharaDB.get_by_name(chara_name).duplicate()
 	row["motion_track"] = _cell_of(entries)
 	if CharaDB.save_row(chara_name, row):
 		if on_status.is_valid():
 			on_status.call("角色 %s 运动轨已写回 characters.csv（motion_track 列）" % chara_name)
+		return true
+	## 【m178 B4b M-06】失败响亮（此前 save_row false 静默——杂兵/临时角色不在 characters.csv）
+	## 轨仍在内存工作集（entries）——预览/落地不受影响，落盘待该角色建档后保存。
+	if on_status.is_valid():
+		on_status.call("⚠ 运动轨写回失败：角色 %s 不在 characters.csv（杂兵/临时角色）——轨保留在内存工作集，预览不受影响" % chara_name)
+	return false
 
 func _del_sel() -> void:
 	if sel_idx < 0 or sel_idx >= entries.size():
@@ -458,6 +482,8 @@ func _motion_path(nm: String) -> String:
 	return ""
 
 func _load_motion(nm: String) -> Variant:
+	if _ws.has(nm): ## 【m178 B4b 口径45】内存工作集优先——未保存修改实时可见
+		return _ws[nm]
 	var rp := ContentFS.rpath(POOL_REL.path_join(nm + ".thx"))
 	if rp != "" and FileAccess.file_exists(rp):
 		var md = (load(THXKit.kpath("res://addons/thx_gamekit/core/flow/motion_data.gd")) as GDScript).parse_thx(FileAccess.get_file_as_string(rp))
@@ -479,9 +505,10 @@ func _save_motion() -> void:
 		md.name = nm
 	for fd in FIELDS:
 		md.set(fd[0], (_fields[fd[0]] as LineEdit).text.strip_edges())
+	_ws[nm] = md ## 【m178 B4b 口径45】工作集即存——写盘失败也不丢（预览立即可见）
 	if not ContentFS.write_text(POOL_REL.path_join(nm + ".thx"), md.to_thx()):
 		if on_status.is_valid():
-			on_status.call("运动 %s 写盘失败（content 不可写？）——工作集保留" % nm)
+			on_status.call("⚠ 运动 %s 已入工作集但写盘失败（content 不可写）——素材库暂不可见，预览不受影响" % nm)
 		return
 	_sel_lbl.text = "选中：%s（已保存 %s.thx——素材库「角色运动」可见）" % [nm, nm]
 	if on_status.is_valid():
@@ -530,13 +557,13 @@ func _pv_step() -> void:
 	var key := str(e["name"]) + "@" + str(e["tick"])
 	if key != _pv_seg_key:
 		_pv_seg_key = key
-		var md0: Variant = _load_motion(str(e["name"]))
-		if md0 != null:
-			var bx := str(md0.get("begin_x"))
-			var by := str(md0.get("begin_y"))
+		_pv_md = _load_motion(str(e["name"])) ## 【m178 B4b】段切换才读（工作集优先）
+		if _pv_md != null:
+			var bx := str(_pv_md.get("begin_x"))
+			var by := str(_pv_md.get("begin_y"))
 			if bx.strip_edges() != "" and by.strip_edges() != "":
 				_pv_pos = Vector2(_pv_num(bx, 0.0, 200.0), _pv_num(by, 0.0, 200.0)) ## 绝对起点（留空=继承上段终点）
-	var md: Variant = _load_motion(str(e["name"]))
+	var md: Variant = _pv_md
 	var vx := 0.0
 	var vy := 0.0
 	var spd := 1.0
@@ -564,3 +591,39 @@ func _pv_step() -> void:
 		_pv_t = 0.0
 		_pv_seg_key = ""
 		_pv_pos = Vector2(200, 200)
+
+## —— 【m178 B4b D-06/C10】轨→关键帧积分（⤓落地本章 moves 的数据面）——
+## 运动段=速度语义（x/y px/帧·speed 乘·t=段内帧）→ 逐帧积分（步长 1 帧=内核
+## phy 同拍——恒速段关键帧链逐位复现原运动）；段界=关键帧（作者令"运动在剪辑中
+## 相当于关键帧"）；begin_x/y=绝对起点（空=继承上一段终点——首段继承出场锚点）。
+## 末段开尾=积分至轨尾（末 tick+300·同预览 end_f 语义）落尾关键帧。
+## 返回 [{tick, pos}]——tick=章节局部帧·pos=场地px。
+func integrate_track(anchor: Vector2) -> Array:
+	var pos := anchor
+	var out: Array = []
+	for i in entries.size():
+		var e: Dictionary = entries[i]
+		var t0 := int(e["tick"])
+		var t1: int = int(entries[i + 1]["tick"]) if i + 1 < entries.size() else t0 + 300
+		var md: Variant = _load_motion(str(e["name"]))
+		if md != null:
+			var bx := str(md.get("begin_x")).strip_edges()
+			var by := str(md.get("begin_y")).strip_edges()
+			if bx != "" and by != "":
+				pos = Vector2(_pv_num(bx, 0.0, 0.0), _pv_num(by, 0.0, 0.0)) ## 绝对起点=段界关键帧
+		if out.is_empty() or int((out[out.size() - 1] as Dictionary)["tick"]) != t0:
+			out.append({"tick": t0, "pos": pos}) ## 段界关键帧（同 tick 去重）
+		var dur := mini(t1 - t0, 3600) ## 开尾段封顶（轨无终止符语义——防失控积分）
+		for f in dur:
+			var seg_f := float(f)
+			var vx := 0.0
+			var vy := 0.0
+			var spd := 1.0
+			if md != null:
+				vx = _pv_num(str(md.get("x")), seg_f, 0.0)
+				vy = _pv_num(str(md.get("y")), seg_f, 0.0)
+				spd = _pv_num(str(md.get("speed")), seg_f, 1.0)
+			pos += Vector2(vx, vy) * spd
+		if i + 1 == entries.size() and dur > 0:
+			out.append({"tick": t1, "pos": pos}) ## 尾关键帧（末段速度以关键帧链近似）
+	return out
