@@ -1,18 +1,19 @@
 extends Control
 ## =============================================================
-## clip_preview_canvas —— v2 剪辑工作区·章节演练画面（m149→m191 特定帧预览）
+## clip_preview_canvas —— v2 剪辑工作区·章节演练画面（m149→m195 预览显示专项）
 ## 场地 400×400 框+网格（与战场同坐标）；片段条=entrance_clips"名@tick"解析；
 ## 播放头红竖线随底坞时间轴联动（playhead_moved→_cp_refresh→set_state）。
-## 【m191 作者令"正确实现在特定帧的预览"（方案=A7 快照架构·作者 1203 定稿：
-##   锚点查表放置非逐帧累积·相对火力点坐标系·全过期时间裁剪）】：
-##   播放头帧 f → 帧状态重建：
-##   ①场地=背景图（background 单元"名[@tick]"解析→帧 f 生效者→纹理缓存直绘）
-##   ②角色配置=该帧在场角色（chars enter/exit 出入场门+moves 位置积分——
-##     kfs 贝塞尔纯求值 / phy 表达式步进积分：连续播放增量一步·跳变全量重积）
-##     +受击判定圈（Hit_Shape circle/box·Determine×Hit_Scale——m182 数据）
-##   ③弹幕=entrance/chara 片段 ClipData.ensure_snap（ver 失效缓存）→
-##     frames_map[f-tick] 绝对位直绘（origin=角色位/默认——改运动零重建）
-##   ④假设自机参照（46 条项目设置 assumed_player）
+## 【m191 特定帧预览】（A7 快照架构·作者 1203 定稿）+【m195 作者令"专项查找预览
+## 显示本身·流畅显示每角色轨迹+弹幕·任意帧流畅（缓存）"】分层重构：
+##   Control._draw=底色；子节点三层：
+##   ①_bg_sprite（Sprite2D）=背景图（帧 f 生效者——纹理缓存）
+##   ②_stage=danmaku_preview_stage（embedded_mode·MultiMesh 弹幕管线——战场同款
+##     流畅路径，取代逐弹 draw_texture_rect 直绘的批碎卡顿；position=org/scale=px）
+##   ③overlay（Node2D）=场地框/网格/角色剪影+判定圈/假设自机/片段条/播放头/文案
+##   帧状态重建（每帧 set_state→_rebuild_frame）：角色=在场门（enter/exit/timeout
+##   +【m195 chara_clips 覆盖门：运动不越过角色片段左右侧——有搭载片段的角色运动
+##   只在首片段 tick~末片段 tick+len 内生效】）+moves 积分（phy 自入场起·连续增量/
+##   跳变全量）；弹幕=ensure_snap 查表（相对火力点·全过期裁剪）。
 ## 纯显示层（无交互——拖拽/步进在底坞时间轴）。无 class_name（自定位挂接）。
 ## =============================================================
 const C_CANVAS := Color("141419")
@@ -25,7 +26,7 @@ const C_CHAR := Color(0.32, 0.86, 1.0, 0.92)
 const C_CHAR_RING := Color(0.95, 0.55, 0.85, 0.85)
 const C_TRAIL := Color(0.32, 0.86, 1.0, 0.35)
 const C_DEFAULT_ORIGIN := Vector2(200.0, 120.0)
-const MAX_DRAW_BULLETS := 1200 ## Control 直绘预览红线（实机满弹走 chapter_preview MultiMesh 管线）
+const MAX_DRAW_BULLETS := 1200 ## 帧弹上限（MultiMesh 管线——chapter_preview 同款红线族）
 const SNAP_MAX_FRAMES := 7200 ## 快照采样上限（【m176 B1 D-01】2 分钟——长片段后半段缺失修复）
 
 var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
@@ -35,6 +36,13 @@ var edit_row := -1 ## 【m193 作者实测"拖了角色/运动/片段还是没�
 ## （时间轴双击进章=章节剪辑模式只显本章·播放头=章内帧——画布此前不知道编辑对象，
 ## _chapter_at 全链自动选章=选到别的章→作者拖进编辑章的数据全不在重建里→圈静止/无弹幕）
 
+## —— 【m195】分层渲染节点 ——
+var _bg_sprite: Sprite2D = null ## 背景图层（z 底——帧 f 生效背景）
+var _stage: Node2D = null ## danmaku_preview_stage（MultiMesh 弹幕——战场同款管线）
+var _overlay: Node2D = null ## 前景层（框/角色/片段条/播放头/文案）
+var _org := Vector2(10, 10) ## 场地原点（布局算得——stage/bg/overlay 共用）
+var _px := 0.9 ## 场地像素比
+
 ## —— 帧状态重建缓存（m191）——
 var _last_f := -1 ## 上次重建帧（连续+1=增量 phy 步进；跳变=全量重积）
 var _phy_memo: Dictionary = {} ## phy 表达式编译缓存（key→[ex_x, ex_y, ex_s]）
@@ -42,7 +50,7 @@ var _phy_pos: Dictionary = {} ## base→{tick, pos} phy 积分状态（增量步
 var _snap_memo: Dictionary = {} ## 片段名→snap_d（ensure_snap ver 失效自重建）
 var _bg_memo: Dictionary = {} ## 背景名→Texture2D
 var _db_memo: Dictionary = {} ## 角色名→CharaDB 行（判定圈数据）
-var _frame_bullets: Array = [] ## 帧 f 弹幕绝对位 [{pos,rot,tex,scale,col}|{laser,lw,col}]
+var _frame_bullets: Array = [] ## 帧 f 弹幕绝对位（场地 0..400 坐标——探针断言+stage 消费）
 var _frame_chars: Array = [] ## 帧 f 在场角色 [{name,pos,row}]
 var _frame_bg: Texture2D = null ## 帧 f 生效背景
 var _frame_ch: Dictionary = {} ## 帧 f 覆盖章（信息大字用）
@@ -80,6 +88,36 @@ func _active() -> Dictionary:
 func _ready() -> void:
 	custom_minimum_size = Vector2(420, 380)
 	clip_contents = true
+	## 【m195 预览显示专项】分层装配（渲染序=树序：背景→弹幕→前景）
+	_bg_sprite = Sprite2D.new()
+	_bg_sprite.centered = false
+	_bg_sprite.modulate = Color(1, 1, 1, 0.85)
+	add_child(_bg_sprite)
+	var stage_cls: GDScript = load(THXKit.kpath("res://addons/thx_gamekit/editor/danmaku_preview_stage.gd"))
+	if stage_cls != null:
+		_stage = stage_cls.new()
+		_stage.embedded_mode = true ## 外控 position/scale（_sync_layout）
+		add_child(_stage)
+	_overlay = _PreviewOverlay.new()
+	_overlay.host = self
+	_overlay.z_index = 10
+	add_child(_overlay)
+	resized.connect(_sync_layout)
+	call_deferred("_sync_layout")
+
+## 布局同步（org/px→背景与弹幕舞台变换；场地 400×400→px 缩放）
+func _sync_layout() -> void:
+	var s := minf(size.x, size.y) - 20.0
+	_px = s / 400.0
+	_org = Vector2(10, size.y - 10.0 - s)
+	if _bg_sprite != null:
+		_bg_sprite.position = _org
+		if _frame_bg != null:
+			var k := 400.0 / maxf(float(_frame_bg.get_height()), 1.0)
+			_bg_sprite.scale = Vector2(k, 1.0) * _px
+	if _stage != null:
+		_stage.position = _org
+		_stage.scale = Vector2(_px, _px)
 
 ## =============================================================
 ## 帧状态重建（A7 锚点语义）
@@ -288,9 +326,23 @@ func _rebuild_frame(f: int) -> void:
 			bg_nm = str(bg["name"])
 	if bg_nm != "":
 		_frame_bg = _bg_tex(bg_nm)
-	## ②角色：出入场门（enter<=f<离场）+moves 积分——【m194 作者令】运动不越过
-	## 角色在场区间（出场前/离场后不读取运动——timeout 强制离场同内核 D-05 计入）
+	## ②角色：出入场门（enter<=f<离场）+moves 积分——【m194】运动不越过出场区间
+	## （timeout 同门 D-05）；【m195 作者令】**运动不越过角色片段左右侧**——有搭载
+	## 片段的角色运动只在首片段 tick~末片段 tick+len 内生效（与内核 moves_tick 同门）
 	var moves_cell := str(ch.get("moves", ""))
+	var clip_span := {}
+	for cc2 in ChapterData.parse_chara_clips(str(ch.get("chara_clips", ""))):
+		var cbase: String = str(ChapterData.split_chara_tag(str(cc2["chara"]))["base"])
+		var ct: int = int(cc2["tick"])
+		var cl: int = int(cc2.get("len", -1))
+		if cl <= 0:
+			cl = int(lengths.get(str(cc2["clip"]), 100)) * ChapterData.TICK_FRAMES
+		if not clip_span.has(cbase):
+			clip_span[cbase] = {"first": ct, "last": ct + maxi(cl, 1)}
+		else:
+			var sp0: Dictionary = clip_span[cbase]
+			sp0["first"] = mini(int(sp0["first"]), ct)
+			sp0["last"] = maxi(int(sp0["last"]), ct + maxi(cl, 1))
 	for ce in ChapterData.parse_char_entries(str(ch.get("chars", ""))):
 		var nm := str(ce["name"])
 		var out_f := int(ce["exit"])
@@ -298,10 +350,15 @@ func _rebuild_frame(f: int) -> void:
 		if tout > 0:
 			var tf := int(ce["enter"]) + tout
 			out_f = (mini(out_f, tf) if out_f >= 0 else tf)
+		var base_nm := str(ce.get("base", nm))
+		if clip_span.has(base_nm):
+			var sp2: Dictionary = clip_span[base_nm]
+			if f < int(sp2["first"]) or f >= int(sp2["last"]):
+				continue ## 运动不越过角色片段左右侧（片段区间外角色不显示=运动冻结）
 		if int(ce["enter"]) <= f and (out_f < 0 or f < out_f):
 			var ep: Vector2 = ce["pos"]
 			var pv: Variant = _motion_pos(moves_cell, nm, f, ep, int(ce["enter"]))
-			_frame_chars.append({"name": nm, "pos": (pv if pv != null else ep), "row": _chara_row(str(ce.get("base", nm)))})
+			_frame_chars.append({"name": nm, "pos": (pv if pv != null else ep), "row": _chara_row(base_nm)})
 	## ③弹幕：entrance+chara 片段调度→快照查表（tick<=f 且 f<tick+expire——全过期裁剪）
 	var chara_pos := {}
 	for fc in _frame_chars:
@@ -315,6 +372,21 @@ func _rebuild_frame(f: int) -> void:
 	for cc in ChapterData.parse_chara_clips(str(ch.get("chara_clips", ""))):
 		var co: Vector2 = chara_pos.get(str(cc["chara"]), origin)
 		_collect_snap_bullets(str(cc["clip"]), int(cc["tick"]), f, co, int(cc.get("len", -1)))
+	## 【m195 预览显示专项】分层消费：背景 sprite+弹幕 MultiMesh 舞台+前景重绘
+	## （stage 本地逻辑坐标=400×400·position=org/scale=px 由 _sync_layout——
+	##  snap_bullets 直接给场地 0..400 坐标，弹幕绘制走战场同款 MultiMesh 管线）
+	if _bg_sprite != null:
+		_bg_sprite.texture = _frame_bg
+		if _frame_bg != null:
+			var kbg := 400.0 / maxf(float(_frame_bg.get_height()), 1.0)
+			_bg_sprite.scale = Vector2(kbg, 1.0) * _px
+	if _stage != null:
+		_stage.snap_bullets = _frame_bullets.duplicate(false)
+		if _stage.get("_mm_layer") != null:
+			_stage._mm_layer.queue_redraw()
+		_stage.queue_redraw()
+	if _overlay != null:
+		_overlay.queue_redraw()
 
 ## 单条片段调度→快照 frames_map[f-tick] 绝对位收集（A7 时间裁剪：tick+expire<=f 跳过）
 func _collect_snap_bullets(nm: String, tick: int, f: int, origin: Vector2, len_cap: int) -> void:
@@ -353,113 +425,94 @@ func _collect_snap_bullets(nm: String, tick: int, f: int, origin: Vector2, len_c
 			})
 
 func _draw() -> void:
+	## 【m195】Control 自身只画底色——前景全在 overlay（子节点层），弹幕走 MultiMesh 舞台
 	draw_rect(Rect2(Vector2.ZERO, size), C_CANVAS)
-	var s := minf(size.x, size.y) - 20.0
-	var px := s / 400.0
-	var org := Vector2(10, size.y - 10 - s)
-	## 场地框+网格（对齐战场坐标）
-	draw_rect(Rect2(org, Vector2(400, 400) * px), C_BORDER, false, 1.0)
-	var g := 0.0
-	while g <= 400.0:
-		draw_line(org + Vector2(g * px, 0), org + Vector2(g * px, 400 * px), Color(1, 1, 1, 0.04), 1.0)
-		draw_line(org + Vector2(0, g * px), org + Vector2(400 * px, g * px), Color(1, 1, 1, 0.04), 1.0)
-		g += 50.0
-	var fnt: Font = ThemeDB.fallback_font
-	## ①背景图（帧 f 生效——400 高适配·α0.85 同宿主）
-	if _frame_bg != null:
-		var k := 400.0 / maxf(float(_frame_bg.get_height()), 1.0)
-		var wsz := Vector2(float(_frame_bg.get_width()) * k, 400.0) * px
-		draw_texture_rect(_frame_bg, Rect2(org, wsz), false, Color(1, 1, 1, 0.85))
-	## ②弹幕（快照查表绝对位——旋转弹走 set_transform）
-	var drawn := 0
-	for b0 in _frame_bullets:
-		if drawn >= MAX_DRAW_BULLETS:
-			break
-		var b: Dictionary = b0
-		if b.has("laser"):
-			var pts := PackedVector2Array()
-			for pt in (b["laser"] as PackedVector2Array):
-				pts.append(org + pt * px)
-			draw_polyline(pts, b["col"], maxf(float(b.get("lw", 2.0)) * px, 1.0))
-		else:
-			var p := org + (b["pos"] as Vector2) * px
-			var tex: Texture2D = b["tex"]
-			var sc: float = float(b["scale"]) * px
-			if tex != null:
-				var half := Vector2(float(tex.get_width()), float(tex.get_height())) * sc * 0.5
-				if absf(float(b["rot"])) > 0.001:
-					draw_set_transform_matrix(Transform2D(float(b["rot"]), p))
-					draw_texture_rect(tex, Rect2(-half, half * 2.0), false, b["col"])
-					draw_set_transform_matrix(Transform2D())
-				else:
-					draw_texture_rect(tex, Rect2(p - half, half * 2.0), false, b["col"])
+
+## =============================================================
+## 【m195 预览显示专项】前景叠层（场地框/网格/角色剪影+判定圈/假设自机/
+## 片段条/播放头/信息大字/空态文案）——host=画布（org/px/帧重建数据）
+## =============================================================
+class _PreviewOverlay extends Node2D:
+	var host: Control = null
+
+	func _draw() -> void:
+		if host == null:
+			return
+		var org: Vector2 = host._org
+		var px: float = host._px
+		var f: int = int(host.playhead)
+		draw_rect(Rect2(org, Vector2(400, 400) * px), host.C_BORDER, false, 1.0)
+		var g := 0.0
+		while g <= 400.0:
+			draw_line(org + Vector2(g * px, 0), org + Vector2(g * px, 400 * px), Color(1, 1, 1, 0.04), 1.0)
+			draw_line(org + Vector2(0, g * px), org + Vector2(400 * px, g * px), Color(1, 1, 1, 0.04), 1.0)
+			g += 50.0
+		var fnt: Font = ThemeDB.fallback_font
+		## 假设自机参照（46 条项目设置 assumed_player）
+		var ap_nm: String = str(THXKit.scenario_cfg.get("assumed_player", "")).strip_edges()
+		if ap_nm != "" and fnt != null:
+			var ap_p := org + Vector2(60, 200) * px
+			draw_circle(ap_p, 6.0 * px, Color(0.25, 0.55, 0.3, 0.7))
+			draw_arc(ap_p, 9.0 * px, 0.0, TAU, 24, Color(0.4, 0.85, 0.5, 0.8), 1.6)
+			draw_string(fnt, ap_p + Vector2(-24, -13), "自机:" + ap_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.8, 1.0, 0.85, 0.9))
+		## 角色配置：在场角色剪影+受击判定圈（m182 数据）
+		for fc0 in (host._frame_chars as Array):
+			var fc: Dictionary = fc0
+			var p: Vector2 = org + (fc["pos"] as Vector2) * px
+			var row: Dictionary = fc["row"]
+			var jr: float = float(row.get("Determine", 3)) * (float(row.get("Hit_Scale", 1)) if float(row.get("Hit_Scale", 1)) > 0.0 else 1.0) * px
+			var shape := str(row.get("Hit_Shape", "circle")).strip_edges()
+			if shape == "box":
+				draw_rect(Rect2(p - Vector2(jr, jr), Vector2(jr, jr) * 2.0), Color(host.C_CHAR_RING.r, host.C_CHAR_RING.g, host.C_CHAR_RING.b, 0.18), true, 1.0)
+				draw_rect(Rect2(p - Vector2(jr, jr), Vector2(jr, jr) * 2.0), host.C_CHAR_RING, false, 1.2)
 			else:
-				draw_circle(p, maxf(3.0 * sc, 1.5), b["col"])
-		drawn += 1
-	## ③假设自机参照（46 条项目设置 assumed_player）
-	var ap_nm: String = str(THXKit.scenario_cfg.get("assumed_player", "")).strip_edges()
-	if ap_nm != "" and fnt != null:
-		var ap_p := org + Vector2(60, 200) * px
-		draw_circle(ap_p, 6.0 * px, Color(0.25, 0.55, 0.3, 0.7))
-		draw_arc(ap_p, 9.0 * px, 0.0, TAU, 24, Color(0.4, 0.85, 0.5, 0.8), 1.6)
-		draw_string(fnt, ap_p + Vector2(-24, -13), "自机:" + ap_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.8, 1.0, 0.85, 0.9))
-	## ④角色配置：在场角色剪影+运动轨迹（m191 帧重建）+受击判定圈（m182）
-	for fc0 in _frame_chars:
-		var fc: Dictionary = fc0
-		var p := org + (fc["pos"] as Vector2) * px
-		var row: Dictionary = fc["row"]
-		var jr: float = float(row.get("Determine", 3)) * (float(row.get("Hit_Scale", 1)) if float(row.get("Hit_Scale", 1)) > 0.0 else 1.0) * px
-		var shape := str(row.get("Hit_Shape", "circle")).strip_edges()
-		if shape == "box":
-			draw_rect(Rect2(p - Vector2(jr, jr), Vector2(jr, jr) * 2.0), Color(C_CHAR_RING.r, C_CHAR_RING.g, C_CHAR_RING.b, 0.18), true, 1.0)
-			draw_rect(Rect2(p - Vector2(jr, jr), Vector2(jr, jr) * 2.0), C_CHAR_RING, false, 1.2)
-		else:
-			draw_circle(p, jr, Color(C_CHAR_RING.r, C_CHAR_RING.g, C_CHAR_RING.b, 0.16))
-			draw_arc(p, jr, 0.0, TAU, 24, C_CHAR_RING, 1.2)
-		draw_circle(p, 7.0 * px, Color(0.18, 0.35, 0.55, 0.75))
-		draw_arc(p, 9.0 * px, 0.0, TAU, 24, C_CHAR, 1.8)
+				draw_circle(p, jr, Color(host.C_CHAR_RING.r, host.C_CHAR_RING.g, host.C_CHAR_RING.b, 0.16))
+				draw_arc(p, jr, 0.0, TAU, 24, host.C_CHAR_RING, 1.2)
+			draw_circle(p, 7.0 * px, Color(0.18, 0.35, 0.55, 0.75))
+			draw_arc(p, 9.0 * px, 0.0, TAU, 24, host.C_CHAR, 1.8)
+			if fnt != null:
+				draw_string(fnt, p + Vector2(-20, -13), str(fc["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.92, 0.96, 1.0, 0.95))
+		## 片段条（场地下沿横带）
+		var clips: Array = host._clips()
+		var band_y := org.y + 400.0 * px + 4.0
+		if band_y + 26.0 > host.size.y:
+			band_y = host.size.y - 26.0
+		var max_tick := 10
+		for c in clips:
+			max_tick = maxi(max_tick, int(c["tick"]) + int(c["len"]))
+		var bw: float = host.size.x - 20.0
+		for c in clips:
+			var x0 := 10.0 + bw * float(int(c["tick"])) / float(max_tick)
+			var x1 := 10.0 + bw * float(int(c["tick"]) + int(c["len"])) / float(max_tick)
+			var act: bool = f >= int(c["tick"]) and f < int(c["tick"]) + int(c["len"])
+			var rect := Rect2(Vector2(x0, band_y), Vector2(maxf(x1 - x0, 3.0), 16.0))
+			draw_rect(rect, Color(host.C_CLIP.r, host.C_CLIP.g, host.C_CLIP.b, 0.65 if act else 0.25))
+			if act:
+				draw_rect(rect, host.C_CLIP, false, 1.5)
+			if fnt != null:
+				draw_string(fnt, rect.position + Vector2(3, 12), str(c["name"]),
+					HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 4, 10, host.C_TEXT if act else host.C_TEXT_DIM)
+		## 播放头（横带竖线）
+		var hx := 10.0 + bw * float(f) / float(max_tick)
+		draw_line(Vector2(hx, band_y - 2), Vector2(hx, band_y + 18), host.C_ACCENT, 1.5)
+		## 激活信息大字
+		var act2: Dictionary = host._active()
+		var chname := ""
+		for ch3 in host.rows:
+			if str(ch3.get("id", "")) == str(act2.get("ch", "")):
+				chname = "%s（%s）" % [str(ch3.get("name", "")), str(ch3.get("id", ""))]
 		if fnt != null:
-			draw_string(fnt, p + Vector2(-20, -13), str(fc["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.92, 0.96, 1.0, 0.95))
-	## ⑤片段条（场地下沿横带=时间向）——保留既有
-	var clips := _clips()
-	var band_y := org.y + 400.0 * px + 4.0
-	if band_y + 26.0 > size.y:
-		band_y = size.y - 26.0
-	var max_tick := 10
-	for c in clips:
-		max_tick = maxi(max_tick, int(c["tick"]) + int(c["len"]))
-	var bw := size.x - 20.0
-	for c in clips:
-		var x0 := 10.0 + bw * float(int(c["tick"])) / float(max_tick)
-		var x1 := 10.0 + bw * float(int(c["tick"]) + int(c["len"])) / float(max_tick)
-		var act: bool = playhead >= int(c["tick"]) and playhead < int(c["tick"]) + int(c["len"])
-		var rect := Rect2(Vector2(x0, band_y), Vector2(maxf(x1 - x0, 3.0), 16.0))
-		draw_rect(rect, Color(C_CLIP.r, C_CLIP.g, C_CLIP.b, 0.65 if act else 0.25))
-		if act:
-			draw_rect(rect, C_CLIP, false, 1.5)
-		draw_string(ThemeDB.fallback_font, rect.position + Vector2(3, 12), str(c["name"]),
-			HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 4, 10, C_TEXT if act else C_TEXT_DIM)
-	## 播放头（横带竖线+当前 tick）
-	var hx := 10.0 + bw * float(playhead) / float(max_tick)
-	draw_line(Vector2(hx, band_y - 2), Vector2(hx, band_y + 18), C_ACCENT, 1.5)
-	## 激活信息大字（章节/片段/tick）
-	var act2: Dictionary = _active()
-	var chname := ""
-	for ch3 in rows:
-		if str(ch3.get("id", "")) == str(act2.get("ch", "")):
-			chname = "%s（%s）" % [str(ch3.get("name", "")), str(ch3.get("id", ""))]
-	var head := "tick %d　%s" % [playhead, ("▶ %s｜%s" % [str(act2.get("name", "")), chname]) if not act2.is_empty() else "（间隔——无激活片段）"]
-	draw_string(ThemeDB.fallback_font, Vector2(10, 18), head, HORIZONTAL_ALIGNMENT_LEFT, size.x - 16, 13,
-		C_TEXT if not act2.is_empty() else C_TEXT_DIM)
-	## 空态提示只在该章**完全无内容**时出现（【m194 作者复现路径直修】此前 clips 空
-	## 就显示"章节链暂无片段"——但角色/运动/chara_clips 照样能预览，误导"啥都没有"）
-	var ch_empty := true
-	var src_ch: Dictionary = (rows[edit_row] if edit_row >= 0 and edit_row < rows.size() else _chapter_at(playhead))
-	if not src_ch.is_empty():
-		ch_empty = str(src_ch.get("chars", "")).strip_edges() == "" \
-			and str(src_ch.get("entrance_clips", "")).strip_edges() == "" \
-			and str(src_ch.get("chara_clips", "")).strip_edges() == "" \
-			and str(src_ch.get("moves", "")).strip_edges() == ""
-	if clips.is_empty() and _frame_chars.is_empty() and ch_empty:
-		draw_string(ThemeDB.fallback_font, Vector2(10, size.y / 2.0),
-			"本章暂无内容——在下方时间轴拖入角色/片段（素材库双击片段亦可）", HORIZONTAL_ALIGNMENT_LEFT, size.x - 16, 11, C_TEXT_DIM)
+			var head := "tick %d　%s" % [f, ("▶ %s｜%s" % [str(act2.get("name", "")), chname]) if not act2.is_empty() else "（间隔——无激活片段）"]
+			draw_string(fnt, Vector2(10, 18), head, HORIZONTAL_ALIGNMENT_LEFT, host.size.x - 16, 13,
+				host.C_TEXT if not act2.is_empty() else host.C_TEXT_DIM)
+		## 空态提示（整章全空才出现——【m194】有角色不再误导"暂无片段"）
+		var ch_empty := true
+		var src_ch: Dictionary = (host.rows[host.edit_row] if host.edit_row >= 0 and host.edit_row < host.rows.size() else host._chapter_at(f))
+		if not src_ch.is_empty():
+			ch_empty = str(src_ch.get("chars", "")).strip_edges() == "" \
+				and str(src_ch.get("entrance_clips", "")).strip_edges() == "" \
+				and str(src_ch.get("chara_clips", "")).strip_edges() == "" \
+				and str(src_ch.get("moves", "")).strip_edges() == ""
+		if clips.is_empty() and (host._frame_chars as Array).is_empty() and ch_empty and fnt != null:
+			draw_string(fnt, Vector2(10, host.size.y / 2.0),
+				"本章暂无内容——在下方时间轴拖入角色/片段（素材库双击片段亦可）", HORIZONTAL_ALIGNMENT_LEFT, host.size.x - 16, 11, host.C_TEXT_DIM)

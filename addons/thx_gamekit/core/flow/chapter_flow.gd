@@ -556,10 +556,30 @@ func moves_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
 	var enter_pos := {}
 	for ce2 in ChapterData.parse_char_entries(str(mem.get("chars", ""))):
 		enter_pos[str(ce2["base"])] = ce2["pos"] ## 【m174】编排按实体名（base）——实例标不进编排键
+	## 【m195 作者令：运动不越过角色片段左右侧】有搭载片段的角色——运动只在
+	## 首片段 tick~末片段 tick+len 内生效（len<=0=片段自然长×TICK_FRAMES）
+	var clip_span := {}
+	for cc2 in ChapterData.parse_chara_clips(str(mem.get("chara_clips", ""))):
+		var cbase: String = str(ChapterData.split_chara_tag(str(cc2["chara"]))["base"])
+		var ct: int = int(cc2["tick"])
+		var cl: int = int(cc2.get("len", -1))
+		if cl <= 0:
+			var rcd: ClipData = THXKit.resolve_clip(str(cc2["clip"]))
+			cl = (rcd.effective_length() * ChapterData.TICK_FRAMES) if rcd != null else 600
+		if not clip_span.has(cbase):
+			clip_span[cbase] = {"first": ct, "last": ct + maxi(cl, 1)}
+		else:
+			var sp0: Dictionary = clip_span[cbase]
+			sp0["first"] = mini(int(sp0["first"]), ct)
+			sp0["last"] = maxi(int(sp0["last"]), ct + maxi(cl, 1))
 	## phy 函数形态（激活段=最新 tick<=lt 的条目；逐帧积分——优先于贝塞尔）
 	for nm2 in phys:
 		if not _ch_base_entered_any(ch_id, str(nm2)):
 			continue ## 【m174】base 级门（编排=实体名）
+		if clip_span.has(str(nm2)):
+			var sp2: Dictionary = clip_span[str(nm2)]
+			if lt < int(sp2["first"]) or lt >= int(sp2["last"]):
+				continue ## 【m195 作者令】运动不越过角色片段左右侧（首片段前/末片段后冻结）
 		var plist: Array = phys[nm2]
 		plist.sort_custom(func(a, b): return int(a["tick"]) < int(b["tick"]))
 		var active = null
@@ -590,6 +610,10 @@ func moves_tick(mem: Dictionary, lt: int, ch_id: String) -> void:
 	for nm in kfs:
 		if not _ch_base_entered_any(ch_id, str(nm)):
 			continue ## 未出场不编排（【m174】base 级门）
+		if clip_span.has(str(nm)):
+			var spk: Dictionary = clip_span[str(nm)]
+			if lt < int(spk["first"]) or lt >= int(spk["last"]):
+				continue ## 【m195 作者令】运动不越过角色片段左右侧
 		if phys.has(nm):
 			continue ## phy 段激活的字符由积分驱动（优先于贝塞尔）
 		var list: Array = kfs[nm]
