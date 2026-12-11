@@ -135,7 +135,9 @@ func _phy_exprs(key: String) -> Array:
 	return _phy_memo[key]
 
 ## 角色帧位置：moves 编排积分到 f（kfs 二次贝塞尔纯求值 / phy 步进积分）
-func _motion_pos(moves_cell: String, base: String, f: int, enter_pos: Vector2) -> Variant:
+## active_from=运动有效起始帧（【m194 作者令】不越过出场时刻——phy 累积从 max(段tick,入场) 起·
+## 与内核流式语义一致：入场前 skip 不积分=出场起步进）
+func _motion_pos(moves_cell: String, base: String, f: int, enter_pos: Vector2, active_from: int = -1) -> Variant:
 	var kfs: Array = []
 	var phys: Array = []
 	for mv in ChapterData.parse_moves(moves_cell):
@@ -157,6 +159,8 @@ func _motion_pos(moves_cell: String, base: String, f: int, enter_pos: Vector2) -
 		if active.is_empty():
 			return enter_pos
 		var t0: int = int(active["tick"])
+		if active_from > t0:
+			t0 = active_from ## 入场前段时不计（运动自入场起积——内核同语义）
 		var exs: Array = _phy_exprs(str(active["phy"]))
 		var ex_x = exs[0] ## DanmakuExpr=RefCounted 非Expression（类型标注会炸——免标注）
 		var ex_y = exs[1]
@@ -284,13 +288,19 @@ func _rebuild_frame(f: int) -> void:
 			bg_nm = str(bg["name"])
 	if bg_nm != "":
 		_frame_bg = _bg_tex(bg_nm)
-	## ②角色：出入场门（enter<=f<(exit or ∞)）+moves 积分
+	## ②角色：出入场门（enter<=f<离场）+moves 积分——【m194 作者令】运动不越过
+	## 角色在场区间（出场前/离场后不读取运动——timeout 强制离场同内核 D-05 计入）
 	var moves_cell := str(ch.get("moves", ""))
 	for ce in ChapterData.parse_char_entries(str(ch.get("chars", ""))):
 		var nm := str(ce["name"])
-		if int(ce["enter"]) <= f and (int(ce["exit"]) < 0 or f < int(ce["exit"])):
+		var out_f := int(ce["exit"])
+		var tout := int(ce.get("timeout", -1))
+		if tout > 0:
+			var tf := int(ce["enter"]) + tout
+			out_f = (mini(out_f, tf) if out_f >= 0 else tf)
+		if int(ce["enter"]) <= f and (out_f < 0 or f < out_f):
 			var ep: Vector2 = ce["pos"]
-			var pv: Variant = _motion_pos(moves_cell, nm, f, ep)
+			var pv: Variant = _motion_pos(moves_cell, nm, f, ep, int(ce["enter"]))
 			_frame_chars.append({"name": nm, "pos": (pv if pv != null else ep), "row": _chara_row(str(ce.get("base", nm)))})
 	## ③弹幕：entrance+chara 片段调度→快照查表（tick<=f 且 f<tick+expire——全过期裁剪）
 	var chara_pos := {}
@@ -441,6 +451,15 @@ func _draw() -> void:
 	var head := "tick %d　%s" % [playhead, ("▶ %s｜%s" % [str(act2.get("name", "")), chname]) if not act2.is_empty() else "（间隔——无激活片段）"]
 	draw_string(ThemeDB.fallback_font, Vector2(10, 18), head, HORIZONTAL_ALIGNMENT_LEFT, size.x - 16, 13,
 		C_TEXT if not act2.is_empty() else C_TEXT_DIM)
-	if clips.is_empty():
+	## 空态提示只在该章**完全无内容**时出现（【m194 作者复现路径直修】此前 clips 空
+	## 就显示"章节链暂无片段"——但角色/运动/chara_clips 照样能预览，误导"啥都没有"）
+	var ch_empty := true
+	var src_ch: Dictionary = (rows[edit_row] if edit_row >= 0 and edit_row < rows.size() else _chapter_at(playhead))
+	if not src_ch.is_empty():
+		ch_empty = str(src_ch.get("chars", "")).strip_edges() == "" \
+			and str(src_ch.get("entrance_clips", "")).strip_edges() == "" \
+			and str(src_ch.get("chara_clips", "")).strip_edges() == "" \
+			and str(src_ch.get("moves", "")).strip_edges() == ""
+	if clips.is_empty() and _frame_chars.is_empty() and ch_empty:
 		draw_string(ThemeDB.fallback_font, Vector2(10, size.y / 2.0),
-			"章节链暂无片段——底坞时间轴「＋新建章节」/素材库双击片段后在此演练", HORIZONTAL_ALIGNMENT_LEFT, size.x - 16, 11, C_TEXT_DIM)
+			"本章暂无内容——在下方时间轴拖入角色/片段（素材库双击片段亦可）", HORIZONTAL_ALIGNMENT_LEFT, size.x - 16, 11, C_TEXT_DIM)

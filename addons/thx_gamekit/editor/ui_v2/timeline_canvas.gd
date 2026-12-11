@@ -97,6 +97,24 @@ var _row_order: Array = [] ## 【m174 作者令】角色实例行视图序（拖
 ## —— 【m177 作者令·共用剪辑模式（B5 一期：不新开页——关卡级/章节级同一视图原位切换）】——
 var edit_mode := false ## 章节剪辑模式（只显示 edit_ri 一章·满幅）
 var edit_ri := -1
+
+## 【m194 作者流程定稿】节点图左双击=进入章节剪辑（外部入口 API——满幅单章+信号）
+func set_edit_mode(ri: int) -> void:
+	edit_ri = clampi(ri, 0, maxi(rows.size() - 1, 0))
+	edit_mode = true
+	_relayout()
+	queue_redraw()
+	edit_mode_changed.emit(true, edit_ri)
+
+## 【m194】退出章节剪辑（返回按钮/双击 Esc——信号→宿主回关卡态）
+func exit_edit_mode() -> void:
+	if not edit_mode:
+		return
+	edit_mode = false
+	edit_ri = -1
+	_relayout()
+	queue_redraw()
+	edit_mode_changed.emit(false, -1)
 signal edit_mode_changed(editing: bool, ri: int)
 var _ch_bars: Array = [] ## [{ri, seg_i, name, enter, exit, rect}]（角色出场块）
 var _cc_rects: Array = [] ## [{ri, chara, clip, tick, len, rect}]（角色片段块）

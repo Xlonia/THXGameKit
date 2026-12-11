@@ -405,6 +405,20 @@ func _input(event: InputEvent) -> void:
 			elif _ws_current == "chara" and _motion_panel != null:
 				get_viewport().set_input_as_handled()
 				_motion_panel._pv_stop_rewind()
+	## 【m194 作者流程定稿】双击 Esc=退出章节剪辑/预览返回关卡剪辑（输入态豁免）
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		var fo3: Control = get_viewport().gui_get_focus_owner()
+		if fo3 == null or not (fo3 is LineEdit or fo3 is TextEdit):
+			var now3 := Time.get_ticks_msec()
+			if now3 - _esc_last < 400:
+				_esc_last = 0
+				if _clip_mode != "chain" and (_ws_current == "clip"):
+					get_viewport().set_input_as_handled()
+					_clip_exit_to_chain()
+			else:
+				_esc_last = now3
+
+var _esc_last := 0 ## 【m194】双 Esc 节拍
 
 ## 【m188】剪辑页停止/从头（Enter 与 ⏹ 同款语义）
 func _tl_stop_rewind() -> void:
@@ -806,10 +820,51 @@ var _trig_scope := 0 ## 【m166 A4】触发器作用域 0=局部章节(local_tri
 
 ## —— 中央：剪辑预览骨架（章节演练画面位——播放接线随二段）——
 func _build_clipview_page() -> Control:
+	## 【m194 作者流程定稿】两态结构：
+	## · 关卡态（chain）=中央章节节点图（单击选中/左双击进章/右双击直接预览）+顶部总体预览
+	## · 章节/预览态（edit/preview）=中央预览本体（大块）+⏴ 返回（双击 Esc 同效）
 	var cc := CenterContainer.new()
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
 	cc.add_child(v)
+	## 顶部操作行
+	var toprow := HBoxContainer.new()
+	toprow.alignment = BoxContainer.ALIGNMENT_CENTER
+	toprow.add_theme_constant_override("separation", 6)
+	v.add_child(toprow)
+	var opb := Button.new()
+	opb.text = "▶ 总体预览（从头开始）"
+	opb.focus_mode = Control.FOCUS_NONE
+	opb.tooltip_text = "全链预览：从第一章起点逐帧播放（章间流转按 transition/goto/skip——预览=帧状态重建）"
+	opb.pressed.connect(_clip_overall_preview)
+	toprow.add_child(opb)
+	_cp_back_btn = Button.new()
+	_cp_back_btn.text = "⏴ 返回关卡剪辑"
+	_cp_back_btn.focus_mode = Control.FOCUS_NONE
+	_cp_back_btn.visible = false
+	_cp_back_btn.pressed.connect(_clip_exit_to_chain)
+	toprow.add_child(_cp_back_btn)
+	## 关卡态：章节节点图
+	var cc_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/chain_canvas.gd")
+	_chain_cv = cc_cls.new()
+	_chain_cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chain_cv.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_chain_cv.custom_minimum_size = Vector2(620, 240)
+	_chain_cv.set_rows(_ch_rows)
+	if not _chain_cv.chapter_picked.is_connected(_chain_on_pick):
+		_chain_cv.chapter_picked.connect(_chain_on_pick)
+	if not _chain_cv.chapter_edit_req.is_connected(_clip_on_edit_req):
+		_chain_cv.chapter_edit_req.connect(_clip_on_edit_req)
+	if not _chain_cv.chapter_preview_req.is_connected(_clip_on_preview_req):
+		_chain_cv.chapter_preview_req.connect(_clip_on_preview_req)
+	v.add_child(_chain_cv)
+	var hint: Label = _shell_cls_v2.make_label("关卡剪辑：单击=选中章节｜左键双击=进入章节剪辑（中央=该章预览·时间轴编辑）｜右键双击=直接预览该章", true, 10)
+	v.add_child(hint)
+	## 章节/预览态：预览本体
+	_cp_box = VBoxContainer.new()
+	_cp_box.add_theme_constant_override("separation", 6)
+	_cp_box.visible = false
+	v.add_child(_cp_box)
 	var canvas := PanelContainer.new()
 	canvas.custom_minimum_size = Vector2(420, 380)
 	var csb := StyleBoxFlat.new()
@@ -819,10 +874,10 @@ func _build_clipview_page() -> Control:
 	csb.set_corner_radius_all(4)
 	canvas.add_theme_stylebox_override("panel", csb)
 	canvas.add_child(_build_preview_canvas())
-	v.add_child(canvas)
+	_cp_box.add_child(canvas)
 	var zoom := HBoxContainer.new()
 	zoom.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_child(zoom)
+	_cp_box.add_child(zoom)
 	for z in [["－", 0.7], ["100%", 0.0], ["＋", 1.4]]:
 		var zb := Button.new()
 		zb.text = z[0]
@@ -839,7 +894,7 @@ func _build_clipview_page() -> Control:
 	zoom.add_child(fitb)
 	var play := HBoxContainer.new()
 	play.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_child(play)
+	_cp_box.add_child(play)
 	var back_b := Button.new()
 	back_b.text = "‹"
 	back_b.focus_mode = Control.FOCUS_NONE
@@ -872,9 +927,58 @@ func _build_clipview_page() -> Control:
 	prev_b.focus_mode = Control.FOCUS_NONE
 	prev_b.pressed.connect(_preview_active_clip)
 	play.add_child(prev_b)
-	var note: Label = _shell_cls_v2.make_label("▶=逐帧推进（tick=帧）｜拖播放头竖线定位｜演练画面=播放头帧状态重建（场地背景+角色配置+弹幕快照·A7 锚点查表）｜预演=片段首事件弹幕浮窗", true, 10)
-	v.add_child(note)
+	var note: Label = _shell_cls_v2.make_label("▶=逐帧推进（tick=帧）｜拖播放头竖线定位｜预览=播放头帧状态重建（场地背景+角色配置+弹幕快照·A7 锚点查表）｜双击 Esc=返回关卡剪辑", true, 10)
+	_cp_box.add_child(note)
+	## 【m194】构建完成按当前模式应用（先进章/右双预览后再进 clipview 页的时序）
+	_chain_cv.visible = (_clip_mode == "chain")
+	_cp_box.visible = (_clip_mode != "chain")
+	_cp_back_btn.visible = (_clip_mode != "chain")
 	return cc
+
+## —— 【m194 作者流程定稿】关卡剪辑/章节剪辑两态状态机 ——
+var _clip_mode := "chain" ## chain=关卡节点图｜edit=章节剪辑（中央=该章预览）｜preview=直接预览
+var _clip_preview_ri := -1 ## preview 态锁定章（右双进入；总体预览=-1 全链自动）
+var _cp_box: VBoxContainer = null
+var _cp_back_btn: Button = null
+
+func _clip_set_mode(mode: String, pri: int = -1) -> void:
+	_clip_mode = mode
+	if mode == "preview":
+		_clip_preview_ri = pri
+	if _chain_cv != null:
+		_chain_cv.visible = (mode == "chain")
+	if _cp_box != null:
+		_cp_box.visible = (mode != "chain")
+	if _cp_back_btn != null:
+		_cp_back_btn.visible = (mode != "chain")
+	_cp_refresh()
+
+## 总体预览=从头开始（全链自动选章——章间流转语义）
+func _clip_overall_preview() -> void:
+	_clip_set_mode("preview", -1)
+	if _tl_canvas != null:
+		_tl_canvas.set_anchor_frame(0)
+		_tl_canvas.set_playhead(0)
+	_tl_playing = false
+	_tl_toggle_play() ## 从锚点 0 开播（播放头联动预览帧重建）
+
+## 返回关卡剪辑（章节剪辑态=退时间轴 edit_mode；预览态=直接回）
+func _clip_exit_to_chain() -> void:
+	if _tl_canvas != null and bool(_tl_canvas.edit_mode) and _tl_canvas.has_method("exit_edit_mode"):
+		_tl_canvas.exit_edit_mode() ## edit_mode_changed→_tl_on_edit_mode_changed→回 chain 态
+	else:
+		_clip_set_mode("chain")
+	_set_status("已返回关卡剪辑")
+
+func _clip_on_edit_req(ri: int) -> void:
+	## 【m194】节点图左双击=进入该章节的章节剪辑（时间轴单章满幅+中央预览锁定该章）
+	if _tl_canvas != null and _tl_canvas.has_method("set_edit_mode"):
+		_tl_canvas.set_edit_mode(ri)
+
+func _clip_on_preview_req(ri: int) -> void:
+	## 【m194】节点图右双击=直接预览该章（不进入剪辑——底坞时间轴保持关卡态）
+	_clip_set_mode("preview", ri)
+	_set_status("预览章节 %s（右双直接预览——未进入剪辑）" % (str(_ch_rows[ri].get("id", "")) if ri >= 0 and ri < _ch_rows.size() else "?"))
 
 func _tl_zoom_by(k: float) -> void:
 	_tl_set_zoom(_tl_zoom * k)
@@ -947,10 +1051,16 @@ func _process(delta: float) -> void:
 
 func _cp_refresh() -> void:
 	if _cp_canvas != null and _tl_canvas != null:
-		## 【m193 作者实测根修】编辑章锁定——时间轴双击进章=章节剪辑模式（只显本章·
-		## 播放头=章内帧），画布同步锁定该章（此前 _chapter_at 全链自动选章=选错对象→
-		## 作者拖进编辑章的角色/运动/片段全不在重建里→圈静止/无轨迹/无弹幕）
-		var eri: int = (int(_tl_canvas.edit_ri) if bool(_tl_canvas.edit_mode) else -1)
+		## 【m194 作者流程定稿】预览锁定三态：edit=编辑章（时间轴章节剪辑模式）/
+		## preview=_clip_preview_ri（右双直接预览·总体预览=-1 全链）/chain=画布隐藏
+		var eri: int = -1
+		match _clip_mode:
+			"edit":
+				eri = int(_tl_canvas.edit_ri) if bool(_tl_canvas.edit_mode) else -1
+			"preview":
+				eri = _clip_preview_ri
+			_:
+				eri = -1
 		_cp_canvas.set_state(_ch_rows, _tl_canvas.playhead_frame, _clip_lengths_map(), eri)
 
 func _build_preview_canvas() -> Control:
@@ -1238,11 +1348,12 @@ func _tl_on_anim_selected(ri: int, idx: int, tick: int) -> void:
 	_set_status("已选动画关键帧：%s（tick %d）——拖动改 tick；动画编辑=右坞随后续批" % [items[idx].strip_edges(), tick])
 
 func _tl_on_edit_mode_changed(on: bool, ri: int) -> void:
-	## 【m193 作者实测根修】进出章节剪辑模式→剪辑预览画布锁定跟随该章并立即重刷
-	## （此前信号无人消费——画布恒全链自动选章=编辑章数据不进重建）
+	## 【m194 作者流程定稿】进出章节剪辑=中央两态切换（节点图⇄预览本体）
+	## +【m193】预览画布锁定跟随该章
+	_clip_set_mode("edit" if on else "chain")
 	_cp_refresh()
 	if on:
-		_set_status("章节剪辑模式——剪辑预览已锁定本章（播放头=章内帧）")
+		_set_status("章节剪辑模式——中央=本章预览（播放头=章内帧）｜⏴ 返回按钮或双击 Esc=退出到关卡剪辑")
 
 func _tl_on_music_dur(ri: int, dur: int) -> void:
 	## 【m152 #6 追加】音乐条目结尾拖动=调整播放时长（章节属性 music_dur——表尾列）

@@ -21,11 +21,14 @@ const BLOCK_H := 92.0
 const GAP := 54.0
 
 signal chapter_picked(ri: int)
+signal chapter_edit_req(ri: int) ## 【m194 作者流程定稿】左键双击章块=进入该章节的章节剪辑
+signal chapter_preview_req(ri: int) ## 【m194】右键双击章块=直接预览该章（不进入剪辑）
 
 var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
 var sel_idx := -1
 var _px := 1.0
 var _origin := Vector2.ZERO
+var _last_dbl_ms := 0 ## 【m194】双击节拍（Godot double_click 对左右键分别发——右双此处手工节拍）
 
 func set_rows(r: Array) -> void:
 	rows = r
@@ -132,3 +135,19 @@ func _gui_input(event: InputEvent) -> void:
 			select(hi)
 			if hi >= 0:
 				chapter_picked.emit(hi)
+				## 【m194 作者流程定稿】左键双击章块=进入该章节的章节剪辑
+				if mb.double_click:
+					chapter_edit_req.emit(hi)
+	elif event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
+		var mb2 := event as InputEventMouseButton
+		if mb2.pressed:
+			var hi2 := _hit(mb2.position)
+			if hi2 >= 0:
+				## 【m194】右键双击=直接预览该章（不进入剪辑）——手工双击节拍（0.45s 内两次）
+				var now := Time.get_ticks_msec()
+				if now - _last_dbl_ms < 450:
+					_last_dbl_ms = 0
+					select(hi2)
+					chapter_preview_req.emit(hi2)
+				else:
+					_last_dbl_ms = now
