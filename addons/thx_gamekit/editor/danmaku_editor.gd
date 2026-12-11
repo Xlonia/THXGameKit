@@ -1049,7 +1049,11 @@ func _process(delta: float) -> void:
 		_tl_canvas.set_playhead(nf)
 		_tl_canvas.playhead_moved.emit(nf)
 
-func _cp_refresh() -> void:
+func _cp_refresh(_f: int = -1) -> void:
+	## 【m196 预览终极根因】playhead_moved(frame) 信号派发时调无参 _cp_refresh=
+	## **参数不匹配→Godot 4 报 ERROR 且不调用**——播放头拖动/推进的帧重建自 m149
+	## 连接以来从未执行过（作者"根本没法预览"最终根因；切子页时直调 _cp_refresh()
+	## 无参合法=那次有效——故"切走再回来圈才出现"）。默认参兼容信号 1 参与直调。
 	if _cp_canvas != null and _tl_canvas != null:
 		## 【m194 作者流程定稿】预览锁定三态：edit=编辑章（时间轴章节剪辑模式）/
 		## preview=_clip_preview_ri（右双直接预览·总体预览=-1 全链）/chain=画布隐藏
