@@ -849,7 +849,7 @@ func _build_clipview_page() -> Control:
 	_chain_cv = cc_cls.new()
 	_chain_cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_chain_cv.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_chain_cv.custom_minimum_size = Vector2(620, 240)
+	_chain_cv.custom_minimum_size = Vector2(520, 200) ## 【m197】小窗防溢出
 	_chain_cv.set_rows(_ch_rows)
 	if not _chain_cv.chapter_picked.is_connected(_chain_on_pick):
 		_chain_cv.chapter_picked.connect(_chain_on_pick)
@@ -866,7 +866,7 @@ func _build_clipview_page() -> Control:
 	_cp_box.visible = false
 	v.add_child(_cp_box)
 	var canvas := PanelContainer.new()
-	canvas.custom_minimum_size = Vector2(420, 380)
+	canvas.custom_minimum_size = Vector2(300, 240) ## 【m197】小窗防溢出
 	var csb := StyleBoxFlat.new()
 	csb.bg_color = _shell_cls_v2.C_CANVAS
 	csb.border_color = _shell_cls_v2.C_BORDER

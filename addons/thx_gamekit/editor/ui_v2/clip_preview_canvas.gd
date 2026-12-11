@@ -63,8 +63,9 @@ func set_state(r: Array, ph: int, lens: Dictionary, edit_ri: int = -1) -> void:
 	_rebuild_frame(ph)
 	queue_redraw()
 
-## —— 全部片段条（跨章节摊平）：[{name, tick, len, ch}]；【m193】锁定编辑章=只取本章
-## （编辑模式播放头=章内帧——全链带会错亮异章片段）
+## —— 全部片段条（跨章节摊平）：[{name, tick_f, len_f, ch}]；【m193】锁定编辑章=只取本章
+## （编辑模式播放头=章内帧——全链带会错亮异章片段）；【m197 单位对账】横带统一**帧**
+## （此前块=tick 播放头=帧——6 倍错位；入场裁剪 len（帧）同步反映）
 func _clips() -> Array:
 	var out: Array = []
 	for ci in rows.size():
@@ -75,18 +76,24 @@ func _clips() -> Array:
 			var at := seg.find("@")
 			var nm := seg.substr(0, at) if at >= 0 else seg
 			var tk := seg.substr(at + 1).to_int() if at >= 0 else 0
-			var ln: int = int(lengths.get(nm, 100))
-			out.append({"name": nm, "tick": tk, "len": ln, "ch": str(ch.get("id", ""))})
+			var ln := -1
+			if at >= 0:
+				var tp := seg.substr(at + 1).strip_edges().split(":")
+				if tp.size() >= 2 and tp[1].strip_edges().is_valid_int():
+					ln = maxi(tp[1].strip_edges().to_int(), 1) ## 【m197】入场裁剪 len=帧（同 chapter_preview 口径）
+			var nat: int = int(lengths.get(nm, 100)) * ChapterData.TICK_FRAMES
+			var ln_f: int = (ln * ChapterData.TICK_FRAMES if ln > 0 else nat)
+			out.append({"name": nm, "tick_f": tk * ChapterData.TICK_FRAMES, "len_f": ln_f, "ch": str(ch.get("id", ""))})
 	return out
 
 func _active() -> Dictionary:
 	for c in _clips():
-		if playhead >= int(c["tick"]) and playhead < int(c["tick"]) + int(c["len"]):
+		if playhead >= int(c["tick_f"]) and playhead < int(c["tick_f"]) + int(c["len_f"]):
 			return c
 	return {}
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(420, 380)
+	custom_minimum_size = Vector2(300, 240) ## 【m197】降下限（小窗不溢出底坞——EXPAND 自适应吃满中央区）
 	clip_contents = true
 	## 【m195 预览显示专项】分层装配（渲染序=树序：背景→弹幕→前景）
 	_bg_sprite = Sprite2D.new()
@@ -122,7 +129,8 @@ func _sync_layout() -> void:
 ## =============================================================
 ## 帧状态重建（A7 锚点语义）
 ## =============================================================
-## 帧覆盖章：激活片段所属章；无激活=已开始（tick<=f）最近章；全无=首章
+## 帧覆盖章：激活片段所属章；无激活=已开始（片段帧区间含 f）最近章；全无=首章
+## 【m197 单位对账】tick→帧（×TICK_FRAMES）——此前 tick 直接当帧比=6 倍错位
 func _chapter_at(f: int) -> Dictionary:
 	var best: Dictionary = {}
 	var best_tk := -1
@@ -133,9 +141,9 @@ func _chapter_at(f: int) -> Dictionary:
 		var started := false
 		for seg in str(ch.get("entrance_clips", "")).split(";", false):
 			var at := seg.find("@")
-			var tk := (seg.substr(at + 1).to_int() if at >= 0 else 0)
+			var tk := (seg.substr(at + 1).to_int() if at >= 0 else 0) * ChapterData.TICK_FRAMES
 			var nm := seg.substr(0, at) if at >= 0 else seg
-			if tk <= f and f < tk + int(lengths.get(nm, 100)):
+			if tk <= f and f < tk + int(lengths.get(nm, 100)) * ChapterData.TICK_FRAMES:
 				started = true
 				break
 		if started:
@@ -148,7 +156,7 @@ func _chapter_at(f: int) -> Dictionary:
 		for ch in rows:
 			for seg in str(ch.get("entrance_clips", "")).split(";", false):
 				var at2 := seg.find("@")
-				var tk2 := (seg.substr(at2 + 1).to_int() if at2 >= 0 else 0)
+				var tk2 := (seg.substr(at2 + 1).to_int() if at2 >= 0 else 0) * ChapterData.TICK_FRAMES
 				if tk2 <= f and rows.find(ch) >= best_tk:
 					best_tk = rows.find(ch)
 					best = ch
@@ -360,17 +368,34 @@ func _rebuild_frame(f: int) -> void:
 			var pv: Variant = _motion_pos(moves_cell, nm, f, ep, int(ce["enter"]))
 			_frame_chars.append({"name": nm, "pos": (pv if pv != null else ep), "row": _chara_row(base_nm)})
 	## ③弹幕：entrance+chara 片段调度→快照查表（tick<=f 且 f<tick+expire——全过期裁剪）
+	## 【m197 作者令"弹幕凭空在错误位置"根修】origin=**发射帧冻结**语义（与宿主/
+	## chapter_preview 实例化一致）——快照=相对发射点坐标序列，发射点=**发射帧那刻
+	## 的角色位**（回溯求值），不随当前帧角色移动而变（此前用当帧位=弹幕群整体随
+	## 角色平移="卡壳/错误位置"实感）
 	var chara_pos := {}
 	for fc in _frame_chars:
 		chara_pos[str(fc["name"])] = fc["pos"]
-	var origin := C_DEFAULT_ORIGIN
-	for fc2 in _frame_chars:
-		origin = fc2["pos"]
-		break
+	## 发射帧位表：base → 该角色在帧 t 的位置（回溯求值——moves 确定性积分）
+	var chara_pos_at := {}
+	for ce3 in ChapterData.parse_char_entries(str(ch.get("chars", ""))):
+		var nm3 := str(ce3["name"])
+		chara_pos_at[nm3] = func(t: int) -> Vector2:
+			var pv3: Variant = _motion_pos(moves_cell, nm3, t, ce3["pos"], int(ce3["enter"]))
+			return (pv3 if pv3 != null else ce3["pos"])
 	for en in ChapterData.parse_entrance(str(ch.get("entrance_clips", ""))):
-		_collect_snap_bullets(str(en["name"]), int(en["tick"]), f, origin, int(en.get("len", -1)))
+		## entrance（章级调度）origin=发射帧首位在场角色位（回溯）·无=默认
+		var eo: Vector2 = C_DEFAULT_ORIGIN
+		for ce4 in ChapterData.parse_char_entries(str(ch.get("chars", ""))):
+			var t4: int = int(en["tick"])
+			if int(ce4["enter"]) <= t4 and (int(ce4["exit"]) < 0 or t4 < int(ce4["exit"])):
+				eo = chara_pos_at[str(ce4["name"])].call(t4)
+				break
+		_collect_snap_bullets(str(en["name"]), int(en["tick"]), f, eo, int(en.get("len", -1)))
 	for cc in ChapterData.parse_chara_clips(str(ch.get("chara_clips", ""))):
-		var co: Vector2 = chara_pos.get(str(cc["chara"]), origin)
+		## chara_clips origin=**发射帧（tick）该角色位**（冻结——不再用当帧位）
+		var co: Vector2 = C_DEFAULT_ORIGIN
+		if chara_pos_at.has(str(cc["chara"])):
+			co = chara_pos_at[str(cc["chara"])].call(int(cc["tick"]))
 		_collect_snap_bullets(str(cc["clip"]), int(cc["tick"]), f, co, int(cc.get("len", -1)))
 	## 【m195 预览显示专项】分层消费：背景 sprite+弹幕 MultiMesh 舞台+前景重绘
 	## （stage 本地逻辑坐标=400×400·position=org/scale=px 由 _sync_layout——
@@ -455,7 +480,8 @@ class _PreviewOverlay extends Node2D:
 			draw_circle(ap_p, 6.0 * px, Color(0.25, 0.55, 0.3, 0.7))
 			draw_arc(ap_p, 9.0 * px, 0.0, TAU, 24, Color(0.4, 0.85, 0.5, 0.8), 1.6)
 			draw_string(fnt, ap_p + Vector2(-24, -13), "自机:" + ap_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.8, 1.0, 0.85, 0.9))
-		## 角色配置：在场角色剪影+受击判定圈（m182 数据）
+		## 角色配置：在场角色——【m197 作者令】**角色贴图显示**（CharaTex 同 firemap
+		## 绘制——贴图居中+判定圈叠加；无贴图回落剪影圈）
 		for fc0 in (host._frame_chars as Array):
 			var fc: Dictionary = fc0
 			var p: Vector2 = org + (fc["pos"] as Vector2) * px
@@ -468,23 +494,31 @@ class _PreviewOverlay extends Node2D:
 			else:
 				draw_circle(p, jr, Color(host.C_CHAR_RING.r, host.C_CHAR_RING.g, host.C_CHAR_RING.b, 0.16))
 				draw_arc(p, jr, 0.0, TAU, 24, host.C_CHAR_RING, 1.2)
-			draw_circle(p, 7.0 * px, Color(0.18, 0.35, 0.55, 0.75))
-			draw_arc(p, 9.0 * px, 0.0, TAU, 24, host.C_CHAR, 1.8)
+			var ct: Dictionary = CharaTex.get_chara(str(row.get("Name", "")), str(row.get("NameZH", "")))
+			if not ct.is_empty() and ct.get("tex") != null:
+				var tex: Texture2D = ct["tex"]
+				var reg: Rect2 = CharaTex.frame_region(ct, 0)
+				var w: float = float(ct["fw"]) * px
+				var h: float = float(ct["fh"]) * px
+				draw_texture_rect_region(tex, Rect2(p - Vector2(w, h) / 2.0, Vector2(w, h)), reg)
+			else:
+				draw_circle(p, 7.0 * px, Color(0.18, 0.35, 0.55, 0.75))
+				draw_arc(p, 9.0 * px, 0.0, TAU, 24, host.C_CHAR, 1.8)
 			if fnt != null:
 				draw_string(fnt, p + Vector2(-20, -13), str(fc["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.92, 0.96, 1.0, 0.95))
-		## 片段条（场地下沿横带）
+		## 片段条（场地下沿横带——【m197】帧单位统一：块/播放头/激活判定全帧）
 		var clips: Array = host._clips()
 		var band_y := org.y + 400.0 * px + 4.0
 		if band_y + 26.0 > host.size.y:
 			band_y = host.size.y - 26.0
-		var max_tick := 10
+		var max_f := 10
 		for c in clips:
-			max_tick = maxi(max_tick, int(c["tick"]) + int(c["len"]))
+			max_f = maxi(max_f, int(c["tick_f"]) + int(c["len_f"]))
 		var bw: float = host.size.x - 20.0
 		for c in clips:
-			var x0 := 10.0 + bw * float(int(c["tick"])) / float(max_tick)
-			var x1 := 10.0 + bw * float(int(c["tick"]) + int(c["len"])) / float(max_tick)
-			var act: bool = f >= int(c["tick"]) and f < int(c["tick"]) + int(c["len"])
+			var x0 := 10.0 + bw * float(int(c["tick_f"])) / float(max_f)
+			var x1 := 10.0 + bw * float(int(c["tick_f"]) + int(c["len_f"])) / float(max_f)
+			var act: bool = f >= int(c["tick_f"]) and f < int(c["tick_f"]) + int(c["len_f"])
 			var rect := Rect2(Vector2(x0, band_y), Vector2(maxf(x1 - x0, 3.0), 16.0))
 			draw_rect(rect, Color(host.C_CLIP.r, host.C_CLIP.g, host.C_CLIP.b, 0.65 if act else 0.25))
 			if act:
@@ -492,8 +526,8 @@ class _PreviewOverlay extends Node2D:
 			if fnt != null:
 				draw_string(fnt, rect.position + Vector2(3, 12), str(c["name"]),
 					HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 4, 10, host.C_TEXT if act else host.C_TEXT_DIM)
-		## 播放头（横带竖线）
-		var hx := 10.0 + bw * float(f) / float(max_tick)
+		## 播放头（横带竖线——帧）
+		var hx := 10.0 + bw * float(f) / float(max_f)
 		draw_line(Vector2(hx, band_y - 2), Vector2(hx, band_y + 18), host.C_ACCENT, 1.5)
 		## 激活信息大字
 		var act2: Dictionary = host._active()
