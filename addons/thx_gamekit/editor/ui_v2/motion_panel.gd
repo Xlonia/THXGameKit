@@ -417,8 +417,11 @@ func _track_input(event: InputEvent) -> void:
 			on_playhead.call(_pv_t, _pv_pos, _pv_alpha, _pv_playing)
 		if _track != null:
 			_track.queue_redraw()
+		accept_event() ## 【m198】消费事件（return 只退函数不阻冒泡——父容器同发根除）
 		return
 	## 【m187 作者令】Shift+滚轮=播放头滚读 ±10 帧（弹幕时间轴同款·几轮补齐）
+	## 【m198 作者令】滚读时**屏蔽滚轮**——return 不阻事件冒泡（父 ScrollContainer
+	## 横滚同发），必须 accept_event() 才真正独占
 	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and (event as InputEventMouseButton).pressed and Input.is_key_pressed(KEY_SHIFT):
 		_pv_t = maxf(_pv_t + (10.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -10.0), 0.0)
 		_pv_seg_key = ""
@@ -426,6 +429,7 @@ func _track_input(event: InputEvent) -> void:
 			on_playhead.call(_pv_t, _pv_pos, _pv_alpha, _pv_playing)
 		if _track != null:
 			_track.queue_redraw()
+		accept_event()
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton

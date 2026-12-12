@@ -832,18 +832,15 @@ func _build_clipview_page() -> Control:
 	toprow.alignment = BoxContainer.ALIGNMENT_CENTER
 	toprow.add_theme_constant_override("separation", 6)
 	v.add_child(toprow)
+	## 【m198 作者令】总体预览=**关卡态专属**（章节剪辑不放它——预览画布吃满中央）；
+	## 返回按钮撤（底坞时间轴「⏴ 退出本章节的编辑」+双击 Esc 承担）
 	var opb := Button.new()
 	opb.text = "▶ 总体预览（从头开始）"
 	opb.focus_mode = Control.FOCUS_NONE
 	opb.tooltip_text = "全链预览：从第一章起点逐帧播放（章间流转按 transition/goto/skip——预览=帧状态重建）"
 	opb.pressed.connect(_clip_overall_preview)
 	toprow.add_child(opb)
-	_cp_back_btn = Button.new()
-	_cp_back_btn.text = "⏴ 返回关卡剪辑"
-	_cp_back_btn.focus_mode = Control.FOCUS_NONE
-	_cp_back_btn.visible = false
-	_cp_back_btn.pressed.connect(_clip_exit_to_chain)
-	toprow.add_child(_cp_back_btn)
+	_overall_btn = opb
 	## 关卡态：章节节点图
 	var cc_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/chain_canvas.gd")
 	_chain_cv = cc_cls.new()
@@ -858,88 +855,66 @@ func _build_clipview_page() -> Control:
 	if not _chain_cv.chapter_preview_req.is_connected(_clip_on_preview_req):
 		_chain_cv.chapter_preview_req.connect(_clip_on_preview_req)
 	v.add_child(_chain_cv)
-	var hint: Label = _shell_cls_v2.make_label("关卡剪辑：单击=选中章节｜左键双击=进入章节剪辑（中央=该章预览·时间轴编辑）｜右键双击=直接预览该章", true, 10)
+	var hint: Label = _shell_cls_v2.make_label("关卡剪辑：单击=选中章节（底坞=该章时间轴）｜左键双击=进入章节剪辑（中央=该章预览·时间轴编辑）｜右键双击=直接预览该章", true, 10)
 	v.add_child(hint)
-	## 章节/预览态：预览本体
-	_cp_box = VBoxContainer.new()
+	## 章节/预览态：预览本体=ScrollContainer（【m198】1:1 超视口出滚动条·不整体拉伸）
+	## +右侧预览缩放条（＋/－/1:1/适配——**预览画布自己的缩放**·滚轮同效；时间轴
+	## 缩放按钮在底坞）；播放/停止/左右=底坞时间轴工具条；Z 循环/预演撤
+	## （预演=快照自动化已内建·循环=章节 loop/转场参数不归预览）
+	_cp_box = HBoxContainer.new()
 	_cp_box.add_theme_constant_override("separation", 6)
 	_cp_box.visible = false
 	v.add_child(_cp_box)
 	var canvas := PanelContainer.new()
-	canvas.custom_minimum_size = Vector2(300, 240) ## 【m197】小窗防溢出
 	var csb := StyleBoxFlat.new()
 	csb.bg_color = _shell_cls_v2.C_CANVAS
 	csb.border_color = _shell_cls_v2.C_BORDER
 	csb.set_border_width_all(1)
 	csb.set_corner_radius_all(4)
 	canvas.add_theme_stylebox_override("panel", csb)
-	canvas.add_child(_build_preview_canvas())
+	canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var csc := ScrollContainer.new()
+	csc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	csc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	csc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	csc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	csc.add_child(_build_preview_canvas())
+	canvas.add_child(csc)
+	_cp_scroll = csc
+	if not csc.resized.is_connected(_cp_fit_sync):
+		csc.resized.connect(_cp_fit_sync)
 	_cp_box.add_child(canvas)
-	var zoom := HBoxContainer.new()
-	zoom.alignment = BoxContainer.ALIGNMENT_CENTER
-	_cp_box.add_child(zoom)
-	for z in [["－", 0.7], ["100%", 0.0], ["＋", 1.4]]:
-		var zb := Button.new()
-		zb.text = z[0]
-		zb.focus_mode = Control.FOCUS_NONE
-		if z[1] == 0.0:
-			zb.pressed.connect(_tl_set_zoom.bind(_tl_zoom))
-		else:
-			zb.pressed.connect(_tl_zoom_by.bind(z[1]))
-		zoom.add_child(zb)
-	var fitb := Button.new()
-	fitb.text = "适应"
-	fitb.focus_mode = Control.FOCUS_NONE
-	fitb.pressed.connect(_tl_set_zoom.bind(0.35))
-	zoom.add_child(fitb)
-	var play := HBoxContainer.new()
-	play.alignment = BoxContainer.ALIGNMENT_CENTER
-	_cp_box.add_child(play)
-	var back_b := Button.new()
-	back_b.text = "‹"
-	back_b.focus_mode = Control.FOCUS_NONE
-	back_b.pressed.connect(_tl_step.bind(-10))
-	play.add_child(back_b)
-	var play_b := Button.new()
-	play_b.text = "▶"
-	play_b.focus_mode = Control.FOCUS_NONE
-	play_b.pressed.connect(_tl_toggle_play)
-	play.add_child(play_b)
-	_tl_play_btn = play_b
-	var stopb := Button.new()
-	stopb.text = "⏹"
-	stopb.focus_mode = Control.FOCUS_NONE
-	stopb.pressed.connect(_tl_stop) ## 【m154 A2】停止=播放头移除+锚点回开头
-	play.add_child(stopb)
-	var fwd_b := Button.new()
-	fwd_b.text = "›"
-	fwd_b.focus_mode = Control.FOCUS_NONE
-	fwd_b.pressed.connect(_tl_step.bind(10))
-	play.add_child(fwd_b)
-	var zloop := Button.new()
-	zloop.text = "Z 循环"
-	zloop.toggle_mode = true
-	zloop.focus_mode = Control.FOCUS_NONE
-	zloop.pressed.connect(func(): _tl_loop = zloop.button_pressed)
-	play.add_child(zloop)
-	var prev_b := Button.new()
-	prev_b.text = "预演当前片段"
-	prev_b.focus_mode = Control.FOCUS_NONE
-	prev_b.pressed.connect(_preview_active_clip)
-	play.add_child(prev_b)
-	var note: Label = _shell_cls_v2.make_label("▶=逐帧推进（tick=帧）｜拖播放头竖线定位｜预览=播放头帧状态重建（场地背景+角色配置+弹幕快照·A7 锚点查表）｜双击 Esc=返回关卡剪辑", true, 10)
+	var zbar := VBoxContainer.new()
+	zbar.add_theme_constant_override("separation", 4)
+	_cp_box.add_child(zbar)
+	for zb2 in [["＋", func(): _cp_canvas.zoom_in()], ["－", func(): _cp_canvas.zoom_out()],
+			["1:1", func(): _cp_canvas.zoom_100()], ["适配", func(): _cp_canvas.zoom_fit()]]:
+		var b2 := Button.new()
+		b2.text = str(zb2[0])
+		b2.focus_mode = Control.FOCUS_NONE
+		b2.tooltip_text = "预览画布缩放（滚轮同效·角色界面预览同款）"
+		b2.pressed.connect(zb2[1])
+		zbar.add_child(b2)
+	var note: Label = _shell_cls_v2.make_label("▶=逐帧推进（tick=帧·底坞操作）｜预览=播放头帧状态重建（场地背景+角色贴图+弹幕快照·A7 锚点查表）｜滚轮=预览缩放｜双击 Esc=返回关卡剪辑", true, 10)
 	_cp_box.add_child(note)
 	## 【m194】构建完成按当前模式应用（先进章/右双预览后再进 clipview 页的时序）
 	_chain_cv.visible = (_clip_mode == "chain")
 	_cp_box.visible = (_clip_mode != "chain")
-	_cp_back_btn.visible = (_clip_mode != "chain")
+	opb.visible = (_clip_mode == "chain") ## 【m198】总体预览=关卡态专属
 	return cc
+
+func _cp_fit_sync() -> void:
+	## 【m198】适配基准=ScrollContainer 视口高（画布 fit 模式默认=自适应屏幕高度）
+	if _cp_scroll != null and _cp_canvas != null:
+		_cp_canvas.set_fit_viewport(_cp_scroll.size.y)
 
 ## —— 【m194 作者流程定稿】关卡剪辑/章节剪辑两态状态机 ——
 var _clip_mode := "chain" ## chain=关卡节点图｜edit=章节剪辑（中央=该章预览）｜preview=直接预览
 var _clip_preview_ri := -1 ## preview 态锁定章（右双进入；总体预览=-1 全链自动）
-var _cp_box: VBoxContainer = null
-var _cp_back_btn: Button = null
+var _cp_box: HBoxContainer = null
+var _cp_scroll: ScrollContainer = null
+var _overall_btn: Button = null
 
 func _clip_set_mode(mode: String, pri: int = -1) -> void:
 	_clip_mode = mode
@@ -949,8 +924,8 @@ func _clip_set_mode(mode: String, pri: int = -1) -> void:
 		_chain_cv.visible = (mode == "chain")
 	if _cp_box != null:
 		_cp_box.visible = (mode != "chain")
-	if _cp_back_btn != null:
-		_cp_back_btn.visible = (mode != "chain")
+	if _overall_btn != null:
+		_overall_btn.visible = (mode == "chain") ## 【m198】总体预览=关卡态专属
 	_cp_refresh()
 
 ## 总体预览=从头开始（全链自动选章——章间流转语义）
@@ -1121,6 +1096,15 @@ func _build_timeline_panel() -> Control:
 	var tools := HBoxContainer.new()
 	tools.add_theme_constant_override("separation", 2)
 	v.add_child(tools)
+	## 【m198 作者令】播放/停止/左右=底坞时间轴工具条（自中央预览区迁入——
+	## 预览区只留画布+缩放条；Z 循环/预演撤：循环=章节 loop 参数·预演=快照自动化）
+	for pb in [["‹", func(): _tl_step(-10)], ["▶", _tl_toggle_play], ["⏹", _tl_stop], ["›", func(): _tl_step(10)]]:
+		var pb2 := Button.new()
+		pb2.text = str(pb[0])
+		pb2.focus_mode = Control.FOCUS_NONE
+		pb2.pressed.connect(pb[1])
+		tools.add_child(pb2)
+	_tl_play_btn = tools.get_child(2) ## ▶ 按钮位（播放态图标切换沿用）
 	for tn in [["✂ 切片", _tl_tool_stub.bind("切片")],
 			["⧉ 复制", _tl_tool_stub.bind("复制（Ctrl+拖片段块=复制条目）")],
 			["🗑 删除选中片段", _tl_del_sel_clip],
@@ -1296,10 +1280,32 @@ func _chap_drop_clip(payload: Dictionary) -> void:
 	_refresh_chap_fields()
 	_set_status("已追加片段 %s@0（章节 %s）——位置去时间轴拖动，章节页「保存」后落盘" % [nm, _ch_rows[ri].get("id", "")])
 
+## 【m198】该角色 chara_clips 覆盖区间 [first, last)（帧）——无搭载片段=(-1,-1)
+func _chara_clip_span(ri: int, base: String) -> Vector2i:
+	var first := -1
+	var last := -1
+	if ri < 0 or ri >= _ch_rows.size():
+		return Vector2i(-1, -1)
+	for cc2 in ChapterData.parse_chara_clips(str(_ch_rows[ri].get("chara_clips", ""))):
+		if str(ChapterData.split_chara_tag(str(cc2["chara"]))["base"]) != base:
+			continue
+		var ct2: int = int(cc2["tick"])
+		var cl2: int = int(cc2.get("len", -1))
+		if cl2 <= 0:
+			cl2 = int(_clip_lengths_map().get(str(cc2["clip"]), 100)) * ChapterData.TICK_FRAMES
+		first = (mini(first, ct2) if first >= 0 else ct2)
+		last = (maxi(last, ct2 + maxi(cl2, 1)) if last >= 0 else ct2 + maxi(cl2, 1))
+	return Vector2i(first, last)
+
 func _tl_on_moves_moved(ri: int, mv_name: String, old_tick: int, new_tick: int) -> void:
 	## 【m154 #10】关键帧拖动写回 moves（段前缀"名@旧tick:"→"名@新tick:"——phy/ctrl 修饰保留）
+	## 【m198 作者令】菱形拖动钳到角色片段区间（放置不越界——写回前钳）
 	if ri < 0 or ri >= _ch_rows.size():
 		return
+	var mv_span: Vector2i = _chara_clip_span(ri, mv_name)
+	var final_t := new_tick
+	if mv_span.x >= 0:
+		final_t = clampi(new_tick, mv_span.x, maxi(mv_span.y - 1, mv_span.x))
 	var raw := str(_ch_rows[ri].get("moves", ""))
 	var out: PackedStringArray = []
 	for seg in raw.split(";", false):
@@ -1310,11 +1316,14 @@ func _tl_on_moves_moved(ri: int, mv_name: String, old_tick: int, new_tick: int) 
 			var nm := s2.substr(0, ai).strip_edges()
 			var tk2 := int(s2.substr(ai + 1, ci - ai - 1).strip_edges()) if s2.substr(ai + 1, ci - ai - 1).strip_edges().is_valid_int() else -1
 			if nm == mv_name and tk2 == old_tick:
-				s2 = "%s@%d:%s" % [nm, new_tick, s2.substr(ci + 1)]
+				s2 = "%s@%d:%s" % [nm, final_t, s2.substr(ci + 1)]
 		out.append(s2)
 	_ch_rows[ri]["moves"] = ";".join(out)
 	_tl_canvas.set_rows(_ch_rows)
-	_set_status("运动关键帧 %s 已移至 tick %d（章节页「保存」后落盘）" % [mv_name, new_tick])
+	if final_t != new_tick:
+		_set_status("已钳到 %s 的角色片段区间 [%d,%d)——运动不越过片段左右侧" % [mv_name, mv_span.x, mv_span.y])
+	else:
+		_set_status("运动关键帧 %s 已移至 tick %d（章节页「保存」后落盘）" % [mv_name, final_t])
 
 func _tl_on_anim_moved(ri: int, idx: int, old_tick: int, new_tick: int) -> void:
 	## 【m191 点41 作者旧计划】动画关键帧拖动=char_anims 条目 tick 改写（格内 idx 定位——
@@ -1561,15 +1570,25 @@ func _tl_on_motion_dropped(ri: int, motion_name: String, tick: int, chara_name: 
 				break
 	if cn == "":
 		return
+	## 【m198 作者令：角色运动不能放置在超过角色片段长度的区域】拖入 tick 钳到
+	## 该角色 chara_clips 覆盖区间（与内核/预览冻结门同口径；无搭载片段=不钳）
+	var clamped_note := ""
+	var cn_base: String = str(ChapterData.split_chara_tag(cn)["base"])
+	var span: Vector2i = _chara_clip_span(ri, cn_base)
+	var place_t := maxi(tick, 0)
+	if span.x >= 0:
+		place_t = clampi(place_t, span.x, maxi(span.y - 1, span.x))
+		if place_t != maxi(tick, 0):
+			clamped_note = "（已钳到 %s 的角色片段区间 [%d,%d)——运动不越过片段左右侧）" % [cn_base, span.x, span.y]
 	## 【m190 专项】引用注解 |m=运动名（内核忽略·引用面板反查该角色用过的运动事件）
-	var entry := "%s@%d:phy(%s,%s,%s)|m=%s" % [cn, maxi(tick, 0), vx, vy, spd, motion_name]
+	var entry := "%s@%d:phy(%s,%s,%s)|m=%s" % [cn, place_t, vx, vy, spd, motion_name]
 	var cur := String(_ch_rows[ri].get("moves", ""))
 	_ch_rows[ri]["moves"] = (cur + ";" if cur != "" else "") + entry
 	if _tl_canvas != null:
 		_tl_canvas.set_rows(_ch_rows)
 	if _kf_box != null:
 		_refresh_kf()
-	_set_status("已编排运动事件 %s → %s@%d phy(%s,%s,%s)（moves·运动=编排事件——可再拖调整分组）" % [motion_name, cn, maxi(tick, 0), vx, vy, spd])
+	_set_status("已编排运动事件 %s → %s@%d phy(%s,%s,%s)（moves·运动=编排事件）%s" % [motion_name, cn, place_t, vx, vy, spd, clamped_note])
 
 ## 【m187 作者令】选中角色运动关键帧=仅右坞跳转运动数据界面（不换主页面——
 ## 运动数据编辑本体=位置页右侧竖框七字段；此处=编排视角定位）
@@ -6838,6 +6857,9 @@ func _chain_on_pick(ri: int) -> void:
 		_chap_insp_pick.select(ri)
 		_refresh_chap_fields()
 	_refresh_ci2()
+	## 【m198 作者令】关卡态单击选中章→底坞时间轴=该章单章视图（章节不横排摆放）
+	if _tl_canvas != null and not bool(_tl_canvas.edit_mode) and _tl_canvas.has_method("set_view_ri"):
+		_tl_canvas.set_view_ri(ri)
 
 func _build_chapter_insp2() -> Control:
 	## 【m153 #10 板04 右坞权威】章节属性专用控件版

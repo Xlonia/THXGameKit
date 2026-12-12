@@ -97,6 +97,14 @@ var _row_order: Array = [] ## 【m174 作者令】角色实例行视图序（拖
 ## —— 【m177 作者令·共用剪辑模式（B5 一期：不新开页——关卡级/章节级同一视图原位切换）】——
 var edit_mode := false ## 章节剪辑模式（只显示 edit_ri 一章·满幅）
 var edit_ri := -1
+var view_ri := -1 ## 【m198 作者令】关卡态底坞=**预览选中章节的时间轴**（单章满幅·非编辑——
+## 章节不在其上横排摆放；edit_mode 优先于 view_ri）
+
+## 【m198】关卡态单击选中章→底坞单章视图（节点图 chapter_picked 联动）
+func set_view_ri(ri: int) -> void:
+	view_ri = clampi(ri, -1, maxi(rows.size() - 1, 0))
+	_relayout()
+	queue_redraw()
 
 ## 【m194 作者流程定稿】节点图左双击=进入章节剪辑（外部入口 API——满幅单章+信号）
 func set_edit_mode(ri: int) -> void:
@@ -273,9 +281,11 @@ func _relayout() -> void:
 	_bg_blocks.clear()
 	_rebuild_tracks()
 	var x := LABEL_W ## 【m171】标签列右起——0 帧刻度/章块不与轨道树标签重叠
+	## 【m198】显示章过滤：编辑模式=edit_ri；关卡态=view_ri（选中章单章视图——章不横排）
+	var show_ri: int = (edit_ri if edit_mode else view_ri)
 	for ri in rows.size():
-		if edit_mode and ri != edit_ri:
-			continue ## 【m177 章节剪辑模式】只显本章满幅（共用视图——不新开页）
+		if show_ri >= 0 and ri != show_ri:
+			continue ## 只显本章满幅（共用视图——不新开页）
 		var row: Dictionary = rows[ri]
 		var dur := _est_dur(row)
 		var w := dur * px_per_frame
@@ -534,7 +544,9 @@ func _draw_chara_row(vr: Dictionary, ri: int, x0: float, x1: float, ly: float) -
 	for mv in _moves_of(str(row.get("moves", "")), cn_base):
 		var mx: float = x0 + mv * px_per_frame
 		var my := ly + _lane_h / 2.0
-		var hot: bool = (_kf_drag >= 0 and _kf_drag_name == cn_base and _kf_drag == ri)
+		## 【m198 作者令"多运动拖动实时渲染只显示单个"根修】hot **按 tick 匹配**——
+		## 此前同角色全部菱形同 hot=全部跳到拖动位=重叠成"单个"
+		var hot: bool = (_kf_drag >= 0 and _kf_drag_name == cn_base and _kf_drag == ri and mv == _kf_drag_old)
 		var mtx := (x0 + _kf_drag_tick * px_per_frame) if (hot and _kf_drag_tick >= 0) else mx
 		draw_colored_polygon(PackedVector2Array([
 			Vector2(mtx, my - 6), Vector2(mtx + 6, my), Vector2(mtx, my + 6), Vector2(mtx - 6, my)]),
@@ -1120,6 +1132,7 @@ func _gui_input(event: InputEvent) -> void:
 
 func _moves_of(cell: String, chara_name: String) -> Array:
 	## 【m154 #10】本章节 moves 中属于指定角色的关键帧 tick 列表
+	## 【m198】按 base 匹配（实例标条目"名#2@tick"同归属——此前恒等比较漏实例标行）
 	var out: Array = []
 	for seg in cell.split(";", false):
 		var s2 := seg.strip_edges()
@@ -1127,7 +1140,8 @@ func _moves_of(cell: String, chara_name: String) -> Array:
 		var ci := s2.find(":")
 		if ai < 0 or ci < 0 or ci < ai:
 			continue
-		if s2.substr(0, ai).strip_edges() != chara_name:
+		var sn := s2.substr(0, ai).strip_edges()
+		if str(ChapterData.split_chara_tag(sn)["base"]) != chara_name:
 			continue
 		out.append(int(s2.substr(ai + 1, ci - ai - 1).strip_edges()))
 	return out

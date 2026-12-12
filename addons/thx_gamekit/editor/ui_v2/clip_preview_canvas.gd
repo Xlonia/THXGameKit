@@ -42,6 +42,53 @@ var _stage: Node2D = null ## danmaku_preview_stage（MultiMesh 弹幕——战�
 var _overlay: Node2D = null ## 前景层（框/角色/片段条/播放头/文案）
 var _org := Vector2(10, 10) ## 场地原点（布局算得——stage/bg/overlay 共用）
 var _px := 0.9 ## 场地像素比
+## —— 【m198 作者令】预览投射=**1:1 像素基准+缩放**（不再整体拉伸压缩）：
+## fit_mode=true（默认）=自适应屏幕高度；1:1（px=1.0）场地 400px 超视口=外层
+## ScrollContainer 滚动条；滚轮=画布缩放（角色界面预览同款 ×1.12·0.5~3）
+var zoom := 1.0
+var fit_mode := true
+var _fit_vp_h := 400.0 ## 适配基准（宿主传 ScrollContainer 视口高）
+
+func set_fit_viewport(h: float) -> void:
+	_fit_vp_h = maxf(h, 120.0)
+	if fit_mode:
+		_sync_layout()
+		queue_redraw()
+
+func zoom_in() -> void:
+	fit_mode = false
+	zoom = clampf(zoom * 1.12, 0.5, 3.0)
+	_sync_layout()
+	queue_redraw()
+
+func zoom_out() -> void:
+	fit_mode = false
+	zoom = clampf(zoom / 1.12, 0.5, 3.0)
+	_sync_layout()
+	queue_redraw()
+
+func zoom_100() -> void:
+	## 【m198 作者令】1:1 每像素对应（基准规格——玩家可点此按钮使用）
+	fit_mode = false
+	zoom = 1.0
+	_sync_layout()
+	queue_redraw()
+
+func zoom_fit() -> void:
+	## 默认规格=自适应屏幕高度（进入编辑器默认）
+	fit_mode = true
+	_sync_layout()
+	queue_redraw()
+
+func _gui_input(event: InputEvent) -> void:
+	## 【m198】滚轮=画布缩放（角色界面预览同款——视口移动=外层滚动条）
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed \
+			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		zoom = clampf(zoom * (1.12 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.12), 0.5, 3.0)
+		fit_mode = false
+		_sync_layout()
+		queue_redraw()
+		accept_event()
 
 ## —— 帧状态重建缓存（m191）——
 var _last_f := -1 ## 上次重建帧（连续+1=增量 phy 步进；跳变=全量重积）
@@ -114,9 +161,12 @@ func _ready() -> void:
 
 ## 布局同步（org/px→背景与弹幕舞台变换；场地 400×400→px 缩放）
 func _sync_layout() -> void:
-	var s := minf(size.x, size.y) - 20.0
-	_px = s / 400.0
-	_org = Vector2(10, size.y - 10.0 - s)
+	## 【m198 作者令】投射基准：fit=自适应屏幕高度（默认规格）/手动=zoom（1:1=每
+	## 像素对应——场地超视口=外层 ScrollContainer 滚动条，**不整体拉伸压缩**）；
+	## 原点=左上定锚（滚动语义——不再垂直居中）；内容尺寸驱动 min（外层滚动）
+	_px = ((maxf(_fit_vp_h - 64.0, 120.0) / 400.0) if fit_mode else zoom)
+	_org = Vector2(12, 12)
+	custom_minimum_size = Vector2(400.0 * _px + 24.0, 400.0 * _px + 64.0) ## 场地+片段条带
 	if _bg_sprite != null:
 		_bg_sprite.position = _org
 		if _frame_bg != null:
