@@ -823,10 +823,11 @@ func _build_clipview_page() -> Control:
 	## 【m194 作者流程定稿】两态结构：
 	## · 关卡态（chain）=中央章节节点图（单击选中/左双击进章/右双击直接预览）+顶部总体预览
 	## · 章节/预览态（edit/preview）=中央预览本体（大块）+⏴ 返回（双击 Esc 同效）
-	var cc := CenterContainer.new()
+	## 【m198b 布局取证根修】弃 CenterContainer（居中容器按子 min 聚合+溢出错排：
+	## 小中央区时 EXPAND 失效/zbar-note 落进画布矩形）——直接满锚 VBox（中央区给
+	## 多少高用多少高·_cp_box EXPAND 吃满·画布 PanelContainer min 保底不 0 高）
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
-	cc.add_child(v)
 	## 顶部操作行
 	var toprow := HBoxContainer.new()
 	toprow.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -861,10 +862,18 @@ func _build_clipview_page() -> Control:
 	## +右侧预览缩放条（＋/－/1:1/适配——**预览画布自己的缩放**·滚轮同效；时间轴
 	## 缩放按钮在底坞）；播放/停止/左右=底坞时间轴工具条；Z 循环/预演撤
 	## （预演=快照自动化已内建·循环=章节 loop/转场参数不归预览）
-	_cp_box = HBoxContainer.new()
+	_cp_box = VBoxContainer.new()
 	_cp_box.add_theme_constant_override("separation", 6)
 	_cp_box.visible = false
+	_cp_box.size_flags_vertical = Control.SIZE_EXPAND_FILL ## 【m198b】edit 态吃满中央剩余高（缺它=_cp_box 只分 20px=画布 0 高根因）
 	v.add_child(_cp_box)
+	## 【m198b 布局取证根修】内容 HBox(画布+缩放条)——提示行**独占底行**（此前与
+	## 画布同排横排：Label min=整段字宽把 EXPAND 画布挤到 2px 宽=ScrollContainer
+	## 0 宽裁剪=画布"根本不显示任何东西"实锤）
+	var content := HBoxContainer.new()
+	content.add_theme_constant_override("separation", 6)
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_cp_box.add_child(content)
 	var canvas := PanelContainer.new()
 	var csb := StyleBoxFlat.new()
 	csb.bg_color = _shell_cls_v2.C_CANVAS
@@ -884,7 +893,7 @@ func _build_clipview_page() -> Control:
 	_cp_scroll = csc
 	if not csc.resized.is_connected(_cp_fit_sync):
 		csc.resized.connect(_cp_fit_sync)
-	_cp_box.add_child(canvas)
+	content.add_child(canvas)
 	var zbar := VBoxContainer.new()
 	zbar.add_theme_constant_override("separation", 4)
 	_cp_box.add_child(zbar)
@@ -896,13 +905,15 @@ func _build_clipview_page() -> Control:
 		b2.tooltip_text = "预览画布缩放（滚轮同效·角色界面预览同款）"
 		b2.pressed.connect(zb2[1])
 		zbar.add_child(b2)
+	content.add_child(zbar)
 	var note: Label = _shell_cls_v2.make_label("▶=逐帧推进（tick=帧·底坞操作）｜预览=播放头帧状态重建（场地背景+角色贴图+弹幕快照·A7 锚点查表）｜滚轮=预览缩放｜双击 Esc=返回关卡剪辑", true, 10)
+	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cp_box.add_child(note)
 	## 【m194】构建完成按当前模式应用（先进章/右双预览后再进 clipview 页的时序）
 	_chain_cv.visible = (_clip_mode == "chain")
 	_cp_box.visible = (_clip_mode != "chain")
 	opb.visible = (_clip_mode == "chain") ## 【m198】总体预览=关卡态专属
-	return cc
+	return v
 
 func _cp_fit_sync() -> void:
 	## 【m198】适配基准=ScrollContainer 视口高（画布 fit 模式默认=自适应屏幕高度）
@@ -912,7 +923,7 @@ func _cp_fit_sync() -> void:
 ## —— 【m194 作者流程定稿】关卡剪辑/章节剪辑两态状态机 ——
 var _clip_mode := "chain" ## chain=关卡节点图｜edit=章节剪辑（中央=该章预览）｜preview=直接预览
 var _clip_preview_ri := -1 ## preview 态锁定章（右双进入；总体预览=-1 全链自动）
-var _cp_box: HBoxContainer = null
+var _cp_box: VBoxContainer = null
 var _cp_scroll: ScrollContainer = null
 var _overall_btn: Button = null
 
@@ -1280,6 +1291,38 @@ func _chap_drop_clip(payload: Dictionary) -> void:
 	_refresh_chap_fields()
 	_set_status("已追加片段 %s@0（章节 %s）——位置去时间轴拖动，章节页「保存」后落盘" % [nm, _ch_rows[ri].get("id", "")])
 
+## 【m198b 作者令"越界还是出现"根修】chara_clips 变更（安放/拖动/改长/跨章搬家）
+## 时——既有 moves **主动清钳**到新区间（先运动后片段的顺序残留根除）
+func _clamp_moves_to_spans(ri: int) -> void:
+	if ri < 0 or ri >= _ch_rows.size():
+		return
+	var cell := String(_ch_rows[ri].get("moves", ""))
+	if cell.strip_edges() == "":
+		return
+	var out: PackedStringArray = []
+	var clamped := 0
+	for seg in cell.split(";", false):
+		var s2 := seg.strip_edges()
+		var ai := s2.find("@")
+		var ci := s2.find(":")
+		if ai >= 0 and ci > ai:
+			var nm := s2.substr(0, ai).strip_edges()
+			var span := _chara_clip_span(ri, str(ChapterData.split_chara_tag(nm)["base"]))
+			var tk_s := s2.substr(ai + 1, ci - ai - 1).strip_edges()
+			var tk2 := (tk_s.to_int() if tk_s.is_valid_int() else -1)
+			if span.x >= 0 and tk2 >= 0 and (tk2 < span.x or tk2 >= span.y):
+				var nt := clampi(tk2, span.x, maxi(span.y - 1, span.x))
+				s2 = "%s@%d:%s" % [nm, nt, s2.substr(ci + 1)]
+				clamped += 1
+		out.append(s2)
+	if clamped > 0:
+		_ch_rows[ri]["moves"] = ";".join(out)
+		if _tl_canvas != null:
+			_tl_canvas.set_rows(_ch_rows)
+		if _kf_box != null:
+			_refresh_kf()
+		_set_status("已钳 %d 条运动到角色片段区间（运动不越过片段左右侧）" % clamped)
+
 ## 【m198】该角色 chara_clips 覆盖区间 [first, last)（帧）——无搭载片段=(-1,-1)
 func _chara_clip_span(ri: int, base: String) -> Vector2i:
 	var first := -1
@@ -1605,6 +1648,7 @@ func _tl_on_kf_selected(ri: int, mv_name: String, tick: int) -> void:
 	_set_status("已选中运动关键帧 %s@%d——右坞「运动走向」=本章编排视角（运动数据编辑=位置页右侧竖框）" % [mv_name, tick])
 
 func _tl_on_cclip_moved(ri: int, chara: String, clip: String, old_tick: int, new_tick: int) -> void:
+	## 【m198b】片段块拖动→moves 主动清钳
 	## 角色片段子轨拖动=锚定 tick（长度保留）
 	if ri < 0 or ri >= _ch_rows.size():
 		return
@@ -1618,9 +1662,11 @@ func _tl_on_cclip_moved(ri: int, chara: String, clip: String, old_tick: int, new
 		return
 	_ch_rows[ri]["chara_clips"] = _cc_cell(entries)
 	_tl_canvas.set_rows(_ch_rows)
+	_clamp_moves_to_spans(ri)
 	_set_status("角色片段 %s→%s 已锚定至 tick %d（章节页「保存」后落盘）" % [chara, clip, maxi(new_tick, 0)])
 
 func _tl_on_cclip_len(ri: int, chara: String, clip: String, tick: int, len_ticks: int) -> void:
+	## 【m198b】长度改→moves 主动清钳
 	## 角色片段右缘拖长度（:len——宿主按此截断播放；=自身长度等长时可回 -1 缺省）
 	if ri < 0 or ri >= _ch_rows.size():
 		return
@@ -1635,6 +1681,7 @@ func _tl_on_cclip_len(ri: int, chara: String, clip: String, tick: int, len_ticks
 	_ch_rows[ri]["chara_clips"] = _cc_cell(entries)
 	_tl_canvas.clip_lengths = _clip_lengths_map()
 	_tl_canvas.set_rows(_ch_rows)
+	_clamp_moves_to_spans(ri)
 	_set_status("角色片段 %s→%s 长度已定 %dtick（章节页「保存」后落盘）" % [chara, clip, maxi(len_ticks, 1)])
 
 func _tl_on_trig_moved(ri: int, scope: String, idx: int, old_tick: int, new_tick: int) -> void:
@@ -1683,6 +1730,7 @@ func _tl_on_chara_selected(ri: int, chara_name: String, seg_i: int) -> void:
 	_set_status("已选中角色出场 %s#%d（🗑 可删此条目·拖块=平移·模特已切至 %s）" % [chara_name, seg_i + 1, str(tg_s["base"])])
 
 func _tl_on_chara_clip_dropped(ri: int, chara: String, clip: String, tick: int) -> void:
+	## 【m198b】安放片段→moves 主动清钳（先运动后片段顺序残留根除）
 	## 【m171 策划案"角色承接弹幕片段"】素材片段拖到角色轨行=搭载（chara_clips）
 	if ri < 0 or ri >= _ch_rows.size() or chara == "" or clip == "":
 		return
@@ -1690,12 +1738,14 @@ func _tl_on_chara_clip_dropped(ri: int, chara: String, clip: String, tick: int) 
 	_ch_rows[ri]["chara_clips"] = (cur + ";" if cur != "" else "") + "%s:%s@%d" % [chara, clip, maxi(tick, 0)]
 	_tl_canvas.clip_lengths = _clip_lengths_map()
 	_tl_canvas.set_rows(_ch_rows)
+	_clamp_moves_to_spans(ri)
 	_set_status("已搭载 %s←%s@%d（角色片段子轨双击角色行展开查看——章节页「保存」后落盘）" % [chara, clip, maxi(tick, 0)])
 
 func _tl_on_cclip_selected(_ri: int, chara: String, clip: String, tick: int) -> void:
 	_set_status("已选中角色片段 %s→%s@%d（🗑 可删·拖块=tick·右缘拖=长度≤终止符·拖出章节横带=跨章搬家）" % [chara, clip, tick])
 
 func _tl_on_cclip_moved_cross(src_ri: int, dst_ri: int, chara: String, clip: String, src_tick: int, dst_tick: int) -> void:
+	## 【m198b】跨章搬家→源/目标章 moves 主动清钳
 	## 【m172 作者令】角色片段拖出章节横带=搬家（源章摘除→目标章按新 tick 挂载·长度保留）
 	if src_ri < 0 or src_ri >= _ch_rows.size() or dst_ri < 0 or dst_ri >= _ch_rows.size() or dst_ri == src_ri:
 		return
@@ -1725,6 +1775,8 @@ func _tl_on_cclip_moved_cross(src_ri: int, dst_ri: int, chara: String, clip: Str
 	_tl_canvas.set_rows(_ch_rows)
 	if _chain_cv != null:
 		_chain_cv.set_rows(_ch_rows)
+	_clamp_moves_to_spans(dst_ri)
+	_clamp_moves_to_spans(src_ri)
 	_set_status("角色片段 %s→%s 已跨章搬至 章节%s@%d%s（章节页「保存」后落盘）" % [chara, clip, str(_ch_rows[dst_ri].get("id", "?")), maxi(dst_tick, 0), "·目标章已自动建出场" if not has_char else ""])
 
 func _tl_toggle_snap() -> void:
