@@ -53,10 +53,14 @@ var _pv_md: Variant = null ## 段内 MotionData 缓存（段切换才读——�
 
 func _ready() -> void:
 	var v := VBoxContainer.new()
-	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_theme_constant_override("separation", 4)
 	add_child(v)
+	## 【m199 作者令】右坞"UI 显示不全/有空缺"根因=面板根节点是裸 Control（不布局子级·
+	## 最小尺寸恒 0）：内层 VBox 恒按自身 min（481×453）摆在左上=溢出坞外（几何取证：
+	## 右坞视口 262×336·面板根只分到 69×42——按钮行一直画到窗口外）。修=根节点最小
+	## 尺寸随内层上报（坞按内容给高·超出=坞滚动）+内层满锚跟随根节点
+	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	v.minimum_size_changed.connect(_sync_min)
 	var cap := Label.new()
 	cap.text = "角色运动（单轨——空缺被「静止」覆盖；tick=帧·拖块/右键/Shift 滚轮定位）"
 	cap.add_theme_font_size_override("font_size", 12)
@@ -75,10 +79,14 @@ func _ready() -> void:
 	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS ## 【m172 作者令】轨道向右无限延伸
 	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL ## 【m199】轨道撑满坞宽（此前只占 min 宽）
+	sc.tooltip_text = "运动轨：素材库「角色运动」可拖入=插入段｜点选段=编辑其数据｜拖块=tick｜右键/Shift+滚轮=定位"
 	sc.add_child(_track)
 	v.add_child(sc)
-	var tools := HBoxContainer.new()
-	tools.add_theme_constant_override("separation", 2)
+	## 【m199】工具行=流式换行（坞窄时自动折行——此前单行 HBox 最小宽 481px=溢出坞外）
+	var tools := HFlowContainer.new()
+	tools.add_theme_constant_override("h_separation", 2)
+	tools.add_theme_constant_override("v_separation", 4)
 	v.add_child(tools)
 	var delb := Button.new()
 	delb.text = "🗑"
@@ -124,23 +132,19 @@ func _ready() -> void:
 		elif on_status.is_valid():
 			on_status.call("落地入口未接线（编辑器未就绪）"))
 	tools.add_child(landb)
-	var hint := Label.new()
-	hint.text = "素材库可拖入"
-	hint.add_theme_font_size_override("font_size", 10)
-	hint.add_theme_color_override("font_color", C_TEXT_DIM)
-	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tools.add_child(hint)
+	## 【m199】行内提示字「素材库可拖入」转轨道悬停提示（占宽 60px=工具行溢出源之一）
 	## 【m175 作者澄清】预览=位置页主场地画布（左上大块·带网格）——面板小窗撤除；
 	## ▶=按运动轨在主画布播放（on_playhead 桥接 firemap——begin 绝对/继承·x/y/speed
 	## 积分·appear 渐显）；**模特=当前选中角色**（右坞检查器切换）
-	var pv_row := HBoxContainer.new()
-	pv_row.add_theme_constant_override("separation", 4)
+	var pv_row := HFlowContainer.new() ## 【m199】流式换行（坞窄自动折行）
+	pv_row.add_theme_constant_override("h_separation", 4)
+	pv_row.add_theme_constant_override("v_separation", 4)
 	v.add_child(pv_row)
 	## 【m185 作者令】预览=勾选门（默认没有——勾选才预览；播放时主画布火力点模特暂时消失）
 	var playb := Button.new()
 	playb.text = "▶ 播放"
 	playb.focus_mode = Control.FOCUS_NONE
-	playb.tooltip_text = "从 0 播放运动轨（每次从 0 播放=覆盖角色坐标为起始点——begin 留空段从拖动的剪影位/中心继承）"
+	playb.tooltip_text = "从 0 播放运动轨（每次从 0 播放=覆盖角色坐标为起始点——begin 留空段从拖动的剪影位/中心继承）｜轨上点击=播放定位"
 	playb.pressed.connect(_pv_play_from_start)
 	pv_row.add_child(playb)
 	_pv_btn = CheckBox.new()
@@ -150,12 +154,7 @@ func _ready() -> void:
 	_pv_btn.toggled.connect(_pv_set_enabled)
 	_pv_btn.custom_minimum_size = Vector2(110, 0)
 	pv_row.add_child(_pv_btn)
-	var pv_note := Label.new()
-	pv_note.text = "轨上点击=播放定位"
-	pv_note.add_theme_font_size_override("font_size", 10)
-	pv_note.add_theme_color_override("font_color", C_TEXT_DIM)
-	pv_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pv_row.add_child(pv_note)
+	## 【m199】行内提示字「轨上点击=播放定位」并入 ▶ 播放悬停提示
 	_sel_lbl = Label.new()
 	_sel_lbl.text = "（未选中段——点轨上运动块编辑其数据）"
 	_sel_lbl.add_theme_font_size_override("font_size", 11)
@@ -191,6 +190,12 @@ func _ready() -> void:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.custom_minimum_size = Vector2(0, 26)
 	v.add_child(note)
+	_sync_min()
+
+## 【m199】根节点最小尺寸=内层 VBox 最小尺寸（裸 Control 不上报=坞按 0 高排布·内容溢出坞外）
+func _sync_min() -> void:
+	if get_child_count() > 0 and get_child(0) is Control:
+		custom_minimum_size = (get_child(0) as Control).get_combined_minimum_size()
 
 func set_chara(nm: String) -> void:
 	chara_name = nm

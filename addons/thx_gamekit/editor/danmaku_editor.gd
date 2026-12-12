@@ -426,6 +426,7 @@ func _tl_stop_rewind() -> void:
 		return
 	_tl_canvas.set_anchor_frame(0)
 	_tl_canvas.set_playhead(0)
+	_tl_canvas.head_visible = false ## 【m199】播放头=纯播放指示器（停止即移除——同 ⏹）
 	_set_status("已停止（锚点与播放头归零——Enter）")
 
 func _ready() -> void:
@@ -476,43 +477,32 @@ func _build_ui() -> void:
 	var menubar := _build_menubar()
 	menubar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	add_child(menubar)
-	## 【③-B 顶栏标签页 20261112→m133 菜单化（作者：场景/设置/探针收进
-	## 顶栏菜单，不喧宾夺主）】四页签全撤——"视图"菜单承载（radio 勾选态
-	## =当前页指示）；此行改挂 v2 顶栏件（角色/弹幕切换按钮+版本号）
-	var top_tabs := HBoxContainer.new()
-	top_tabs.anchor_left = 0.0
-	top_tabs.anchor_right = 1.0
-	top_tabs.anchor_top = 0.0
-	top_tabs.anchor_bottom = 0.0
-	top_tabs.offset_top = 30
-	top_tabs.offset_bottom = 56
-	add_child(top_tabs)
+	## 【m133 菜单化（作者：场景/设置/探针收进顶栏菜单，不喧宾夺主）】页签全撤——
+	## "视图"菜单承载（radio 勾选态=当前页指示）
+	## 【m199 作者令】顶栏「角色: —▾／弹幕 ▾」行撤销——"不能让它专门占据一行顶栏
+	## 的空间"：角色/弹幕切换钮迁角色工作区·位置页右坞（_build_chara_dock_pos）；
+	## 版本号=菜单行右端小字（不占行）；几何取证：该行 34px=非最大化窗 648 的 5%
+	var ver := Label.new()
+	ver.text = "v0.2.0"
+	ver.add_theme_color_override("font_color", Color("9a9aa5"))
+	ver.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	ver.offset_left = -76.0
+	ver.offset_right = -10.0
+	ver.offset_top = 0.0
+	ver.offset_bottom = menubar.get_combined_minimum_size().y
+	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	ver.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	ver.mouse_filter = Control.MOUSE_FILTER_IGNORE ## 菜单点击不被版本号遮挡
+	add_child(ver)
 	_page_holder = VBoxContainer.new()
 	_page_holder.anchor_left = 0.0
 	_page_holder.anchor_right = 1.0
 	_page_holder.anchor_top = 0.0
 	_page_holder.anchor_bottom = 1.0
-	_page_holder.offset_top = 58
-	_page_holder.offset_bottom = -52
+	_page_holder.offset_top = menubar.get_combined_minimum_size().y + 2.0
+	_page_holder.offset_bottom = -4.0 ## 【m199】底栏撤销（并入壳切换条）——中央吃到底
 	add_child(_page_holder)
-	## 【m133】页签按钮撤除（视图菜单承载）——顶栏只留 v2 件
-	var tspacer := Control.new()
-	tspacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_tabs.add_child(tspacer)
-	_top_switch_chara = Button.new()
-	_top_switch_chara.text = "角色: — ▾"
-	_top_switch_chara.focus_mode = Control.FOCUS_NONE
-	_top_switch_chara.pressed.connect(_open_chara_switcher)
-	top_tabs.add_child(_top_switch_chara)
-	var dm_btn := Button.new()
-	dm_btn.text = "弹幕 ▾"
-	dm_btn.focus_mode = Control.FOCUS_NONE
-	dm_btn.pressed.connect(_open_danmaku_switcher)
-	top_tabs.add_child(dm_btn)
-	var ver := Label.new()
-	ver.text = "v0.2.0"
-	ver.add_theme_color_override("font_color", Color("9a9aa5"))
-	top_tabs.add_child(ver)
+	menubar.resized.connect(func(): _page_holder.offset_top = menubar.size.y + 2.0) ## 顶随菜单行实际高
 	## 编辑器页=v2 五区壳（m130 UI 翻新第一步——解答案§2：左素材库 220｜中央｜
 	## 右检查器 330＋底坞 232＋切换条 32 六工作区 Ctrl+1..6；load 自定位免类
 	## 缓存。现有八页整体挂中央，右坞/底坞占位——随工作区批次逐页迁移）
@@ -577,39 +567,27 @@ func _build_ui() -> void:
 	body.build_switchbar([["chara", "角色"], ["danmaku", "弹幕"], ["clip", "关卡剪辑"], ["logic", "逻辑"], ["field", "场地"]])
 	body.workspace_selected.connect(_on_ws_selected)
 	_on_ws_selected("chara")
-	## 底栏（锚定底部）
-	var bottom := HBoxContainer.new()
-	bottom.anchor_left = 0.0
-	bottom.anchor_right = 1.0
-	bottom.anchor_top = 1.0
-	bottom.anchor_bottom = 1.0
-	bottom.offset_left = 4
-	bottom.offset_right = -4
-	bottom.offset_top = -48
-	bottom.offset_bottom = -4
-	add_child(bottom)
+	## 【m199 作者令】底栏并入切换条同一行：[五切换钮][状态字幕][靠右：试炼场｜
+	## 弹幕预览｜运算工具｜参数工具]——原独立底栏（44px 整行·几何取证）撤销；
+	## 四按钮"差不多可以退休但保留·只改位置"（原按钮文案/行为不变）
+	var swbar: HBoxContainer = body.switchbar()
 	_status = Label.new()
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status.add_theme_font_size_override("font_size", 12)
-	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status.custom_minimum_size = Vector2(0, 40)
-	bottom.add_child(_status)
-	var preview_b := Button.new()
-	preview_b.text = "▶ 试炼场"
-	preview_b.pressed.connect(_on_preview)
-	bottom.add_child(preview_b)
-	var show_b := Button.new()
-	show_b.text = "弹幕预览(Z发射)"
-	show_b.pressed.connect(_open_preview_window)
-	bottom.add_child(show_b)
-	var op_b := Button.new()
-	op_b.text = "运算工具"
-	op_b.pressed.connect(_show_tool_popup.bind(false, null)) ## 运算=算数/原生分类
-	bottom.add_child(op_b)
-	var var_b := Button.new()
-	var_b.text = "参数工具"
-	var_b.pressed.connect(_show_tool_popup.bind(true, null)) ## 参数=变量引用
-	bottom.add_child(var_b)
+	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS ## 单行省略（全文=悬停提示）
+	_status.clip_text = true
+	_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	swbar.add_child(_status)
+	for tb in [["▶ 试炼场", _on_preview, "进试炼场实机试打当前配置"],
+			["弹幕预览(Z发射)", _open_preview_window, "弹幕显示浮窗（Z=发射）"],
+			["运算工具", _show_tool_popup.bind(false, null), "运算工具窗（算数/原生分类）"],
+			["参数工具", _show_tool_popup.bind(true, null), "参数工具窗（变量引用）"]]:
+		var tb_b := Button.new()
+		tb_b.text = str(tb[0])
+		tb_b.focus_mode = Control.FOCUS_NONE ## 与切换钮同规格（空格/回车不误触）
+		tb_b.tooltip_text = str(tb[2])
+		tb_b.pressed.connect(tb[1])
+		swbar.add_child(tb_b)
 	## 文件对话框（挂在编辑器节点下——独立窗口模式里随窗口走）
 	_file_dialog = FileDialog.new()
 	_file_dialog.use_native_dialog = true
@@ -822,19 +800,20 @@ var _trig_scope := 0 ## 【m166 A4】触发器作用域 0=局部章节(local_tri
 func _build_clipview_page() -> Control:
 	## 【m194 作者流程定稿】两态结构：
 	## · 关卡态（chain）=中央章节节点图（单击选中/左双击进章/右双击直接预览）+顶部总体预览
-	## · 章节/预览态（edit/preview）=中央预览本体（大块）+⏴ 返回（双击 Esc 同效）
-	## 【m198b 布局取证根修】弃 CenterContainer（居中容器按子 min 聚合+溢出错排：
-	## 小中央区时 EXPAND 失效/zbar-note 落进画布矩形）——直接满锚 VBox（中央区给
-	## 多少高用多少高·_cp_box EXPAND 吃满·画布 PanelContainer min 保底不 0 高）
+	## · 章节/预览态（edit/preview）=中央预览本体（大块）——返回=底坞工具条+双击 Esc
+	## 【m199 作者令】"不想再看到中央工作区的预览有任何别的东西了"：中央**只有画布**——
+	## 介绍字幕两条撤（内容入指引窗·双击"/"）；预览缩放四按钮迁底坞时间轴工具条右侧；
+	## 【m198b 遗留根因·几何取证】缩放条先挂外层再挂横排（add_child 两次=Godot 报
+	## already has a parent 拒绝）→四按钮竖排在画布下方吃 136px：默认窗 1152×648 下画布
+	## 视口仅剩 20px 高（"还是这个尺寸根本不能预览"实锤）
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
-	## 顶部操作行
+	## 顶部操作行（仅关卡态：总体预览）
 	var toprow := HBoxContainer.new()
 	toprow.alignment = BoxContainer.ALIGNMENT_CENTER
 	toprow.add_theme_constant_override("separation", 6)
 	v.add_child(toprow)
-	## 【m198 作者令】总体预览=**关卡态专属**（章节剪辑不放它——预览画布吃满中央）；
-	## 返回按钮撤（底坞时间轴「⏴ 退出本章节的编辑」+双击 Esc 承担）
+	_chain_toprow = toprow
 	var opb := Button.new()
 	opb.text = "▶ 总体预览（从头开始）"
 	opb.focus_mode = Control.FOCUS_NONE
@@ -856,24 +835,13 @@ func _build_clipview_page() -> Control:
 	if not _chain_cv.chapter_preview_req.is_connected(_clip_on_preview_req):
 		_chain_cv.chapter_preview_req.connect(_clip_on_preview_req)
 	v.add_child(_chain_cv)
-	var hint: Label = _shell_cls_v2.make_label("关卡剪辑：单击=选中章节（底坞=该章时间轴）｜左键双击=进入章节剪辑（中央=该章预览·时间轴编辑）｜右键双击=直接预览该章", true, 10)
-	v.add_child(hint)
-	## 章节/预览态：预览本体=ScrollContainer（【m198】1:1 超视口出滚动条·不整体拉伸）
-	## +右侧预览缩放条（＋/－/1:1/适配——**预览画布自己的缩放**·滚轮同效；时间轴
-	## 缩放按钮在底坞）；播放/停止/左右=底坞时间轴工具条；Z 循环/预演撤
-	## （预演=快照自动化已内建·循环=章节 loop/转场参数不归预览）
+	## 章节/预览态：预览本体=ScrollContainer（【m198】1:1 超视口出滚动条·不整体拉伸；
+	## 【m199】画布自适应高度=吃满中央——适配基准见 clip_preview_canvas._sync_layout）
 	_cp_box = VBoxContainer.new()
-	_cp_box.add_theme_constant_override("separation", 6)
 	_cp_box.visible = false
-	_cp_box.size_flags_vertical = Control.SIZE_EXPAND_FILL ## 【m198b】edit 态吃满中央剩余高（缺它=_cp_box 只分 20px=画布 0 高根因）
+	_cp_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cp_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(_cp_box)
-	## 【m198b 布局取证根修】内容 HBox(画布+缩放条)——提示行**独占底行**（此前与
-	## 画布同排横排：Label min=整段字宽把 EXPAND 画布挤到 2px 宽=ScrollContainer
-	## 0 宽裁剪=画布"根本不显示任何东西"实锤）
-	var content := HBoxContainer.new()
-	content.add_theme_constant_override("separation", 6)
-	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_cp_box.add_child(content)
 	var canvas := PanelContainer.new()
 	var csb := StyleBoxFlat.new()
 	csb.bg_color = _shell_cls_v2.C_CANVAS
@@ -893,30 +861,25 @@ func _build_clipview_page() -> Control:
 	_cp_scroll = csc
 	if not csc.resized.is_connected(_cp_fit_sync):
 		csc.resized.connect(_cp_fit_sync)
-	content.add_child(canvas)
-	var zbar := VBoxContainer.new()
-	zbar.add_theme_constant_override("separation", 4)
-	_cp_box.add_child(zbar)
-	for zb2 in [["＋", func(): _cp_canvas.zoom_in()], ["－", func(): _cp_canvas.zoom_out()],
-			["1:1", func(): _cp_canvas.zoom_100()], ["适配", func(): _cp_canvas.zoom_fit()]]:
-		var b2 := Button.new()
-		b2.text = str(zb2[0])
-		b2.focus_mode = Control.FOCUS_NONE
-		b2.tooltip_text = "预览画布缩放（滚轮同效·角色界面预览同款）"
-		b2.pressed.connect(zb2[1])
-		zbar.add_child(b2)
-	content.add_child(zbar)
-	var note: Label = _shell_cls_v2.make_label("▶=逐帧推进（tick=帧·底坞操作）｜预览=播放头帧状态重建（场地背景+角色贴图+弹幕快照·A7 锚点查表）｜滚轮=预览缩放｜双击 Esc=返回关卡剪辑", true, 10)
-	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cp_box.add_child(note)
-	## 【m194】构建完成按当前模式应用（先进章/右双预览后再进 clipview 页的时序）
-	_chain_cv.visible = (_clip_mode == "chain")
-	_cp_box.visible = (_clip_mode != "chain")
-	opb.visible = (_clip_mode == "chain") ## 【m198】总体预览=关卡态专属
+	_cp_box.add_child(canvas)
+	_apply_clip_mode_vis() ## 【m194】先进章/右双预览后再进 clipview 页的时序同样成立
 	return v
 
+## 【m199】两态显隐（关卡态=总体预览行+节点图；章节/预览态=画布+底坞返回钮）
+func _apply_clip_mode_vis() -> void:
+	var chain_now: bool = (_clip_mode == "chain")
+	if _chain_toprow != null:
+		_chain_toprow.visible = chain_now
+	if _chain_cv != null:
+		_chain_cv.visible = chain_now
+	if _cp_box != null:
+		_cp_box.visible = not chain_now
+	if _tl_exit_btn != null:
+		_tl_exit_btn.visible = not chain_now
+
 func _cp_fit_sync() -> void:
-	## 【m198】适配基准=ScrollContainer 视口高（画布 fit 模式默认=自适应屏幕高度）
+	## 【m199】适配基准=ScrollContainer **外框高**（不是内视口——滚动条显隐会改内视口高
+	## =适配反馈振荡源）；画布内自留滚动条厚度（clip_preview_canvas.FIT_RESERVE）
 	if _cp_scroll != null and _cp_canvas != null:
 		_cp_canvas.set_fit_viewport(_cp_scroll.size.y)
 
@@ -926,18 +889,15 @@ var _clip_preview_ri := -1 ## preview 态锁定章（右双进入；总体预览
 var _cp_box: VBoxContainer = null
 var _cp_scroll: ScrollContainer = null
 var _overall_btn: Button = null
+var _chain_toprow: HBoxContainer = null ## 【m199】关卡态顶部行（总体预览——edit/preview 态整行隐藏=画布吃满）
 
 func _clip_set_mode(mode: String, pri: int = -1) -> void:
 	_clip_mode = mode
 	if mode == "preview":
 		_clip_preview_ri = pri
-	if _chain_cv != null:
-		_chain_cv.visible = (mode == "chain")
-	if _cp_box != null:
-		_cp_box.visible = (mode != "chain")
-	if _overall_btn != null:
-		_overall_btn.visible = (mode == "chain") ## 【m198】总体预览=关卡态专属
+	_apply_clip_mode_vis()
 	_cp_refresh()
+	_cp_fit_sync.call_deferred() ## 显隐后待布局生效再量（画布随新视口高自适应）
 
 ## 总体预览=从头开始（全链自动选章——章间流转语义）
 func _clip_overall_preview() -> void:
@@ -1052,6 +1012,8 @@ func _cp_refresh(_f: int = -1) -> void:
 			_:
 				eri = -1
 		_cp_canvas.set_state(_ch_rows, _tl_canvas.playhead_frame, _clip_lengths_map(), eri)
+		if _tl_frame_lbl != null:
+			_tl_frame_lbl.text = "帧 %d" % int(_tl_canvas.playhead_frame) ## 【m199】帧读数（中央画布信息行迁底坞——"中央只留预览"）
 
 func _build_preview_canvas() -> Control:
 	var cpc_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/clip_preview_canvas.gd")
@@ -1100,6 +1062,22 @@ func _preview_active_clip() -> void:
 	_set_status("预演：片段 %s 的事件 %s 不在事件表" % [act_nm, ev_nm])
 
 ## —— 底坞：工具条+总剪辑时间轴 ——
+var _tl_scroll: ScrollContainer = null ## 【m199】时间轴竖滚保护（行数超中央保底时坞内滚·不挤没中央）
+var _tl_exit_btn: Button = null ## 返回关卡剪辑（编辑/预览态可见——原画布内手绘假按钮撤销）
+var _tl_frame_lbl: Label = null ## 帧读数（中央画布信息行迁此——"中央只留预览"）
+
+## 工具条小按钮（紧凑 13 号字：行高 31→27·按钮变窄——【m199】顶底空间浪费整治）
+func _tl_tool_btn(parent: Control, text: String, cb: Callable, tip: String = "") -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 13)
+	if tip != "":
+		b.tooltip_text = tip
+	b.pressed.connect(cb)
+	parent.add_child(b)
+	return b
+
 func _build_timeline_panel() -> Control:
 	var v := VBoxContainer.new()
 	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1107,28 +1085,55 @@ func _build_timeline_panel() -> Control:
 	var tools := HBoxContainer.new()
 	tools.add_theme_constant_override("separation", 2)
 	v.add_child(tools)
-	## 【m198 作者令】播放/停止/左右=底坞时间轴工具条（自中央预览区迁入——
-	## 预览区只留画布+缩放条；Z 循环/预演撤：循环=章节 loop 参数·预演=快照自动化）
-	for pb in [["‹", func(): _tl_step(-10)], ["▶", _tl_toggle_play], ["⏹", _tl_stop], ["›", func(): _tl_step(10)]]:
-		var pb2 := Button.new()
-		pb2.text = str(pb[0])
-		pb2.focus_mode = Control.FOCUS_NONE
-		pb2.pressed.connect(pb[1])
-		tools.add_child(pb2)
-	_tl_play_btn = tools.get_child(2) ## ▶ 按钮位（播放态图标切换沿用）
+	var cap_lbl := func(t: String, tip: String) -> Label:
+		var l: Label = _shell_cls_v2.make_label(t, true, 10)
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		l.tooltip_text = tip
+		tools.add_child(l)
+		return l
+	var gap := func(w: float) -> void:
+		var g := Control.new()
+		g.custom_minimum_size = Vector2(w, 0)
+		tools.add_child(g)
+	## 播放/步进组（【m198】自中央迁入——预览区只留画布）
+	_tl_tool_btn(tools, "‹", func(): _tl_step(-10), "后退 10 帧")
+	_tl_play_btn = _tl_tool_btn(tools, "▶", _tl_toggle_play, "播放/暂停（空格=从锚点播放·暂停移除播放头）")
+	_tl_tool_btn(tools, "⏹", _tl_stop, "停止（锚点回开头·Enter）")
+	_tl_tool_btn(tools, "›", func(): _tl_step(10), "前进 10 帧")
+	gap.call(8.0)
+	## 【m199】返回关卡剪辑=真按钮（原时间轴画布顶部手绘"⏴ 退出本章节的编辑"与章名带
+	## 重叠且被播放头线贯穿——撤销；双击 Esc 同效）
+	_tl_exit_btn = _tl_tool_btn(tools, "⏴ 返回关卡剪辑", _clip_exit_to_chain, "退出章节剪辑/预览回到关卡剪辑（双击 Esc 同效）")
+	_tl_exit_btn.visible = false
+	_tl_frame_lbl = _shell_cls_v2.make_label("帧 0", false, 12)
+	_tl_frame_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_tl_frame_lbl.tooltip_text = "当前预览帧（=播放头）\n时间轴上：滚轮=±10 帧读帧｜Ctrl+滚轮=时间轴缩放\n右键=锚点定位（播放起点）"
+	tools.add_child(_tl_frame_lbl)
+	gap.call(10.0)
 	for tn in [["✂ 切片", _tl_tool_stub.bind("切片")],
 			["⧉ 复制", _tl_tool_stub.bind("复制（Ctrl+拖片段块=复制条目）")],
 			["🗑 删除选中片段", _tl_del_sel_clip],
 			["🧲 吸附", _tl_toggle_snap],
 			["＋ 新建章节", _tl_add_chapter],
-			["＋ 新建片段", _tl_add_clip],
-			["－", _tl_zoom_out], ["100%", _tl_zoom_reset], ["＋", _tl_zoom_in]]:
-		var b := Button.new()
-		b.text = tn[0]
-		b.focus_mode = Control.FOCUS_NONE
-		b.pressed.connect(tn[1])
-		tools.add_child(b)
-	tools.add_child(_shell_cls_v2.make_label("拖片段块=锚定起始 tick｜Ctrl+拖=复制｜点选+🗑=删除｜🧲=对齐事件帧", true, 10))
+			["＋ 新建片段", _tl_add_clip]]:
+		_tl_tool_btn(tools, str(tn[0]), tn[1])
+	gap.call(10.0)
+	## 时间轴缩放（横轴像素/帧——与预览缩放是两回事）
+	cap_lbl.call("时间轴", "时间轴缩放（横轴像素/帧）")
+	_tl_tool_btn(tools, "－", _tl_zoom_out, "时间轴缩小")
+	_tl_tool_btn(tools, "100%", _tl_zoom_reset, "时间轴缩放复位")
+	_tl_tool_btn(tools, "＋", _tl_zoom_in, "时间轴放大")
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tools.add_child(sp)
+	gap.call(6.0)
+	## 【m199 作者令】预览缩放四按钮=时间轴工具条**右侧**（右坞正下方）——
+	## ＋/－/1:1/适配（中央画布周边不留任何别的元素）
+	cap_lbl.call("预览", "预览画布缩放（画布上滚轮同效·角色界面预览同款）")
+	_tl_tool_btn(tools, "＋", func(): _cp_canvas.zoom_in(), "预览画布放大")
+	_tl_tool_btn(tools, "－", func(): _cp_canvas.zoom_out(), "预览画布缩小")
+	_tl_tool_btn(tools, "1:1", func(): _cp_canvas.zoom_100(), "预览 1:1（每像素对应——超出视口出滚动条）")
+	_tl_tool_btn(tools, "适配", func(): _cp_canvas.zoom_fit(), "预览自适应高度（默认规格）")
 	var tl_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/timeline_canvas.gd")
 	_tl_canvas = tl_cls.new()
 	_tl_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1180,8 +1185,36 @@ func _build_timeline_panel() -> Control:
 	if not _tl_canvas.chara_clip_dropped.is_connected(_tl_on_chara_clip_dropped):
 		_tl_canvas.chara_clip_dropped.connect(_tl_on_chara_clip_dropped) ## 【m171】素材片段拖到角色轨=搭载
 	_tl_canvas.set_rows(_ch_rows)
-	v.add_child(_tl_canvas)
+	## 【m199 作者令】时间轴最小高=最内侧 UI（行数）决定——外层竖滚保护
+	var tsc := ScrollContainer.new()
+	tsc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tsc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tsc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tsc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	tsc.add_child(_tl_canvas)
+	v.add_child(tsc)
+	_tl_scroll = tsc
+	_tl_canvas.minimum_size_changed.connect(_tl_fit_scroll)
+	if _shell_v2 != null and _shell_v2.main_split() != null:
+		if not _shell_v2.main_split().resized.is_connected(_tl_fit_scroll):
+			_shell_v2.main_split().resized.connect(_tl_fit_scroll)
+	_tl_fit_scroll.call_deferred()
 	return v
+
+## 【m199 作者令】时间轴最小高=行数驱动（timeline_canvas._relayout 按行数即时重算——
+## 不再定值 200/420：空缺=下限高于内容所需·末行被裁=行数变多最小高不跟随）。
+## 坞的"此刻需要高"=行数（封顶=中部行保底 240——行数多到放不下时坞内竖滚）→分割条
+## 贴合它（无空缺）；**可拖缩下限**=基础四轨高（内层滚动框 min——"又不能拖动"根除：
+## 角色多时仍可把坞拖小·时间轴在坞内滚动，把高度让给预览）
+func _tl_fit_scroll() -> void:
+	if _tl_scroll == null or _tl_canvas == null or _shell_v2 == null:
+		return
+	var need: float = _tl_canvas.get_combined_minimum_size().y
+	var vs: VSplitContainer = _shell_v2.main_split()
+	var avail: float = maxf(vs.size.y - 240.0 - 4.0 - 48.0, 70.0) ## 48=工具条 27+间距 4+坞内边距 8+余量
+	var want: float = minf(need, avail)
+	_tl_scroll.custom_minimum_size = Vector2(0, minf(_tl_canvas.base_floor_h(), need))
+	_shell_v2.set_bottom_pref(want + 39.0) ## 39=工具条 27+间距 4+坞内边距 8（实测坞 233−时间轴 194）
 
 ## 片段名→长度映射（块宽+拖动锚定用）
 func _clip_lengths_map() -> Dictionary:
@@ -2220,8 +2253,10 @@ func _build_clip_right_dock() -> Control:
 	_trig_pick.item_selected.connect(_trig_pick_changed)
 	tr.add_child(_trig_pick)
 	var scope_o := OptionButton.new()
+	## 【m199】条目文案收短（原括注约 290px=OptionButton 最小宽撑宽右坞的来源——说明转悬停）
 	scope_o.add_item("局部章节（local_triggers）")
-	scope_o.add_item("全局章节（globe_triggers——globe_ 前缀语义/所有章节）")
+	scope_o.add_item("全局章节（globe_triggers）")
+	scope_o.tooltip_text = "作用域——局部章节：仅本章 local_triggers；全局章节：globe_triggers（globe_ 前缀语义/所有章节）"
 	scope_o.item_selected.connect(func(i: int):
 		_trig_scope = i
 		_refresh_trigger_list())
@@ -2252,7 +2287,38 @@ func _build_clip_right_dock() -> Control:
 	tabs.add_child(cpt)
 	_refresh_clip_prop()
 	_refresh_trigger_list()
-	return tabs
+	## 【m199 作者令】右坞"UI 显示不全"：五个标签页标题在 270px 坞宽内放不下（TabContainer
+	## 自带标签条溢出=只显两个+翻页箭头）——改**等分坞宽的自绘标签头**（11 号字·五页全显）；
+	## 容器自带标签条隐藏；current_tab 语义不变（tab_changed 双向同步·外部跳转照旧）
+	tabs.tabs_visible = false
+	var wrap := VBoxContainer.new()
+	wrap.add_theme_constant_override("separation", 4)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 2)
+	wrap.add_child(head)
+	var tgroup := ButtonGroup.new()
+	for ti in tabs.get_tab_count():
+		var tb := Button.new()
+		tb.text = tabs.get_tab_title(ti)
+		tb.toggle_mode = true
+		tb.button_group = tgroup
+		tb.focus_mode = Control.FOCUS_NONE
+		tb.button_pressed = (ti == 0)
+		tb.add_theme_font_size_override("font_size", 11)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_shell_v2.style_dock_tab(tb, ti == 0)
+		tb.toggled.connect(func(on: bool):
+			_shell_v2.style_dock_tab(tb, on)
+			if on:
+				tabs.current_tab = ti)
+		head.add_child(tb)
+	tabs.tab_changed.connect(func(idx: int):
+		for bi in head.get_child_count():
+			var hb := head.get_child(bi) as Button
+			hb.set_pressed_no_signal(bi == idx)
+			_shell_v2.style_dock_tab(hb, bi == idx))
+	wrap.add_child(tabs)
+	return wrap
 
 func _clip_prop_manage() -> void:
 	_ws_pick("clip")
@@ -2543,7 +2609,7 @@ func _build_fieldcv_page() -> Control:
 	newr.pressed.connect(_fc_add_rule)
 	ftools.add_child(newr)
 	ftools.add_child(_shell_cls_v2.make_label("点选规则框→右坞编辑字段｜拖框体/角柄=改范围", true, 10))
-	_fc.box_written.connect(_fc_on_box)
+	## 【m199 顺手】重复 connect 撤（上方已接——每次建场地画布报 ERROR "already connected"）
 	v.add_child(_fc)
 	v.add_child(_shell_cls_v2.make_label("场地 400×400（与战场同坐标）——框线拖拽编辑范围，保存走规则表单页", true, 10))
 	return v
@@ -3329,6 +3395,24 @@ func _build_chara_dock_pos() -> Control:
 	var v := VBoxContainer.new()
 	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_theme_constant_override("separation", 6)
+	## 【m199 作者令】角色/弹幕切换钮归位——原顶栏专行撤销（"不能让它专门占据一行
+	## 顶栏的空间…放进角色运动的右坞"）：位置页右坞首行（_select_chara 仍同步其文案）
+	var swrow := HBoxContainer.new()
+	swrow.add_theme_constant_override("separation", 4)
+	v.add_child(swrow)
+	_top_switch_chara = Button.new()
+	_top_switch_chara.text = "角色: %s ▾" % (_chara_current if _chara_current != "" else "—")
+	_top_switch_chara.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_top_switch_chara.focus_mode = Control.FOCUS_NONE
+	_top_switch_chara.tooltip_text = "角色列表（双击=切换当前调整的角色；可新建）"
+	_top_switch_chara.pressed.connect(_open_chara_switcher)
+	swrow.add_child(_top_switch_chara)
+	var dm_btn := Button.new()
+	dm_btn.text = "弹幕 ▾"
+	dm_btn.focus_mode = Control.FOCUS_NONE
+	dm_btn.tooltip_text = "弹幕事件列表（双击=跳到该事件）"
+	dm_btn.pressed.connect(_open_danmaku_switcher)
+	swrow.add_child(dm_btn)
 	var mp_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/motion_panel.gd")
 	var mp: Control = mp_cls.new()
 	mp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3471,8 +3555,26 @@ func _mount_ws_docks(page_key: String) -> void:
 			_:
 				_ws_dock_cache[cache_key] = {"right": _build_dock_note("检查器（%s 工作区）——随批次迁移（解答案§4）" % ws),
 					"bottom": _build_dock_note("预览 / 总剪辑时间轴（对换批复）——随批次迁移")}
+	_dock_autowrap(_ws_dock_cache[cache_key]["right"])
 	rd.add_child(_ws_dock_cache[cache_key]["right"])
 	bc.add_child(_ws_dock_cache[cache_key]["bottom"])
+	## 【m199 作者令】底坞最小高=最内侧 UI 决定（不定值）：时间轴坞/占位说明坞=紧贴内容
+	## （内容 min 变化分割条自动跟随·用户拖过=自定义不再跟随）；真内容坞（弹幕列表）
+	## 沿用初始 150（内容更大则让位）——几何取证：占位说明坞曾定值 150 白吃 110px
+	_shell_v2.set_bottom_fit(150.0 if ws == "danmaku" else 0.0, ws)
+	if ws == "clip":
+		_tl_fit_scroll.call_deferred() ## set_bottom_fit 清偏好高→挂载后按行数重给
+
+## 【m199 作者令】右坞"UI 显示不全/有空缺"根治之一：长说明字不换行=标签最小宽=整段字宽
+## （实测单条 ≈480px）→切到该页右坞被撑宽、中央被挤——坞内长标签一律自动换行
+func _dock_autowrap(n: Node) -> void:
+	if n is Label:
+		var l: Label = n
+		if l.autowrap_mode == TextServer.AUTOWRAP_OFF and l.text.length() >= 16:
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for c in n.get_children():
+		_dock_autowrap(c)
 
 func _build_dock_note(text: String) -> Control:
 	var p: Control = _shell_cls_v2.make_field_placeholder(text)
@@ -4329,9 +4431,9 @@ const _PARAM_DOCS := {
 }
 const _HELP_WS := {
 	"danmaku": "弹幕工作区：中央=参数面板（通用参数/弹幕表达/使用者）；右坞=色板（含事件颜色 AB 面）/展示/工具；底坞=表达式速查。",
-	"clip": "关卡剪辑工作区（m184 作者令·主界面）：中央=关卡剪辑（时间轴章块横排——双击章节名带进入该章剪辑·⏴退出返回关卡剪辑）/章节数据/片段管理；右坞=片段属性三标签；底坞=总剪辑时间轴（锚点楔形旗=播放起点·空格播放/暂停·⏹停止·拖片段块锚定 tick·Ctrl+拖=复制·右键=锚点空降·素材拖入=落点幽灵预览）。跨章流转（goto/skip/transition）=逻辑工作区节点图承担。",
+	"clip": "关卡剪辑工作区（主界面）\n· 关卡态：中央=章节节点图——单击=选中章节（底坞=该章时间轴）｜左键双击=进入章节剪辑（中央=该章预览·底坞时间轴编辑）｜右键双击=直接预览该章｜顶部「▶ 总体预览」=从头开始。\n· 章节剪辑/预览态：中央只有预览画布（场地背景+角色贴图+弹幕快照=播放头帧状态重建）；返回=底坞「⏴ 返回关卡剪辑」或双击 Esc。\n· 底坞工具条：‹/›=±10 帧｜▶=逐帧播放（空格=从锚点播放/暂停——暂停移除播放头）｜⏹=停止（Enter 同效·锚点回开头）｜「帧 N」=当前预览帧。\n· 底坞右侧「预览」组=预览画布缩放：＋/－/1:1（每像素对应·超出视口出滚动条）/适配（自适应高度·默认规格）；画布上滚轮同效。「时间轴」组=时间轴横轴缩放（两回事）。\n· 时间轴操作：滚轮=±10 帧读帧｜Ctrl+滚轮=时间轴缩放｜拖片段块=锚定起始 tick｜Ctrl+拖=复制｜点选+🗑=删除｜🧲=对齐事件帧｜右键=锚点定位（播放起点·金色楔形旗）｜红线=播放头（仅播放中可见）。\n· 章节剪辑模式的改动与关卡同存（不询问）。右坞=片段属性五标签。跨章流转（goto/skip/transition）=逻辑工作区节点图承担。",
 	"chapter": "关卡工作区：中央=章节链块链（点选章块）/章节数据；右坞=章节属性（下拉/勾选/行编辑器）；底坞=时间轴。运动关键帧=时间轴金色菱形拖动。",
-	"chara": "角色工作区：中央=火力点配置图（拖拽写回）/数据表单/杂兵；右坞=四标签检查器。",
+	"chara": "角色工作区：中央=位置（火力点配置图·拖拽写回）/数据表单/杂兵。位置页右坞=「角色 ▾／弹幕 ▾」切换钮（角色列表双击=切换当前调整的角色）+角色运动面板（单轨·素材库「角色运动」可拖入·▶ 播放=主画布运动预览·⤓ 落地本章=积分成关键帧写回章节 moves）+模特配置；数据表单页右坞=检查器。",
 	"logic": "逻辑工作区：节点图——右键划过连线=切断；左键点线±5px=抓起重连；左键端口=引线。",
 	"field": "场地工作区：场地画布（框线拖拽改范围）+规则表单+排布。",
 }
@@ -4516,22 +4618,32 @@ func _open_help_panel() -> void:
 		_help_panel = null
 		return
 	_help_panel = PanelContainer.new()
-	var wrap2 := MarginContainer.new()
-	for m9 in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		wrap2.add_theme_constant_override(m9, 12)
-	_help_panel.add_child(wrap2)
+	## 【m199 作者令】"介绍用在指引区"——界面字幕撤进来后文本变长：面板改**不透明底**
+	## （此前透明=文字压在画布/工具条上难读）+正文入滚动框（高度封顶·不盖到切换条）
+	var hsb := StyleBoxFlat.new()
+	hsb.bg_color = _shell_cls_v2.C_SHELL
+	hsb.border_color = _shell_cls_v2.C_ACCENT2
+	hsb.set_border_width_all(1)
+	hsb.set_corner_radius_all(6)
+	hsb.set_content_margin_all(12)
+	_help_panel.add_theme_stylebox_override("panel", hsb)
 	var box9 := VBoxContainer.new()
 	box9.add_theme_constant_override("separation", 8)
-	wrap2.add_child(box9)
+	_help_panel.add_child(box9)
 	var t9 := Label.new()
-	t9.text = "指引 —— %s" % _ws_current
+	var ws_names := {"chara": "角色", "danmaku": "弹幕", "clip": "关卡剪辑", "chapter": "关卡", "logic": "逻辑", "field": "场地"}
+	t9.text = "指引 —— %s" % str(ws_names.get(_ws_current, _ws_current))
 	t9.add_theme_font_size_override("font_size", 16)
 	box9.add_child(t9)
+	var hsc := ScrollContainer.new()
+	hsc.custom_minimum_size = Vector2(560, minf(380.0, maxf(size.y - 300.0, 160.0)))
+	hsc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box9.add_child(hsc)
 	var info := Label.new()
 	info.text = str(_HELP_WS.get(_ws_current, "（该工作区说明待补）"))
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.custom_minimum_size = Vector2(460, 0)
-	box9.add_child(info)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hsc.add_child(info)
 	var keys := Label.new()
 	keys.text = "常用键：Ctrl+S 保存｜Ctrl+Shift+S 另存｜空格=播放/暂停（剪辑/关卡）｜双击/=本窗"
 	keys.add_theme_font_size_override("font_size", 11)
@@ -7899,6 +8011,7 @@ func _dialog_reparent(dlg: Window, center_size: Vector2i = Vector2i(), do_popup 
 func _set_status(t: String) -> void:
 	if _status != null: ## 【m168】裸实例（探针/批量转换）无 UI 判空
 		_status.text = t
+		_status.tooltip_text = t ## 【m199】字幕单行省略——全文悬停可读
 	else:
 		print("[状态] " + t)
 

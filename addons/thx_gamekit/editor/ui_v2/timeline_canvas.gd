@@ -63,7 +63,16 @@ var rows: Array = [] ## 章节编辑副本（同源 _ch_rows）
 var px_per_frame := 0.35
 var playhead_frame := 0
 var anchor_frame := 0 ## 【m154 A2】锚点=播放起点（楔形旗——标签旗同语言）
-var head_visible := true ## 暂停=播放头移除（锚点不动）
+## 【m199 作者令】此前默认常显=红线自始至终立在锚点旁（"每个章节编辑点击后莫名出现的那根
+## 不知道意义为何的线条"）——改默认隐藏：只在播放时出现；setter 带重绘（暂停即消失——
+## 此前直接赋值不触发重绘=红线残留到下一次鼠标经过）
+var head_visible := false:
+	set(v):
+		if head_visible == v:
+			return
+		head_visible = v
+		queue_redraw()
+## 播放头=**纯播放推进指示器**（m155 A2）——仅播放中可见；暂停/停止移除（锚点不动）
 var playing := false ## 【m155 A2】播放中镜像（编辑器同步——拖锚点不碰播放头用）
 var sel_row := -1
 var _lane_h := 26.0
@@ -291,7 +300,15 @@ func _relayout() -> void:
 		var w := dur * px_per_frame
 		_row_offsets.append({"ri": ri, "x0": x, "x1": x + w, "dur": dur})
 		x += w + 8.0
-	custom_minimum_size = Vector2(0, clampf(_lane_y(_vrows.size()) + 8.0, 200.0, 420.0)) ## 行数驱动高度（轨道树自动生长——上限防底坞撑爆）
+	## 【m199 作者令】最小高=**行数驱动**（最内侧 UI 即下限——不定值）：此前 clamp(…,200,420)
+	## =空缺（4 行只需 164 被撑到 200·拖不动）+末行被裁（行数变多最小高不跟随·几何取证
+	## 「背景」轨越出画布底 12px）；封顶保护改由宿主 ScrollContainer 承担（_tl_fit_scroll）
+	custom_minimum_size = Vector2(0, _lane_y(_vrows.size()) + 8.0)
+
+## 【m199】基础轨高（常驻四轨：角色 1 轨+触发器+音乐+背景）——宿主滚动框的可拖缩下限：
+## 少于它=基础轨显示不全；行数更多时坞按行数贴合、拖小后在坞内滚动
+func base_floor_h() -> float:
+	return ROWS_TOP + 4.0 * (_lane_h + 4.0) + 8.0
 
 func _rebuild_tracks() -> void:
 	## 轨道树行序（m174 作者令·实例化）：**每个 chars 条目=一个实例行**（`名#2` 同名
@@ -451,20 +468,18 @@ func _draw() -> void:
 		draw_string(ThemeDB.fallback_font, Vector2(4, ly + _lane_h - 8), lbl, HORIZONTAL_ALIGNMENT_LEFT, LABEL_W - 8.0, 10, lc)
 		draw_line(Vector2(LABEL_W - 2.0, ly), Vector2(LABEL_W - 2.0, ly + _lane_h), C_BORDER, 1.0)
 	## 时间刻度（【m176 B1 时基契约】单位=帧·60fps——主刻度 60 帧=1 秒）
+	## 【m199 作者令】竖线一律止于轨道末行（不再画到画布底——"时间轴往整个工作区的延伸"观感）
+	var lanes_bot: float = _lane_y(_vrows.size()) - 4.0
 	var total_frames := int((w - LABEL_W) / px_per_frame)
 	var f := 0
 	while f <= total_frames:
 		var x := _fx(f)
-		draw_line(Vector2(x, 14), Vector2(x, _lane_y(_vrows.size())), C_BORDER, 1.0)
+		draw_line(Vector2(x, 14), Vector2(x, lanes_bot), C_BORDER, 1.0)
 		draw_string(ThemeDB.fallback_font, Vector2(x + 2, 11), str(f), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_TEXT_DIM)
 		f += 60
 	## 章块（章名带=ROWS_TOP 之上；【m177】按 offsets 自带 ri——编辑模式单章满幅）
-	var exit_rect := Rect2(LABEL_W + 6, 2, 118, 13)
-	if edit_mode:
-		draw_rect(exit_rect, Color("2a2a34"))
-		draw_rect(exit_rect, C_ACCENT2, false, 1.0)
-		draw_string(ThemeDB.fallback_font, Vector2(exit_rect.position.x + 6, 12), "⏴ 退出本章节的编辑", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_ACCENT2)
-		draw_string(ThemeDB.fallback_font, Vector2(exit_rect.position.x + 126, 12), "章节剪辑模式（改动与关卡同存——不询问）", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_TEXT_DIM)
+	## 【m199 作者令】画布内手绘「⏴ 退出本章节的编辑」+说明字撤（与章名带重叠·被播放头
+	## 线贯穿·仅 118×13 像素可点）——返回=底坞工具条真按钮「⏴ 返回关卡剪辑」/双击 Esc
 	for ro in _row_offsets:
 		var ri: int = int(ro["ri"])
 		var x0: float = ro["x0"]
@@ -472,7 +487,7 @@ func _draw() -> void:
 		var row: Dictionary = rows[ri]
 		var selc := C_ACCENT if ri == sel_row else C_BORDER
 		draw_rect(Rect2(x0, 16, x1 - x0, _lane_y(_vrows.size()) - 16), Color(1, 1, 1, 0.03), false, 1.0)
-		draw_line(Vector2(x1, 14), Vector2(x1, _lane_y(_vrows.size())), selc, 2.0)
+		draw_line(Vector2(x1, 14), Vector2(x1, lanes_bot), selc, 2.0)
 		draw_string(ThemeDB.fallback_font, Vector2(x0 + 4, 28), str(row.get("name", row.get("id", "?"))), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_ACCENT if ri == sel_row else C_TEXT_DIM)
 		## —— 角色轨：出场块+moves 菱形（本角色的行）——
 		if _row_drag >= 0:
@@ -496,17 +511,22 @@ func _draw() -> void:
 				_draw_music_row(row, ri, x0, x1, ly2)
 			elif kind2 == "bg":
 				_draw_bg_row(row, ri, x0, x1, ly2)
-	## 锚点（楔形旗——播放起点·A2 作者模型）
+	## 锚点（楔形旗——播放起点·A2 作者模型；竖线止于轨道末行）
 	var ax := _fx(anchor_frame)
-	draw_line(Vector2(ax, 2), Vector2(ax, size.y), Color(C_ACCENT2, 0.4), 1.0)
+	draw_line(Vector2(ax, 16), Vector2(ax, lanes_bot), Color(C_ACCENT2, 0.4), 1.0)
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(ax, 2), Vector2(ax + 16, 8), Vector2(ax, 14)]), C_ACCENT2)
-	## 播放头（红竖线+倒三角——当前时刻；暂停=移除·A2）
+	## 播放头（红竖线+倒三角+帧号——**仅播放中**：纯播放推进指示器·A2；竖线止于轨道末行）
 	if head_visible:
 		var hx := _fx(playhead_frame)
-		draw_line(Vector2(hx, 4), Vector2(hx, size.y), C_ACCENT, 1.5)
-		draw_colored_polygon(PackedVector2Array([Vector2(hx - 6, 4), Vector2(hx + 6, 4), Vector2(hx, 14)]), C_ACCENT)
-		draw_string(ThemeDB.fallback_font, Vector2(hx + 8, 24), str(playhead_frame), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_ACCENT)
+		draw_line(Vector2(hx, 16), Vector2(hx, lanes_bot), C_ACCENT, 1.5)
+		draw_colored_polygon(PackedVector2Array([Vector2(hx - 6, 2), Vector2(hx + 6, 2), Vector2(hx, 12)]), C_ACCENT)
+		draw_string(ThemeDB.fallback_font, Vector2(hx + 8, 11), str(playhead_frame), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_ACCENT)
+	elif playhead_frame != anchor_frame:
+		## 【m199】非播放态读帧标（滚轮 ±10 帧/拖动定位——帧号见底坞工具条「帧 N」）：
+		## 标尺内小三角，不画贯穿竖线
+		var sx := _fx(playhead_frame)
+		draw_colored_polygon(PackedVector2Array([Vector2(sx - 5, 2), Vector2(sx + 5, 2), Vector2(sx, 10)]), Color("3bc5ff"))
 	## 拖放落点预览（m157）
 	if _drop_active:
 		draw_rect(Rect2(_drop_hover - Vector2(14, 10), Vector2(28, 20)), Color(1, 1, 1, 0.14), false, 1.5)
@@ -734,6 +754,7 @@ func _gui_input(event: InputEvent) -> void:
 			else:
 				set_playhead(maxi(playhead_frame + (-10 if wb0.button_index == MOUSE_BUTTON_WHEEL_UP else 10), 0))
 				playhead_moved.emit(playhead_frame)
+			accept_event() ## 【m199】本控件消费（return≠消费——否则冒泡到外层 ScrollContainer 同拍竖滚）
 		return
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
@@ -748,14 +769,7 @@ func _gui_input(event: InputEvent) -> void:
 					queue_redraw()
 					edit_mode_changed.emit(true, ceri)
 				return
-			## 【m177】退出按钮
-			if edit_mode and Rect2(LABEL_W + 6, 2, 118, 13).has_point(mb.position):
-				edit_mode = false
-				edit_ri = -1
-				_relayout()
-				queue_redraw()
-				edit_mode_changed.emit(false, -1)
-				return
+			## 【m199】画布内退出假按钮撤（返回=宿主工具条真按钮「⏴ 返回关卡剪辑」）
 			## 【m171】双击角色轨行=折叠/展开（▸/▾——片段子轨随行出现/隐藏）
 			if mb.double_click:
 				var vi := _vrow_at_y(mb.position.y)

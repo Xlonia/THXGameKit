@@ -9,7 +9,8 @@ extends Control
 ##   ①_bg_sprite（Sprite2D）=背景图（帧 f 生效者——纹理缓存）
 ##   ②_stage=danmaku_preview_stage（embedded_mode·MultiMesh 弹幕管线——战场同款
 ##     流畅路径，取代逐弹 draw_texture_rect 直绘的批碎卡顿；position=org/scale=px）
-##   ③overlay（Node2D）=场地框/网格/角色剪影+判定圈/假设自机/片段条/播放头/文案
+##   ③overlay（Node2D）=场地框/网格/角色贴图+判定圈/假设自机（【m199】中央只留预览：
+##     片段条/播放头/信息行/文案撤——帧读数在底坞工具条「帧 N」）
 ##   帧状态重建（每帧 set_state→_rebuild_frame）：角色=在场门（enter/exit/timeout
 ##   +【m195 chara_clips 覆盖门：运动不越过角色片段左右侧——有搭载片段的角色运动
 ##   只在首片段 tick~末片段 tick+len 内生效】）+moves 积分（phy 自入场起·连续增量/
@@ -40,45 +41,48 @@ var edit_row := -1 ## 【m193 作者实测"拖了角色/运动/片段还是没�
 var _bg_sprite: Sprite2D = null ## 背景图层（z 底——帧 f 生效背景）
 var _stage: Node2D = null ## danmaku_preview_stage（MultiMesh 弹幕——战场同款管线）
 var _overlay: Node2D = null ## 前景层（框/角色/片段条/播放头/文案）
-var _org := Vector2(10, 10) ## 场地原点（布局算得——stage/bg/overlay 共用）
+var _org := Vector2(8, 8) ## 场地原点（布局算得——stage/bg/overlay 共用·画布内居中）
 var _px := 0.9 ## 场地像素比
 ## —— 【m198 作者令】预览投射=**1:1 像素基准+缩放**（不再整体拉伸压缩）：
 ## fit_mode=true（默认）=自适应屏幕高度；1:1（px=1.0）场地 400px 超视口=外层
 ## ScrollContainer 滚动条；滚轮=画布缩放（角色界面预览同款 ×1.12·0.5~3）
+## —— 【m199 作者令】"给整个画布做适配高度的适配"+"画布缩放时预览须同步缩放"：
+##   ①适配=场地高度吃满视口（外框高−预留）；预留按**屏幕像素**定值（含滚动条厚度——
+##     适配基准取外框高：滚动条显隐不改基准=无反馈振荡；此前 (h−64)/400 把预留随
+##     比例放大=视口 322px 时场地只有 258px）；
+##   ②缩放后叠层同步重绘（_sync_layout 此前只重排背景/弹幕舞台·场地框/网格/角色
+##     那层要等下一次帧重建才更新="必须点开预览才缩放"根因）；
+##   ③中央只留预览：画布内片段条/帧信息行/空态文案撤（帧读数=底坞工具条「帧 N」）。
+const FIT_PAD := 8.0 ## 场地四周边距（屏幕像素）
+const FIT_RESERVE := 24.0 ## 适配预留（上下边距 8+8+横滚动条厚度 8——宽度不足出横滚时仍不出竖滚）
 var zoom := 1.0
 var fit_mode := true
-var _fit_vp_h := 400.0 ## 适配基准（宿主传 ScrollContainer 视口高）
+var _fit_vp_h := 400.0 ## 适配基准（宿主传 ScrollContainer **外框**高）
 
 func set_fit_viewport(h: float) -> void:
-	_fit_vp_h = maxf(h, 120.0)
-	if fit_mode:
-		_sync_layout()
-		queue_redraw()
+	_fit_vp_h = maxf(h, 40.0)
+	_sync_layout()
 
 func zoom_in() -> void:
 	fit_mode = false
 	zoom = clampf(zoom * 1.12, 0.5, 3.0)
 	_sync_layout()
-	queue_redraw()
 
 func zoom_out() -> void:
 	fit_mode = false
 	zoom = clampf(zoom / 1.12, 0.5, 3.0)
 	_sync_layout()
-	queue_redraw()
 
 func zoom_100() -> void:
 	## 【m198 作者令】1:1 每像素对应（基准规格——玩家可点此按钮使用）
 	fit_mode = false
 	zoom = 1.0
 	_sync_layout()
-	queue_redraw()
 
 func zoom_fit() -> void:
 	## 默认规格=自适应屏幕高度（进入编辑器默认）
 	fit_mode = true
 	_sync_layout()
-	queue_redraw()
 
 func _gui_input(event: InputEvent) -> void:
 	## 【m198】滚轮=画布缩放（角色界面预览同款——视口移动=外层滚动条）
@@ -87,7 +91,6 @@ func _gui_input(event: InputEvent) -> void:
 		zoom = clampf(zoom * (1.12 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.12), 0.5, 3.0)
 		fit_mode = false
 		_sync_layout()
-		queue_redraw()
 		accept_event()
 
 ## —— 帧状态重建缓存（m191）——
@@ -110,37 +113,7 @@ func set_state(r: Array, ph: int, lens: Dictionary, edit_ri: int = -1) -> void:
 	_rebuild_frame(ph)
 	queue_redraw()
 
-## —— 全部片段条（跨章节摊平）：[{name, tick_f, len_f, ch}]；【m193】锁定编辑章=只取本章
-## （编辑模式播放头=章内帧——全链带会错亮异章片段）；【m197 单位对账】横带统一**帧**
-## （此前块=tick 播放头=帧——6 倍错位；入场裁剪 len（帧）同步反映）
-func _clips() -> Array:
-	var out: Array = []
-	for ci in rows.size():
-		var ch: Dictionary = rows[ci]
-		if edit_row >= 0 and ci != edit_row:
-			continue
-		for seg in str(ch.get("entrance_clips", "")).split(";", false):
-			var at := seg.find("@")
-			var nm := seg.substr(0, at) if at >= 0 else seg
-			var tk := seg.substr(at + 1).to_int() if at >= 0 else 0
-			var ln := -1
-			if at >= 0:
-				var tp := seg.substr(at + 1).strip_edges().split(":")
-				if tp.size() >= 2 and tp[1].strip_edges().is_valid_int():
-					ln = maxi(tp[1].strip_edges().to_int(), 1) ## 【m197】入场裁剪 len=帧（同 chapter_preview 口径）
-			var nat: int = int(lengths.get(nm, 100)) * ChapterData.TICK_FRAMES
-			var ln_f: int = (ln * ChapterData.TICK_FRAMES if ln > 0 else nat)
-			out.append({"name": nm, "tick_f": tk * ChapterData.TICK_FRAMES, "len_f": ln_f, "ch": str(ch.get("id", ""))})
-	return out
-
-func _active() -> Dictionary:
-	for c in _clips():
-		if playhead >= int(c["tick_f"]) and playhead < int(c["tick_f"]) + int(c["len_f"]):
-			return c
-	return {}
-
 func _ready() -> void:
-	custom_minimum_size = Vector2(300, 240) ## 【m197】降下限（小窗不溢出底坞——EXPAND 自适应吃满中央区）
 	clip_contents = true
 	## 【m195 预览显示专项】分层装配（渲染序=树序：背景→弹幕→前景）
 	_bg_sprite = Sprite2D.new()
@@ -154,19 +127,21 @@ func _ready() -> void:
 		add_child(_stage)
 	_overlay = _PreviewOverlay.new()
 	_overlay.host = self
-	_overlay.z_index = 10
+	## 【m199】z_index=10 撤——前景叠层曾凌驾一切同级控件之上（指引窗盖在画布上时
+	## 角色/网格从面板里透出来=取证截图实锤）；树序末位=已高于背景与弹幕舞台
 	add_child(_overlay)
 	resized.connect(_sync_layout)
 	call_deferred("_sync_layout")
 
-## 布局同步（org/px→背景与弹幕舞台变换；场地 400×400→px 缩放）
+## 布局同步（px→内容 min 尺寸；org=画布内居中；背景/弹幕舞台/前景叠层**同拍**）
+## 投射基准：fit=自适应高度（默认规格）/手动=zoom（1:1=每像素对应——场地超视口=外层
+## ScrollContainer 滚动条，**不整体拉伸压缩**）
 func _sync_layout() -> void:
-	## 【m198 作者令】投射基准：fit=自适应屏幕高度（默认规格）/手动=zoom（1:1=每
-	## 像素对应——场地超视口=外层 ScrollContainer 滚动条，**不整体拉伸压缩**）；
-	## 原点=左上定锚（滚动语义——不再垂直居中）；内容尺寸驱动 min（外层滚动）
-	_px = ((maxf(_fit_vp_h - 64.0, 120.0) / 400.0) if fit_mode else zoom)
-	_org = Vector2(12, 12)
-	custom_minimum_size = Vector2(400.0 * _px + 24.0, 400.0 * _px + 64.0) ## 场地+片段条带
+	_px = (clampf((_fit_vp_h - FIT_RESERVE) / 400.0, 0.05, 8.0) if fit_mode else zoom)
+	custom_minimum_size = Vector2(400.0 * _px + FIT_PAD * 2.0, 400.0 * _px + FIT_PAD * 2.0) ## 内容尺寸驱动外层滚动
+	## 场地在画布内居中（画布窄于内容时贴边距——滚动语义）
+	_org = Vector2(floorf(maxf((size.x - 400.0 * _px) * 0.5, FIT_PAD)),
+		floorf(maxf((size.y - 400.0 * _px) * 0.5, FIT_PAD)))
 	if _bg_sprite != null:
 		_bg_sprite.position = _org
 		if _frame_bg != null:
@@ -175,6 +150,9 @@ func _sync_layout() -> void:
 	if _stage != null:
 		_stage.position = _org
 		_stage.scale = Vector2(_px, _px)
+	if _overlay != null:
+		_overlay.queue_redraw() ## 【m199】前景叠层同拍重绘（缩放/改窗即同步——不同步缩放根因）
+	queue_redraw()
 
 ## =============================================================
 ## 帧状态重建（A7 锚点语义）
@@ -515,7 +493,6 @@ class _PreviewOverlay extends Node2D:
 			return
 		var org: Vector2 = host._org
 		var px: float = host._px
-		var f: int = int(host.playhead)
 		draw_rect(Rect2(org, Vector2(400, 400) * px), host.C_BORDER, false, 1.0)
 		var g := 0.0
 		while g <= 400.0:
@@ -556,47 +533,5 @@ class _PreviewOverlay extends Node2D:
 				draw_arc(p, 9.0 * px, 0.0, TAU, 24, host.C_CHAR, 1.8)
 			if fnt != null:
 				draw_string(fnt, p + Vector2(-20, -13), str(fc["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.92, 0.96, 1.0, 0.95))
-		## 片段条（场地下沿横带——【m197】帧单位统一：块/播放头/激活判定全帧）
-		var clips: Array = host._clips()
-		var band_y := org.y + 400.0 * px + 4.0
-		if band_y + 26.0 > host.size.y:
-			band_y = host.size.y - 26.0
-		var max_f := 10
-		for c in clips:
-			max_f = maxi(max_f, int(c["tick_f"]) + int(c["len_f"]))
-		var bw: float = host.size.x - 20.0
-		for c in clips:
-			var x0 := 10.0 + bw * float(int(c["tick_f"])) / float(max_f)
-			var x1 := 10.0 + bw * float(int(c["tick_f"]) + int(c["len_f"])) / float(max_f)
-			var act: bool = f >= int(c["tick_f"]) and f < int(c["tick_f"]) + int(c["len_f"])
-			var rect := Rect2(Vector2(x0, band_y), Vector2(maxf(x1 - x0, 3.0), 16.0))
-			draw_rect(rect, Color(host.C_CLIP.r, host.C_CLIP.g, host.C_CLIP.b, 0.65 if act else 0.25))
-			if act:
-				draw_rect(rect, host.C_CLIP, false, 1.5)
-			if fnt != null:
-				draw_string(fnt, rect.position + Vector2(3, 12), str(c["name"]),
-					HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 4, 10, host.C_TEXT if act else host.C_TEXT_DIM)
-		## 播放头（横带竖线——帧）
-		var hx := 10.0 + bw * float(f) / float(max_f)
-		draw_line(Vector2(hx, band_y - 2), Vector2(hx, band_y + 18), host.C_ACCENT, 1.5)
-		## 激活信息大字
-		var act2: Dictionary = host._active()
-		var chname := ""
-		for ch3 in host.rows:
-			if str(ch3.get("id", "")) == str(act2.get("ch", "")):
-				chname = "%s（%s）" % [str(ch3.get("name", "")), str(ch3.get("id", ""))]
-		if fnt != null:
-			var head := "tick %d　%s" % [f, ("▶ %s｜%s" % [str(act2.get("name", "")), chname]) if not act2.is_empty() else "（间隔——无激活片段）"]
-			draw_string(fnt, Vector2(10, 18), head, HORIZONTAL_ALIGNMENT_LEFT, host.size.x - 16, 13,
-				host.C_TEXT if not act2.is_empty() else host.C_TEXT_DIM)
-		## 空态提示（整章全空才出现——【m194】有角色不再误导"暂无片段"）
-		var ch_empty := true
-		var src_ch: Dictionary = (host.rows[host.edit_row] if host.edit_row >= 0 and host.edit_row < host.rows.size() else host._chapter_at(f))
-		if not src_ch.is_empty():
-			ch_empty = str(src_ch.get("chars", "")).strip_edges() == "" \
-				and str(src_ch.get("entrance_clips", "")).strip_edges() == "" \
-				and str(src_ch.get("chara_clips", "")).strip_edges() == "" \
-				and str(src_ch.get("moves", "")).strip_edges() == ""
-		if clips.is_empty() and (host._frame_chars as Array).is_empty() and ch_empty and fnt != null:
-			draw_string(fnt, Vector2(10, host.size.y / 2.0),
-				"本章暂无内容——在下方时间轴拖入角色/片段（素材库双击片段亦可）", HORIZONTAL_ALIGNMENT_LEFT, host.size.x - 16, 11, host.C_TEXT_DIM)
+		## 【m199 作者令】"不想再看到中央工作区的预览有任何别的东西了"——画布内片段条/
+		## 片段条播放头/帧信息大字/空态文案全部撤销（时间轴与帧读数在底坞工具条）

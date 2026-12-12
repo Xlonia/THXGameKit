@@ -6,10 +6,12 @@ extends VBoxContainer
 ##   ┌──────────────────────────────────┐
 ##   │ 主行：左素材库 220 ｜ 中央 ｜ 右检查器 330 │
 ##   ├──────────────────────────────────┤
-##   │ 底坞 232（预览/时间轴——对换批复）          │
+##   │ 底坞（最小高=最内侧 UI 内容驱动——m199 作者令：不定值）│
 ##   ├──────────────────────────────────┤
-##   │ 切换条 32：[角色][弹幕][剪辑][逻辑][场地][关卡] Ctrl+1..6 │
+##   │ 切换条：[角色][弹幕][关卡剪辑][逻辑][场地] Ctrl+1..5｜状态字幕｜常驻工具钮 │
 ##   └──────────────────────────────────┘
+## 【m199 作者令】原独立底栏（状态字幕+试炼场/弹幕预览/运算工具/参数工具）与顶栏
+## 「角色/弹幕」行撤销：前者并入切换条同一行，后者迁角色工作区·位置页右坞。
 ## 顶栏（文件/编辑/帮助+可行性检查+角色弹幕切换按钮+版本号）=编辑器层已有
 ## MenuBar 顶栏，v2 顶栏件随角色/弹幕工作区批次迁入。
 ## 无 class_name（编辑器 load 自定位挂接——免全局类缓存依赖）。
@@ -37,6 +39,12 @@ var _center_body: VBoxContainer
 var _right: VBoxContainer
 var _bottom: VBoxContainer
 var _switchbar: HBoxContainer
+var _vsplit: VSplitContainer = null
+var _bottom_hug := false ## 【m199 作者令】底坞紧贴内容（最小高=最内侧 UI——不定值）
+var _bottom_init := 0.0 ## 未拖动时的初始高（>0=下限为它·内容 min 更大则让位）
+var _bottom_custom := {} ## 工作区键→用户拖定的底坞高（会话内记忆）
+var _bottom_key := "" ## 当前底坞的工作区键
+var _bottom_pref := 0.0 ## 紧贴内容时的偏好高（内容下限之上的"此刻需要高"——宿主 set_bottom_pref）
 
 func _ready() -> void:
 	var bg := ColorRect.new()
@@ -81,17 +89,24 @@ func _ready() -> void:
 	_center = mid ## 中央槽=含头部行+主体的容器（编辑器往 _center_body 塞页）
 	_right = _dock_panel(270.0, true) ## 【m187 纠偏】纵向滚动（横滚撤销——内容自适配停靠）
 	inner_split.add_child(_right)
-	## 底坞（预览/时间轴——竖分割下半，用户可拖；最小 150）
+	_vsplit = vsplit
+	## 底坞（预览/时间轴——竖分割下半，用户可拖）
 	## 【m138 修正】底坞不吃 EXPAND（曾与中部对半分多余高度=左坞被裁成 240
-	## 高"一下子没了"）——默认吃最小值 150，多余全归中部行；拖柄仍可放大
+	## 高"一下子没了"）——多余全归中部行；拖柄仍可放大
+	## 【m199 作者令】最小高**不定值**——"总是有莫名其妙的空缺，又不能拖动"根因=
+	## 定值 150/200 下限高于内容所需（几何取证：时间轴 4 行只需 164 被撑到 200）；
+	## 改=最小高由最内侧 UI 决定（内容 min 驱动·set_bottom_fit 按工作区给初始高）
 	_bottom = _dock_panel(0.0, false)
-	_bottom.custom_minimum_size = Vector2(0, 150)
+	_bottom.custom_minimum_size = Vector2.ZERO
 	_bottom.size_flags_vertical = Control.SIZE_FILL
 	vsplit.add_child(_bottom)
-	## 【m138 确定性初始分割】split_offset 负值=从末端计——底坞初始固定吃
-	## 150（曾靠 EXPAND 旗标=VSplit 仍 50/50 对半分=左坞被裁成 240 高"没了"）
+	## split_offset 负值=从末端计（m138：曾靠 EXPAND 旗标=VSplit 仍 50/50 对半分）
 	vsplit.split_offset = -150.0
+	vsplit.dragged.connect(_on_split_dragged) ## 用户拖过=自定义尺寸（会话内按工作区记忆）
+	_bottom.minimum_size_changed.connect(_on_bottom_min_changed)
 	## 切换条 32（VBox 最后一行=永远不被分割挤占）
+	## 【m199 作者令】底栏（状态字幕+试炼场/弹幕预览/运算工具/参数工具）并入本行——
+	## 五切换钮｜字幕｜四按钮靠右（原独立底栏 44px 整行撤销）
 	_switchbar = HBoxContainer.new()
 	_switchbar.custom_minimum_size = Vector2(0, 32)
 	_switchbar.add_theme_constant_override("separation", 2)
@@ -161,6 +176,9 @@ func _dock_panel(min_w: float, scroll: bool) -> VBoxContainer:
 	var inner := VBoxContainer.new()
 	inner.name = "Inner"
 	inner.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	## 【m199 作者令】右坞"UI 显示不全/有空缺"根因=内层不横向撑满（几何取证：滚动
+	## 视口 262px 宽内层只占 200/69px——标签页被截+右侧空条）——补横向 EXPAND
+	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_child(inner)
 	## 【m140 撤销 m139 min-sync】"坞最小高≥内容最小高"与滚动对策**相克**：
 	## 下限上抬后 左坞347+底坞150=497 > 默认窗(1152×648)可用≈494 → 几像素
@@ -169,6 +187,54 @@ func _dock_panel(min_w: float, scroll: bool) -> VBoxContainer:
 	## 尺寸对策本体；防重叠由 split 尊重 min（min 保持小）+窗口 min_size 承担。
 	d.set_meta("inner", inner)
 	return d
+
+## 【m199 作者令】底坞最小高=最内侧 UI 决定（不定值）：
+##   initial>0=未拖动时的初始高（内容 min 更大则让位——弹幕等真内容坞沿用）；
+##   initial<=0=紧贴内容（内容 min 变化时分割条自动跟随）；key=工作区键——用户拖过
+##   分割条后该工作区记住拖定的高（切走再切回不丢·内容 min 更大则让位）
+func set_bottom_fit(initial: float, key: String = "") -> void:
+	_bottom_key = key
+	_bottom_pref = 0.0
+	if key != "" and _bottom_custom.has(key):
+		_bottom_hug = false
+		_bottom_init = float(_bottom_custom[key])
+	else:
+		_bottom_hug = initial <= 0.0
+		_bottom_init = maxf(initial, 0.0)
+	_apply_bottom_fit()
+
+## 紧贴内容时的偏好高（宿主给"内容此刻需要的高"——如时间轴行数；比内容下限大则按它，
+## 比下限小则按内层滚动框的下限=用户仍可把坞拖到更小·内容在坞内滚动）
+func set_bottom_pref(h: float) -> void:
+	if is_equal_approx(_bottom_pref, maxf(h, 0.0)):
+		return
+	_bottom_pref = maxf(h, 0.0)
+	if _bottom_hug:
+		_apply_bottom_fit()
+
+func _on_split_dragged(ofs: int) -> void:
+	_bottom_hug = false
+	if _bottom_key != "":
+		_bottom_custom[_bottom_key] = _vsplit.size.y - float(ofs) - 4.0 ## 分割条之下=底坞高
+
+func _apply_bottom_fit() -> void:
+	if _vsplit == null or _bottom == null:
+		return
+	var mn: float = _bottom.get_combined_minimum_size().y
+	var want: float = maxf(mn, _bottom_pref) if _bottom_hug else maxf(_bottom_init, mn)
+	_vsplit.split_offset = -maxf(want, 1.0)
+
+func _on_bottom_min_changed() -> void:
+	if _bottom_hug:
+		_apply_bottom_fit()
+
+## 中部⇅底坞 竖分割（宿主量取可用高——时间轴等"内容驱动最小高"的封顶计算用）
+func main_split() -> VSplitContainer:
+	return _vsplit
+
+## 切换条（五工作区钮之后由宿主追加：状态字幕+常驻工具按钮——m199 底栏并入）
+func switchbar() -> HBoxContainer:
+	return _switchbar
 
 ## —— 槽访问（编辑器挂接点；返回各坞实际内容容器）——
 func left_dock() -> VBoxContainer:
@@ -217,6 +283,19 @@ func _style_switch_button(b: Button, on: bool) -> void:
 	sb.bg_color = C_ACCENT if on else C_PANEL
 	sb.border_color = C_ACCENT if on else C_BORDER
 	sb.set_border_width_all(1)
+	for st in ["normal", "hover", "pressed", "focus"]:
+		b.add_theme_stylebox_override(st, sb)
+	b.add_theme_color_override("font_color", Color.WHITE if on else C_TEXT_DIM)
+	b.add_theme_color_override("font_hover_color", C_TEXT)
+	b.add_theme_color_override("font_pressed_color", Color.WHITE)
+
+## —— 右坞标签头钮样式（【m199】等分坞宽自绘标签头——TabContainer 自带标签条在 270px
+## 坞宽内放不下五页=只显两个；激活=主红底白字/未激活=透明底次字——中央头部页签同语言）——
+func style_dock_tab(b: Button, on: bool) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = C_ACCENT if on else Color.TRANSPARENT
+	sb.set_corner_radius_all(3)
+	sb.set_content_margin_all(3)
 	for st in ["normal", "hover", "pressed", "focus"]:
 		b.add_theme_stylebox_override(st, sb)
 	b.add_theme_color_override("font_color", Color.WHITE if on else C_TEXT_DIM)
