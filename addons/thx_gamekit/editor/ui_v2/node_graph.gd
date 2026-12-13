@@ -12,6 +12,13 @@ extends Control
 ## serialize()/deserialize()=JSON（每章流程文件持久化由编辑器层管）。
 ## 无 class_name（编辑器 load 自定位挂接）。
 ## =============================================================
+## 【流程 F1·作者批复 20261214（批复 8）】"penpot 草稿和实现案都有说的……现在直接
+## 在这上面改就是了"——原地改造为**一张图=一个脚本**（不多开界面）：
+##   · 操作节点（func）补「接续」连接槽——触发器→操作→操作 画得成链（流程形·圆）
+##   · 触发器节点（trig）读预设表：首槽「预设」双击=选框；其后=该预设的形参槽
+##   · 值槽也可作落线端（"需外部提供→向左拉曲线"：命题嵌套→条件、目标选择器→选择器形参）
+##   · 节点语义/编译=内核 FlowGraph（本文件只管绘制与交互）；任何改动发 graph_changed
+## =============================================================
 const C_PANEL := Color("22222a")
 const C_CANVAS := Color("141419")
 const C_BORDER := Color("33333d")
@@ -21,11 +28,16 @@ const C_ACCENT := Color("b50321")
 const C_ACCENT2 := Color("eeb30b")
 const C_TEXT := Color("e8e8e8")
 const C_TEXT_DIM := Color("9a9aa5")
+const C_BAD := Color("ff4d4d")
 
 signal selection_changed(node: Dictionary)
+signal graph_changed  ## 【流程 F1】结构/参数改动（连接/断开/换预设/改值/增删节点）——编辑器层重编译+检查
 
 var nodes: Array = [] ## [{id,type,title,top_open,pos:Vector2,params:[{name,kind,value,from}]}]
 var sel_id := ""
+var error_ids: Dictionary = {} ## 【流程 F1】编译结构错涉及的节点 id（红框）
+var warn_ids: Dictionary = {}  ## 提醒涉及的节点 id（琥珀框）
+var _id_seq := 0
 var _drag_node := "" ## 拖动中的节点 id
 var _drag_off := Vector2.ZERO
 var _link_from := "" ## 拉线中的源节点 id（右端口）
@@ -37,10 +49,13 @@ var _cut_moved := false
 var _cut_from := Vector2.ZERO
 var _cut_last := Vector2.ZERO
 var _param_edit: Dictionary = {} ## 【m165 A12 v2】节点内形参输入框 {"le", "id", "pi"}（空=未开）
+var _preset_menu: PopupMenu = null ## 【流程 F1】触发器节点「预设」选框
+var _preset_target := "" ## 选框目标节点 id
 
 const TYPE_COLOR := {
 	"trig": Color("c887ff"), "prop": Color("3bc5ff"),
 	"tsel": Color("3bff40"), "flow": Color("eeb30b"),
+	"func": Color("f05565"),
 }
 ## —— 端口形状（作者 1130 规范）：流程=圆/命题=三角/数字=方/列表=日/
 ## 字典=田/字符=C/字符串=W/泛型=X；不匹配不能连；X 连接后被目标形状
@@ -64,6 +79,12 @@ func _ready() -> void:
 	## 溢出绘制可见，鼠标判定区只有工具条一条高=节点拖拽失效真根因）
 	custom_minimum_size = Vector2(380, 280)
 	clip_contents = true
+	## 【流程 F1】预设选框（PopupMenu——按 章节/关卡/角色/符卡 分组；角色/符卡预设的
+	## 运行时适配随后批，照列但标明）
+	_preset_menu = PopupMenu.new()
+	_preset_menu.add_theme_font_size_override("font_size", 11)
+	_preset_menu.id_pressed.connect(_on_preset_picked)
+	add_child(_preset_menu)
 
 func _node_w(n: Dictionary) -> float:
 	return 226.0 if n["type"] == "tsel" else 263.0 ## func 节点宽=随形参数（_node_h 自适应）
@@ -72,40 +93,33 @@ func _node_h(n: Dictionary) -> float:
 	var ps: Array = n.get("params", [])
 	return 30.0 + ps.size() * 20.0 + (14.0 if n.get("top_open", false) else 0.0)
 
+## 端口几何：【流程 F1】出入口对齐各自槽位行——出口=首个槽行中线（有槽节点），
+## 入口=第 pi 个槽行中线（此前入口=22+20pi 恒比槽框高 16px，多槽节点的端口会压在
+## 上一行框里；单槽时代无人察觉）。接续槽都在 pi=0 → 接续线为水平直线。
 func _port_out(n: Dictionary) -> Vector2:
-	return Vector2(n["pos"].x + _node_w(n), n["pos"].y + 22.0)
+	return Vector2(n["pos"].x + _node_w(n), _port_y(n, 0))
 
 func _port_in(n: Dictionary, pi: int) -> Vector2:
-	return Vector2(n["pos"].x, n["pos"].y + 22.0 + pi * 20.0)
+	return Vector2(n["pos"].x, _port_y(n, pi))
 
+func _port_y(n: Dictionary, pi: int) -> float:
+	if (n.get("params", []) as Array).is_empty():
+		return n["pos"].y + 22.0
+	return n["pos"].y + 38.0 + pi * 20.0
+
+func _new_id(type: String) -> String:
+	_id_seq += 1
+	return "%s_%d_%d" % [type, Time.get_ticks_msec() % 100000, _id_seq]
+
+## 加节点（缺省槽=FlowGraph.make_node：trig=预设+形参；func=接续+形参；prop/tsel/flow 见内核）
 func add_node(type: String, pos: Vector2) -> String:
-	var id := "%s_%d" % [type, Time.get_ticks_msec() % 100000]
-	var title: String = TYPE_TITLE.get(type, type)
-	var params: Array = []
-	var out_dtype := "flow"
-	match type:
-		"func":
-			## 【m159 A12】形参由编辑器侧注入（FlowSignature.params_of——外供左输入口；
-			## 节点内输入框组件=v2 待）
-			params = []
-		"trig":
-			params = [{"name": "信号", "kind": "value", "value": "starter"}]
-		"prop":
-			params = [{"name": "接续", "kind": "conn", "value": "", "from": "", "dtype": "flow"},
-				{"name": "阈值", "kind": "value", "dtype": "num", "value": "60"}]
-			out_dtype = "prop" ## 命题节点输出=三角形
-		"tsel":
-			params = [{"name": "输入", "kind": "conn", "value": "", "from": "", "dtype": "prop"},
-				{"name": "选择器", "kind": "value", "dtype": "str", "value": "closest()"}]
-			out_dtype = "flow"
-		"flow":
-			params = [{"name": "ops", "kind": "conn", "value": "", "from": "", "dtype": "flow"}]
-	var n := {"id": id, "type": type, "title": title, "top_open": type == "flow",
-		"pos": pos, "params": params, "out_dtype": out_dtype}
+	var id := _new_id(type)
+	var n := FlowGraph.make_node(type, pos, id)
 	nodes.append(n)
 	sel_id = id
 	queue_redraw()
 	selection_changed.emit(get_node_by_id(id))
+	graph_changed.emit()
 	return id
 
 func get_node_by_id(id: String) -> Dictionary:
@@ -113,6 +127,25 @@ func get_node_by_id(id: String) -> Dictionary:
 		if n["id"] == id:
 			return n
 	return {}
+
+## —— 【流程 F1】节点语义写口（都经内核 FlowGraph——保持单一语义源）——
+func set_node_preset(id: String, preset: String) -> void:
+	var n := get_node_by_id(id)
+	if n.is_empty() or str(n["type"]) != "trig":
+		return
+	FlowGraph.set_preset(n, preset)
+	queue_redraw()
+	selection_changed.emit(n)
+	graph_changed.emit()
+
+func set_node_op(id: String, op: String) -> void:
+	var n := get_node_by_id(id)
+	if n.is_empty() or str(n["type"]) != "func":
+		return
+	FlowGraph.set_op(n, op)
+	queue_redraw()
+	selection_changed.emit(n)
+	graph_changed.emit()
 
 ## —— 【m150】连线三操作辅助（切断手势/抓线重连）——
 func _link_pts(a: Vector2, b: Vector2) -> PackedVector2Array:
@@ -127,7 +160,7 @@ func _line_at(p: Vector2) -> Dictionary:
 	for n in nodes:
 		for pi in n["params"].size():
 			var prm: Dictionary = n["params"][pi]
-			if prm["kind"] != "conn" or str(prm.get("from", "")) == "":
+			if str(prm.get("from", "")) == "":
 				continue
 			var src := get_node_by_id(str(prm["from"]))
 			if src.is_empty():
@@ -144,13 +177,15 @@ func unlink(to_id: String, pi: int) -> void:
 		return
 	n["params"][pi]["from"] = ""
 	queue_redraw()
+	graph_changed.emit()
 
 func _cut_segment(p0: Vector2, p1: Vector2) -> void:
 	## 右键手势：与手势段 [p0,p1] 相交的连线全部切断
+	var cut := false
 	for n in nodes:
 		for pi in n["params"].size():
 			var prm: Dictionary = n["params"][pi]
-			if prm["kind"] != "conn" or str(prm.get("from", "")) == "":
+			if str(prm.get("from", "")) == "":
 				continue
 			var src := get_node_by_id(str(prm["from"]))
 			if src.is_empty():
@@ -159,7 +194,10 @@ func _cut_segment(p0: Vector2, p1: Vector2) -> void:
 			for si in pts.size() - 1:
 				if Geometry2D.segment_intersects_segment(p0, p1, pts[si], pts[si + 1]) != null:
 					prm["from"] = ""
+					cut = true
 					break
+	if cut:
+		graph_changed.emit()
 	queue_redraw()
 
 ## 形状兼容：同名可连；任一为 any(X) 可连——X 侧连接后改为目标形状并标红
@@ -169,7 +207,7 @@ func _shape_ok(a: String, b: String) -> bool:
 func try_connect(from_id: String, to_id: String, pi: int) -> bool:
 	var src := get_node_by_id(from_id)
 	var dst := get_node_by_id(to_id)
-	if src.is_empty() or dst.is_empty() or pi >= dst["params"].size():
+	if src.is_empty() or dst.is_empty() or pi >= dst["params"].size() or from_id == to_id:
 		return false
 	var p: Dictionary = dst["params"][pi]
 	## 【m165 A12 v2】value 形参槽也可接外供线（输入框与连线双形态——手改文本即清线）
@@ -188,6 +226,7 @@ func try_connect(from_id: String, to_id: String, pi: int) -> bool:
 		src["gen_used"] = true
 	p["from"] = from_id
 	queue_redraw()
+	graph_changed.emit()
 	return true
 
 func delete_selected() -> void:
@@ -200,49 +239,28 @@ func delete_selected() -> void:
 	nodes = nodes.filter(func(x): return x["id"] != sel_id)
 	sel_id = ""
 	queue_redraw()
+	selection_changed.emit({})
+	graph_changed.emit()
 
-## —— 序列化（编辑器层落盘 flow JSON）——
-## 【流程 F0·20261213】存读对称：此前不存 out_dtype/func_op 与形参 hint/dflt，读回也不恢复
-## dtype——函数节点重开后失去身份（func_op 丢）、所有端口类型回落流程形。现全部保留；
-## 旧文件缺这些键时按缺省回落（向后兼容）。
+## —— 序列化（图即文件——FlowScriptStore.nodes_to_plain/from_plain 同一形态）——
 func serialize() -> String:
-	var clean := []
-	for n in nodes:
-		var c := {"id": n["id"], "type": n["type"], "title": n["title"],
-			"top_open": n.get("top_open", false),
-			"out_dtype": n.get("out_dtype", "flow"), "gen_used": n.get("gen_used", false),
-			"pos": [n["pos"].x, n["pos"].y], "params": []}
-		if n.has("func_op"):
-			c["func_op"] = str(n["func_op"])
-		for p in n["params"]:
-			c["params"].append({"name": p["name"], "kind": p["kind"],
-				"value": p.get("value", ""), "from": p.get("from", ""),
-				"dtype": p.get("dtype", "flow"), "gen_used": p.get("gen_used", false),
-				"hint": p.get("hint", ""), "dflt": p.get("dflt", "")})
-		clean.append(c)
-	return JSON.stringify({"format": "thx_flow_v1", "nodes": clean}, "  ")
+	return JSON.stringify({"format": FlowScriptStore.FORMAT, "nodes": FlowScriptStore.nodes_to_plain(nodes)}, "  ")
 
 func deserialize(txt: String) -> bool:
 	var d: Variant = JSON.parse_string(txt)
 	if not (d is Dictionary) or not d.has("nodes"):
 		return false
-	nodes.clear()
+	nodes = FlowScriptStore.nodes_from_plain(d["nodes"])
 	sel_id = ""
-	for nd in d["nodes"]:
-		var n := {"id": str(nd["id"]), "type": str(nd["type"]), "title": str(nd["title"]),
-			"top_open": bool(nd.get("top_open", false)),
-			"out_dtype": str(nd.get("out_dtype", "flow")), "gen_used": bool(nd.get("gen_used", false)),
-			"pos": Vector2(nd["pos"][0], nd["pos"][1]), "params": []}
-		if nd.has("func_op"):
-			n["func_op"] = str(nd["func_op"])
-		for p in nd.get("params", []):
-			n["params"].append({"name": str(p["name"]), "kind": str(p["kind"]),
-				"value": str(p.get("value", "")), "from": str(p.get("from", "")),
-				"dtype": str(p.get("dtype", "flow")), "gen_used": bool(p.get("gen_used", false)),
-				"hint": str(p.get("hint", "")), "dflt": str(p.get("dflt", ""))})
-		nodes.append(n)
 	queue_redraw()
+	graph_changed.emit()
 	return true
+
+func set_nodes(new_nodes: Array) -> void:
+	nodes = new_nodes.duplicate(false)
+	sel_id = ""
+	queue_redraw()
+	graph_changed.emit()
 
 ## —— 绘制 ——
 func _draw() -> void:
@@ -256,11 +274,11 @@ func _draw() -> void:
 	while gy < size.y:
 		draw_line(Vector2(0, gy), Vector2(size.x, gy), grid, 1.0)
 		gy += 32.0
-	## 连线（先画=节点压线）
+	## 连线（先画=节点压线）——接续线（流程形）与数据线都画
 	for n in nodes:
 		for pi in n["params"].size():
 			var p: Dictionary = n["params"][pi]
-			if p["kind"] == "conn" and str(p.get("from", "")) != "":
+			if str(p.get("from", "")) != "":
 				var src := get_node_by_id(str(p["from"]))
 				if src.is_empty():
 					continue
@@ -321,7 +339,15 @@ func _draw_node(n: Dictionary) -> void:
 	var sel: bool = n["id"] == sel_id
 	var body := StyleBoxFlat.new()
 	body.bg_color = C_PANEL
-	body.border_color = C_ACCENT if sel else TYPE_COLOR.get(n["type"], C_BORDER)
+	## 边框：选中=红；编译结构错=亮红；提醒=琥珀；常规=类型色
+	if sel:
+		body.border_color = C_ACCENT
+	elif error_ids.has(str(n["id"])):
+		body.border_color = C_BAD
+	elif warn_ids.has(str(n["id"])):
+		body.border_color = C_ACCENT2
+	else:
+		body.border_color = TYPE_COLOR.get(n["type"], C_BORDER)
 	body.set_border_width_all(2 if sel else 1)
 	body.set_corner_radius_all(6)
 	draw_style_box(body, rect)
@@ -330,13 +356,17 @@ func _draw_node(n: Dictionary) -> void:
 		draw_rect(Rect2(pos.x + w / 2.0 - 30.0, pos.y - 1.0, 60.0, 3.0), C_CANVAS)
 		draw_line(Vector2(pos.x + w / 2.0 - 30.0, pos.y + 1.0), Vector2(pos.x + w / 2.0 - 30.0, pos.y - 1.0), C_BORDER, 1.0)
 		draw_line(Vector2(pos.x + w / 2.0 + 30.0, pos.y + 1.0), Vector2(pos.x + w / 2.0 + 30.0, pos.y - 1.0), C_BORDER, 1.0)
-	## 标题行
+	## 标题行（右侧=节点等级小标）
 	draw_string(ThemeDB.fallback_font, pos + Vector2(10, 18), str(n["title"]),
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 12, TYPE_COLOR.get(n["type"], C_TEXT))
+		HORIZONTAL_ALIGNMENT_LEFT, w - 70.0, 12, TYPE_COLOR.get(n["type"], C_TEXT))
+	var tag := _level_tag(n)
+	if tag != "":
+		draw_string(ThemeDB.fallback_font, pos + Vector2(w - 62.0, 18), tag,
+			HORIZONTAL_ALIGNMENT_RIGHT, 54.0, 10, C_TEXT_DIM)
 	## 右端口（输出形状字形——作者 1130 规范）
 	var gen := bool(n.get("gen_used", false))
 	_draw_shape(_port_out(n), str(n.get("out_dtype", "flow")), gen)
-	## 参数槽（空缺安放参数元件——input=内嵌框位；conn=左端口圆环）
+	## 参数槽（空缺安放参数元件——conn=左端口圆环+接续来源；value=形状字形+名称+内嵌框）
 	var ps: Array = n.get("params", [])
 	for pi in ps.size():
 		var p: Dictionary = ps[pi]
@@ -347,15 +377,17 @@ func _draw_node(n: Dictionary) -> void:
 		ib.border_color = C_BORDER
 		ib.set_border_width_all(1)
 		ib.set_corner_radius_all(3)
-		draw_style_box(ib, inner) ## 空缺（参数元件安放位）
+		var pin := _port_in(n, pi)
 		if p["kind"] == "conn":
-			var pin := _port_in(n, pi)
+			draw_style_box(ib, inner) ## 空缺（参数元件安放位）
 			_draw_shape(pin, str(p.get("dtype", "flow")), bool(p.get("gen_used", false)))
 			var src: String = str(p.get("from", ""))
 			var txt := "%s ← %s" % [p["name"], src]
 			draw_string(ThemeDB.fallback_font, inner.position + Vector2(4, 12), txt,
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TRIG if src != "" else C_TEXT_DIM)
 		else:
+			draw_style_box(ib, inner)
+			_draw_shape(pin, str(p.get("dtype", "str")), bool(p.get("gen_used", false)))
 			## 【m165 A12 v2】value 槽=节点内输入框位（双击编辑）——接了外供线时显示线来源
 			var src2: String = str(p.get("from", ""))
 			if src2 != "":
@@ -363,12 +395,39 @@ func _draw_node(n: Dictionary) -> void:
 					"%s ← %s" % [p["name"], src2],
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TRIG)
 			else:
-				draw_string(ThemeDB.fallback_font, inner.position + Vector2(4, 12),
-					"%s = %s" % [p["name"], str(p.get("value", ""))],
-					HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TEXT)
-				## 输入框提示角标（右侧三点——可编辑暗示）
+				var label := str(p["name"])
+				var lx := inner.position.x + 4.0
+				draw_string(ThemeDB.fallback_font, inner.position + Vector2(4, 12), label,
+					HORIZONTAL_ALIGNMENT_LEFT, 78.0, 10, C_TEXT_DIM)
+				var box := Rect2(inner.position.x + 82.0, py + 1.0, inner.size.x - 92.0, 14.0)
+				var vb := StyleBoxFlat.new()
+				vb.bg_color = Color(0, 0, 0, 0.5)
+				vb.border_color = C_BORDER
+				vb.set_border_width_all(1)
+				vb.set_corner_radius_all(2)
+				draw_style_box(vb, box)
+				var is_preset := str(n["type"]) == "trig" and str(p["name"]) == FlowGraph.SLOT_PRESET
+				var vt := str(p.get("value", ""))
+				if is_preset and vt == "":
+					vt = "（留空·不触发）▾"
+				draw_string(ThemeDB.fallback_font, box.position + Vector2(4, 11), vt,
+					HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 8.0, 10, C_TEXT if vt != "" else C_TEXT_DIM)
+				## 输入框提示角标（右侧三点——可编辑暗示；预设=下拉箭头）
 				draw_string(ThemeDB.fallback_font, Vector2(inner.end.x - 16.0, inner.end.y - 4.0),
-					"…", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TEXT_DIM)
+					"▾" if is_preset else "…", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TEXT_DIM)
+
+## 节点等级小标（触发器=预设等级；操作=操作等级；其余空）
+func _level_tag(n: Dictionary) -> String:
+	var lv := -1
+	match str(n["type"]):
+		"trig":
+			var pr := FlowGraph.preset_of(n)
+			lv = PresetTriggers.LV_CHARA if pr.strip_edges() == "" else PresetTriggers.level_of(pr)
+		"func":
+			lv = OpLevels.level_of(str(n.get("func_op", "")))
+	if lv < 0 or lv >= PresetTriggers.LEVEL_NAMES.size():
+		return ""
+	return PresetTriggers.LEVEL_NAMES[lv] + "级"
 
 ## —— 交互 ——
 func _hit_node(p: Vector2) -> Dictionary:
@@ -385,15 +444,20 @@ func _param_slot_rect(n: Dictionary, pi: int) -> Rect2:
 	return Rect2(n["pos"].x + 12.0, n["pos"].y + 30.0 + pi * 20.0, w - 24.0, 16.0)
 
 func _open_param_editor(n: Dictionary, pi: int) -> void:
-	_close_param_editor(true)
 	if pi >= (n["params"] as Array).size():
 		return
+	var p: Dictionary = n["params"][pi]
+	if str(n["type"]) == "trig" and str(p["name"]) == FlowGraph.SLOT_PRESET:
+		_open_preset_menu(n)
+		return
+	_close_param_editor(true)
 	var le := LineEdit.new()
-	le.text = str((n["params"][pi] as Dictionary).get("value", ""))
-	le.position = _param_slot_rect(n, pi).position
-	le.size = _param_slot_rect(n, pi).size
+	le.text = str(p.get("value", ""))
+	var sr := _param_slot_rect(n, pi)
+	le.position = sr.position + Vector2(82.0, 1.0)
+	le.size = Vector2(sr.size.x - 92.0, 14.0)
 	le.add_theme_font_size_override("font_size", 10)
-	le.tooltip_text = str((n["params"][pi] as Dictionary).get("hint", ""))
+	le.tooltip_text = str(p.get("hint", ""))
 	add_child(le)
 	_param_edit = {"le": le, "id": str(n["id"]), "pi": pi}
 	le.text_submitted.connect(func(_t: String): _commit_param_editor())
@@ -404,6 +468,38 @@ func _open_param_editor(n: Dictionary, pi: int) -> void:
 	le.grab_focus()
 	le.select_all()
 	queue_redraw()
+
+## 【流程 F1】触发器节点「预设」选框（节点内选框——板05"输入形参在节点内提供选框"）
+var _preset_ids: Array = [] ## 选单项 id → 预设名（"" = 留空）
+
+func _open_preset_menu(n: Dictionary) -> void:
+	_preset_target = str(n["id"])
+	_preset_menu.clear()
+	_preset_ids = [""]
+	_preset_menu.add_item("（留空）——留空=false，不触发", 0)
+	var groups := [
+		["章节（挂章节·本章节）", "chapter", PresetTriggers.LV_CHAPTER],
+		["关卡（挂关卡·所有章节）", "chapter", PresetTriggers.LV_LEVEL],
+		["角色/符卡（挂角色·符卡——运行时随后批）", "chara", PresetTriggers.LV_CHARA],
+	]
+	for g in groups:
+		_preset_menu.add_separator(str(g[0]))
+		for nm0 in PresetTriggers.names():
+			var nm := str(nm0)
+			if PresetTriggers.host_of(nm) != str(g[1]) or PresetTriggers.level_of(nm) != int(g[2]):
+				continue
+			_preset_menu.add_item("%s　%s" % [nm, PresetTriggers.zh_of(nm)], _preset_ids.size())
+			_preset_ids.append(nm)
+	var mp := get_global_mouse_position()
+	_preset_menu.position = Vector2i(mp + Vector2(8, 8))
+	_preset_menu.reset_size()
+	_preset_menu.popup()
+
+func _on_preset_picked(id: int) -> void:
+	if _preset_target == "" or id < 0 or id >= _preset_ids.size():
+		return
+	set_node_preset(_preset_target, str(_preset_ids[id]))
+	_preset_target = ""
 
 func _commit_param_editor() -> void:
 	if _param_edit.is_empty():
@@ -421,6 +517,8 @@ func _commit_param_editor() -> void:
 	queue_redraw()
 	le.queue_free()
 	_param_edit = {}
+	if not n.is_empty():
+		graph_changed.emit()
 
 func _close_param_editor(apply: bool) -> void:
 	if _param_edit.is_empty():
@@ -454,7 +552,7 @@ func _gui_input(event: InputEvent) -> void:
 				_rewire_pos = mb.position
 				queue_redraw()
 				return
-			## 【m165 A12 v2】双击 value 形参槽=节点内输入框
+			## 【m165 A12 v2】双击 value 形参槽=节点内输入框（【流程 F1】预设槽=选框）
 			if mb.double_click and not hitn.is_empty():
 				var ps0: Array = hitn.get("params", [])
 				for pi0 in ps0.size():
@@ -475,26 +573,29 @@ func _gui_input(event: InputEvent) -> void:
 		else:
 			if _link_from != "":
 				## 松开：命中某节点左端口范围=连接（形状校验内含于 try_connect）
+				## 【流程 F1】conn 槽（接续）与 value 槽（外供）都可作落点
+				var done := false
 				for n in nodes:
-					if n["id"] == _link_from:
+					if n["id"] == _link_from or done:
 						continue
 					for pi in n["params"].size():
 						var p: Dictionary = n["params"][pi]
-						if p["kind"] == "conn" and mb.position.distance_to(_port_in(n, pi)) <= 10.0:
-							try_connect(_link_from, str(n["id"]), pi)
+						if (p["kind"] == "conn" or p["kind"] == "value") and mb.position.distance_to(_port_in(n, pi)) <= 10.0:
+							done = try_connect(_link_from, str(n["id"]), pi)
+							break
 				_link_from = ""
 			elif _rewire.size() > 0:
 				## 【m150】重连落定：命中右端口=新源（try_connect 形状校验——失败自动
 				## 保留原线）；命中空白=断开（作者令：重连/断开两种落定）
-				var done := false
+				var done2 := false
 				for n2 in nodes:
 					if str(n2["id"]) == str(_rewire["to_id"]):
 						continue
 					if mb.position.distance_to(_port_out(n2)) <= 8.0:
 						if try_connect(str(n2["id"]), str(_rewire["to_id"]), int(_rewire["pi"])):
-							done = true
+							done2 = true
 						break
-				if not done:
+				if not done2:
 					unlink(str(_rewire["to_id"]), int(_rewire["pi"]))
 				_rewire = {}
 			_drag_node = ""

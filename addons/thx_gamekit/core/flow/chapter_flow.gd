@@ -31,11 +31,29 @@ var done := false               ## 完结门（the_fin 后不再重入）
 var run: Array = []             ## 当前并行成员（行副本+运行态 _start/_until/_loops）
 var skip_plans: Array = []      ## 全部 skip 单元（{id,cond}）
 var trig_memo: Dictionary = {}  ## 触发器单元格文本 → 解析（并集扫描缓存）
-var _thr_memo: Dictionary = {}  ## 阈值触发器输入快照（真 setter 语义——输入不变跳过求值）
-var fb_seen: Dictionary = {}    ## feedback 事件 → 上一拍累计
+var _thr_memo: Dictionary = {}  ## 阈值触发器输入快照（真 setter 语义——输入不变跳过求值）+上升沿态 was
+var fb_seen: Dictionary = {}    ## 【兼容保留】旧版 feedback 事件累计（现=fb_prev 逐拍快照·见 _fb_begin_tick）
+var _fb_prev: Dictionary = {}   ## feedback：上个事件帧各事件累计快照（策划案：新事件帧开始时检测刚结束的事件帧）
+var _fb_rose: Dictionary = {}   ## feedback：本拍发生上升沿的事件集（全部消费者共用同一份判定）
+var _fb_started := false        ## feedback 基线已建（首拍只建基线不触发——与旧版首见不触发一致）
 var chars_state: Dictionary = {} ## 章节id+名 → {entered:bool}
 var frames := 0                 ## 自有帧时基（tick 自增）
 var music_search := ""          ## 宿主附加音乐搜索目录（如 th75/addons/thxgamekit/music/）
+
+## =============================================================
+## 【流程 F1·作者批复 20261214】挂载脚本运行时（脚本=触发器节点→操作节点）
+## 预设触发器节点接到本类既有的触发时机（starter/finner/ticker/next/threshold/
+## feedback/stage/settle——"预设=现有触发实现的三处特例"）；操作节点逐个发
+## op_requested(文本, "", "script:<脚本名>:<时机>")→宿主/预览既有执行器。
+##   章节挂载：rows 的 scripts 列（分号分隔脚本名）——只对本章节生效
+##   关卡挂载：level_scripts（缺省取 THXKit.scenario_cfg.level_scripts）——对所有章节生效
+## 等级规则在挂载处校验；运行期越界脚本不执行（提示一次）。留空的触发器节点=false 永不触发。
+## =============================================================
+var script_cache: Dictionary = {}      ## 脚本名 → FlowScript/null（缺文件/结构错）
+var level_scripts: Array = []          ## 关卡挂载的脚本名
+var level_scripts_auto := true         ## start_rows 时从 THXKit.scenario_cfg.level_scripts 取（探针可关自填）
+var _sc_chapter: Dictionary = {}       ## 章节id → PackedStringArray（本章节挂载）
+var _sc_warned: Dictionary = {}        ## 已提示过的脚本问题（缺文件/越界——只提示一次）
 
 ## —— 音乐（内核自有：AudioStreamPlayer 为引擎级，不涉宿主渲染）——
 var _music_a: AudioStreamPlayer = null
@@ -64,8 +82,12 @@ func start_rows(ordered_rows: Array) -> void:
 	fb_seen.clear()
 	trig_memo.clear()
 	_thr_memo.clear()
+	_fb_prev.clear()
+	_fb_rose.clear()
+	_fb_started = false
 	skip_plans = []
 	_phy_state.clear()
+	_scripts_load()
 	for r in rows:
 		for sk in ChapterData.parse_skip_cell(str(r.get("skip", ""))):
 			skip_plans.append(sk)
@@ -80,8 +102,11 @@ func tick() -> void:
 	if rows.is_empty() or done:
 		return
 	frames += 1
+	_fb_begin_tick() ## 反馈触发器：新拍开始=对"刚结束的那一拍"做上升沿判定（旧格式与脚本共用）
 	_music_tick()
 	_video_note() ## 占位：内核不持有视频（宿主 background_changed 自理）
+	if not level_scripts.is_empty() and not run.is_empty():
+		_sc_tick_level(run[0]) ## 关卡挂载脚本每拍判一次（不随并列成员数重复）
 	for mem in run.duplicate():
 		var lp := str(mem.get("loop", "flow"))
 		var slug := lp == "slug"
@@ -280,6 +305,8 @@ func fire(mem: Dictionary, ty: String) -> void:
 	for tr2 in trig_parsed(str(mem.get("local_triggers", ""))):
 		if str(tr2["type"]) == ty:
 			op_requested.emit(str(tr2["script"]), "", ty + ":local")
+	_sc_fire_chapter(mem, ty)     ## 挂载脚本：本章节（l_starter/l_finner）
+	_sc_fire_level(ty, mem)       ## 挂载脚本：关卡（g_starter/g_finner——每个章节开始/结束时各触发一次）
 
 func globe_level(ty: String) -> void:
 	## 关卡级触发器：stage（总剪辑起始）/settle（完结）/next（next 转场时）
@@ -287,6 +314,7 @@ func globe_level(ty: String) -> void:
 		for tr in trig_parsed(str(r.get("globe_triggers", ""))):
 			if str(tr["type"]) == ty:
 				op_requested.emit(str(tr["script"]), "", ty)
+	_sc_fire_level(ty)            ## 挂载脚本：关卡（stage/settle/g_next）
 
 ## =============================================================
 ## 触发器逐拍（ticker/threshold/feedback——globe 并集+local）
@@ -345,41 +373,169 @@ func triggers_tick(mem: Dictionary) -> void:
 				"ticker":
 					op_requested.emit(str(tr["script"]), "", "ticker")
 				"threshold":
-					## 【m122 真 setter 语义（scheme：检测每个脚本涉及的数据变化）】
-					## 快照=条件**实际引用**的变量（uses_variable——time_frames 等
-					## 恒变值不被未引用条件拖成每拍求值）；引用输入不变=跳过求值，
-					## 执行点=引用输入变化且条件为真；上下沿消费方管理不变
+					## 【流程 F1·批复 2 20261214】"只在到达阈值的那一次变化中触发"——
+					## 引用输入变化**且**条件由假变真（上升沿）才触发；条件持续为真不再触发，
+					## 回落后再次到达再触发。预览与实机同口径（预览侧章内锁存已撤）。
 					var tkey: String = tcell + "#" + str(tr["cond"]) + "#" + str(tr["script"])
-					if not _thr_memo.has(tkey):
-						var ex0 := DanmakuExpr.new()
-						var refs: Array = []
-						if ex0.compile(str(tr["cond"]).replace(">>", ">").replace("<<", "<"), _cond_vars()):
-							for vname in ["time_frames", "chaptertime", "chapterloop", "graze", "hit",
-								"miss", "spell", "danmaku", "shoot", "privatehit", "midboss", "dochuhit", "clear"]:
-								if ex0.uses_variable(vname):
-									refs.append(vname)
-						_thr_memo[tkey] = {"refs": refs, "vals": {}}
-					var entry: Dictionary = _thr_memo[tkey]
-					var cur := _cond_vals(mem)
-					var newvals := {}
-					for vname2 in (entry["refs"] as Array):
-						newvals[vname2] = cur[vname2]
-					var changed: bool = (entry["refs"] as Array).is_empty() or (entry["vals"] as Dictionary).is_empty()
-					if not changed:
-						for vname3 in newvals:
-							if float(newvals[vname3]) != float((entry["vals"] as Dictionary).get(vname3, newvals[vname3])):
-								changed = true
-								break
-					entry["vals"] = newvals
-					if changed and cond(str(tr["cond"]), mem, cur):
+					if _threshold_edge(tkey, str(tr["cond"]), mem):
 						op_requested.emit(str(tr["script"]), "", "threshold")
 				"feedback":
-					var ev := str(tr["cond"])
-					var cur: int = BehaviorScore.display_score(ev)
-					var seen: int = int(fb_seen.get(ev, cur))
-					if cur > seen:
-						op_requested.emit(str(tr["script"]), "", "feedback:" + ev)
-					fb_seen[ev] = cur
+					if _feedback_rose(str(tr["cond"])):
+						op_requested.emit(str(tr["script"]), "", "feedback:" + str(tr["cond"]))
+	_sc_tick_chapter(mem) ## 挂载脚本：本章节（l_ticker/l_threshold/l_feedback）
+
+## 阈值上升沿（旧格式文本触发器与挂载脚本共用同一实现——同一口径）
+## 真 setter 语义（m122/scheme：检测每个脚本涉及的数据变化）：快照=条件**实际引用**的
+## 变量；引用输入不变=跳过求值。输入变化时求值：由假变真=触发（首次求值视为从假起步）。
+func _threshold_edge(tkey: String, expr: String, mem: Dictionary) -> bool:
+	var texpr := expr.strip_edges()
+	if texpr == "":
+		return false
+	if not _thr_memo.has(tkey):
+		var ex0 := DanmakuExpr.new()
+		var refs: Array = []
+		if ex0.compile(texpr.replace(">>", ">").replace("<<", "<"), _cond_vars()):
+			for vname in _cond_vars():
+				if ex0.uses_variable(vname):
+					refs.append(vname)
+		_thr_memo[tkey] = {"refs": refs, "vals": {}, "was": false}
+	var entry: Dictionary = _thr_memo[tkey]
+	var cur := _cond_vals(mem)
+	var newvals := {}
+	for vname2 in (entry["refs"] as Array):
+		newvals[vname2] = cur[vname2]
+	var changed: bool = (entry["refs"] as Array).is_empty() or (entry["vals"] as Dictionary).is_empty()
+	if not changed:
+		for vname3 in newvals:
+			if float(newvals[vname3]) != float((entry["vals"] as Dictionary).get(vname3, newvals[vname3])):
+				changed = true
+				break
+	entry["vals"] = newvals
+	if not changed:
+		return false
+	var now := cond(texpr, mem, cur)
+	var was := bool(entry.get("was", false))
+	entry["was"] = now
+	return now and not was
+
+## 反馈上升沿（每拍一次快照；全部消费者共用同一份判定——同事件多触发器不再互相吞沿）
+func _fb_begin_tick() -> void:
+	_fb_rose.clear()
+	var cur := {}
+	for ev in BehaviorScore.EVENTS:
+		cur[ev] = BehaviorScore.display_score(ev)
+	if not _fb_started:
+		_fb_prev = cur
+		_fb_started = true ## 首拍只建基线（挂载前已发生的次数不算"上个事件帧发生"）
+		return
+	for ev2 in cur:
+		if int(cur[ev2]) > int(_fb_prev.get(ev2, 0)):
+			_fb_rose[ev2] = true
+	_fb_prev = cur
+
+func _feedback_rose(ev: String) -> bool:
+	return _fb_rose.has(ev)
+
+## =============================================================
+## 挂载脚本运行时（流程 F1）
+## =============================================================
+func _scripts_load() -> void:
+	script_cache.clear()
+	_sc_chapter.clear()
+	_sc_warned.clear()
+	if level_scripts_auto:
+		level_scripts = []
+		var lv: Variant = THXKit.scenario_cfg.get(FlowScriptStore.LEVEL_SCRIPTS_KEY, [])
+		if lv is Array:
+			for x in lv:
+				var xs := str(x).strip_edges()
+				if xs != "" and not level_scripts.has(xs):
+					level_scripts.append(xs)
+	for r in rows:
+		var names := FlowScriptStore.parse_list(str(r.get("scripts", "")))
+		if not names.is_empty():
+			_sc_chapter[str(r.get("id", ""))] = names
+	for nm in level_scripts:
+		_script_get(nm)
+	for cid in _sc_chapter:
+		for nm2 in _sc_chapter[cid]:
+			_script_get(nm2)
+
+func _script_get(p_name: String) -> FlowScript:
+	var key := p_name.strip_edges()
+	if script_cache.has(key):
+		return script_cache[key]
+	var sc := FlowScriptStore.load_script(key)
+	script_cache[key] = sc
+	if sc == null and not _sc_warned.has("缺:" + key):
+		_sc_warned["缺:" + key] = true
+		print("[脚本] 脚本文件缺失或无法编译（已挂载但不执行）：%s" % FlowScriptStore.path_of(key))
+	return sc
+
+## 运行期越界校验（挂载处已拦；文件日后被改越界=不执行+提示一次）
+func _sc_mount_ok(sc: FlowScript, mount: String, key: String) -> bool:
+	if sc.mount_allowed(mount):
+		return true
+	if not _sc_warned.has("越:" + key):
+		_sc_warned["越:" + key] = true
+		var v := sc.level_violations(mount)
+		print("[脚本] 越界未执行（脚本的触发者不能僭越实体）：%s" % (v[0] if not v.is_empty() else sc.script_name))
+	return false
+
+func _sc_emit_ops(sc: FlowScript, fire: String) -> void:
+	for i in sc.ops.size():
+		op_requested.emit(sc.op_text(i), "", "script:%s:%s" % [sc.script_name, fire])
+
+func _sc_fire_chapter(mem: Dictionary, fire: String) -> void:
+	var cid := str(mem.get("id", ""))
+	if not _sc_chapter.has(cid):
+		return
+	for nm in _sc_chapter[cid]:
+		_sc_fire_one(str(nm), "chapter", fire, cid + "|" + str(nm))
+
+func _sc_fire_level(fire: String, mem: Dictionary = {}) -> void:
+	for nm in level_scripts:
+		_sc_fire_one(str(nm), "level", fire, "level|" + str(nm))
+
+func _sc_fire_one(p_name: String, mount: String, fire: String, key: String) -> void:
+	var sc := _script_get(p_name)
+	if sc == null or sc.trigger_fire() != fire:
+		return
+	if not _sc_mount_ok(sc, mount, key):
+		return
+	_sc_emit_ops(sc, fire)
+
+func _sc_tick_chapter(mem: Dictionary) -> void:
+	var cid := str(mem.get("id", ""))
+	if not _sc_chapter.has(cid):
+		return
+	for nm in _sc_chapter[cid]:
+		_sc_tick_one(str(nm), "chapter", mem, cid + "|" + str(nm))
+
+func _sc_tick_level(mem: Dictionary) -> void:
+	for nm in level_scripts:
+		_sc_tick_one(str(nm), "level", mem, "level|" + str(nm))
+
+func _sc_tick_one(p_name: String, mount: String, mem: Dictionary, key: String) -> void:
+	var sc := _script_get(p_name)
+	if sc == null:
+		return
+	var fire := sc.trigger_fire()
+	if not fire in ["ticker", "threshold", "feedback"]:
+		return
+	if not _sc_mount_ok(sc, mount, key):
+		return
+	match fire:
+		"ticker":
+			_sc_emit_ops(sc, fire)
+		"threshold":
+			## 上升沿态按挂载实例分键（同脚本挂并列多章=各自到达各自触发）
+			if _threshold_edge("script|" + key, str(sc.trigger_params.get("条件", "")), mem):
+				_sc_emit_ops(sc, fire)
+		"feedback":
+			var ev := str(sc.trigger_params.get("事件", "")).strip_edges()
+			if ev != "" and _feedback_rose(ev):
+				_sc_emit_ops(sc, fire)
 
 ## =============================================================
 ## 角色条目（章节局部帧）+ 运动关键帧

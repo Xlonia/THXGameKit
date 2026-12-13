@@ -807,7 +807,11 @@ var _kf_box: VBoxContainer = null
 var _kf_pick: OptionButton = null ## 【m166 A4 重构】运动走向=章节维度（选章联动）
 var _trig_pick: OptionButton = null
 var _trig_list: VBoxContainer = null
-var _trig_scope := 0 ## 【m166 A4】触发器作用域 0=局部章节(local_triggers) 1=全局章节(globe_triggers)
+var _trig_scope := 0 ## 【m166 A4】旧格式触发器作用域 0=局部章节(local_triggers) 1=全局章节(globe_triggers)
+var _trig_level_pick: OptionButton = null ## 【流程 F1·批复 6】关卡挂载脚本下拉
+var _trig_level_list: VBoxContainer = null ## 关卡已挂脚本列表（THXKit.scenario_cfg.level_scripts）
+var _trig_chap_pick: OptionButton = null  ## 章节挂载脚本下拉
+var _trig_chap_list: VBoxContainer = null  ## 本章已挂脚本列表（chapters.csv scripts 列）
 
 ## —— 中央：剪辑预览骨架（章节演练画面位——播放接线随二段）——
 func _build_clipview_page() -> Control:
@@ -1220,7 +1224,7 @@ func _build_timeline_panel() -> Control:
 ## 贴合它（无空缺）；**可拖缩下限**=基础四轨高（内层滚动框 min——"又不能拖动"根除：
 ## 角色多时仍可把坞拖小·时间轴在坞内滚动，把高度让给预览）
 func _tl_fit_scroll() -> void:
-	if _tl_scroll == null or _tl_canvas == null or _shell_v2 == null:
+	if _tl_scroll == null or _tl_canvas == null or _shell_v2 == null or not _tl_scroll.is_inside_tree():
 		return
 	var need: float = _tl_canvas.get_combined_minimum_size().y
 	var vs: VSplitContainer = _shell_v2.main_split()
@@ -1948,7 +1952,7 @@ func _ch_create_now() -> void:
 		"transition": "next", "loop": "flow", "goto": "", "skip": "", "select": "", "fix": "",
 		"music_plan": "", "music_track": "", "music_start": "", "enemypcs": "", "boss_data": "",
 		"entrance_clips": "", "local_triggers": "", "globe_triggers": "", "background": "", "moves": "", "midboss": "",
-		"chars": "", "chara_clips": ""}
+		"chars": "", "chara_clips": "", "scripts": ""}
 	_ch_rows.append(row)
 	_tl_sync_rows()
 	_set_status("已新建章节 %s（三入口同款·全表面已同步——「保存」后落盘）" % new_id)
@@ -1966,6 +1970,14 @@ func _tl_sync_rows() -> void:
 			_chap_insp_pick.add_item("%s（%s）" % [_ch_rows[i].get("name", ""), _ch_rows[i].get("id", "")])
 		_chap_insp_pick.select(_ch_rows.size() - 1)
 		_refresh_chap_fields()
+	if _trig_pick != null and _trig_pick.item_count != _ch_rows.size():
+		_trig_pick.clear()
+		for i_t in _ch_rows.size():
+			_trig_pick.add_item("%s（%s）" % [_ch_rows[i_t].get("name", ""), _ch_rows[i_t].get("id", "")])
+		if _trig_pick.item_count > 0:
+			_trig_sel = clampi(_trig_sel, 0, _ch_rows.size() - 1)
+			_trig_pick.select(_trig_sel)
+		_refresh_trigger_list()
 	if _ch_list != null:
 		_ch_list.clear()
 		for i in _ch_rows.size():
@@ -1991,7 +2003,7 @@ var _asset_cat_row: HFlowContainer = null
 ## · 角色=选取模特角色+示范弹幕片段+角色材质贴图相关文件夹图片（不再全量纹理）
 ## · 弹幕=只展示弹幕素材库（像很久以前的版本那样）
 ## · 关卡剪辑=全部保留
-## · 逻辑=只展示逻辑文件夹（chapters_flow 流程文件）
+## · 逻辑=只展示脚本库（gameAssetBase/scripts/*.script.json——一脚本一文件）
 ## · 场地=左坞暂时消去（作者征询后同意——场地页素材库无用途，背景素材需求
 ##   出现时再以"背景图"分类回归）
 const _WS_ASSET_CATS := {
@@ -2023,7 +2035,7 @@ func _rebuild_asset_cat_row(cats: Array) -> void:
 		elif cat == "角色贴图":
 			cb.tooltip_text = "角色材质贴图（textures/chars 内核默认+用户目录——CharaTex 同源扫描）"
 		elif cat == "逻辑":
-			cb.tooltip_text = "逻辑流程文件（chapters_flow/*.flow.json——节点图流程）"
+			cb.tooltip_text = "流程脚本文件（gameAssetBase/scripts/*.script.json——一张图=一个脚本）"
 		cb.pressed.connect(_asset_cat.bind(cat))
 		if cat_first:
 			cb.button_pressed = true
@@ -2162,13 +2174,13 @@ func _asset_cat(cat: String) -> void:
 						f2_ct = da_ct.get_next()
 			_asset_cap.text = "角色贴图— %d 项（textures/chars 角色材质——CharaTex 同源扫描）" % _assets.item_count
 		"逻辑":
-			## 【m191 作者令】逻辑工作区素材库=只展示逻辑文件夹（chapters_flow
-			## 流程文件——节点图 serialize 落盘面）
-			for f_lg in ContentFS.list_dir("gameAssetBase/chapters_flow"):
-				if str(f_lg).to_lower().ends_with(".flow.json"):
-					_assets.add_item("▸ %s" % str(f_lg).trim_suffix(".flow.json"))
-					_assets.set_item_metadata(_assets.item_count - 1, "gameAssetBase/chapters_flow/" + str(f_lg))
-			_asset_cap.text = "逻辑流程— %d 项（chapters_flow——双击跳转逻辑工作区并载入流程）" % _assets.item_count
+			## 【流程 F1·批复 10】一脚本一文件：列出 gameAssetBase/scripts/*.script.json
+			for sn in FlowScriptStore.list_names():
+				var sc_lg: FlowScript = FlowScriptStore.load_script(sn)
+				var tag_lg: String = (str(PresetTriggers.LEVEL_NAMES[sc_lg.level()]) + "级") if sc_lg != null else "错"
+				_assets.add_item("▸ %s  [%s]" % [sn, tag_lg])
+				_assets.set_item_metadata(_assets.item_count - 1, sn)
+			_asset_cap.text = "流程脚本— %d 项（双击编辑）" % _assets.item_count
 		_:
 			_asset_cap.text = "音效—（空——内容库未提供音效库）"
 
@@ -2196,15 +2208,10 @@ func _on_asset_cat_activated(idx: int) -> void:
 			_select_chara(str(_assets.get_item_metadata(idx)).split("  ")[0])
 			_on_ws_selected("chara")
 	elif _asset_mode == "逻辑":
-		## 【m191】双击流程文件=跳逻辑工作区+载入该章流程（_ng_flow_load 同语义）
-		var rel_lg := str(_assets.get_item_metadata(idx))
-		var cid_lg := str(rel_lg).get_file().get_basename().trim_suffix(".flow")
+		## 【流程 F1】双击脚本文件=跳逻辑工作区并载入该脚本
+		var sn_lg := str(_assets.get_item_metadata(idx))
 		_on_ws_selected("logic")
-		for ci2 in _ch_rows.size():
-			if str(_ch_rows[ci2].get("id", "")) == cid_lg:
-				_ng_flow_pick.select(ci2)
-				break
-		_ng_flow_load()
+		_ng_load_script(sn_lg)
 
 func _tl_tool_stub(tname: String) -> void:
 	_set_status("【%s】随剪辑批二段接线（当前选中与播放头已可用）" % tname)
@@ -2255,38 +2262,123 @@ func _build_clip_right_dock() -> Control:
 	kf.add_child(_shell_cls_v2.make_label("moves 关键帧（名@tick:目标点｜弯曲点·phy(x速度式,y速度式)=积分段）+chars 出场位——时间轴金菱形=拖动编辑", true, 10))
 	kf.add_child(_kf_box)
 	tabs.add_child(kf)
-	## —— 触发器（【m166 A4 重构】可编辑两段式+作用域 local/globe+真删选中——
-	## 旧版只读 Label+模板缺类型前缀（parse 落 ticker 兜底=每帧雪崩族）+删除只删末条）——
+	## —— 触发器 / 脚本挂载（【流程 F1·批复 6/9】关卡挂载 UI 放关卡剪辑旁边 + 章节挂载 + 旧格式只读与一键迁移）——
+	## 右坞外层本身已是 ScrollContainer——切勿再套内层 ScrollContainer（否则 TabContainer min.y=0 塌缩空白！）
 	var tr := VBoxContainer.new()
 	tr.name = "触发器"
+	tr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tr.add_theme_constant_override("separation", 4)
+	## ① 关卡脚本挂载（批复 6：对所有章节生效，存内核 cfg level_scripts）
+	var lv_head := HBoxContainer.new()
+	lv_head.add_theme_constant_override("separation", 2)
+	var lv_lbl: Label = _shell_cls_v2.make_label("关卡脚本（全关卡）", false, 11)
+	lv_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lv_head.add_child(lv_lbl)
+	var go_logic := Button.new()
+	go_logic.text = "打开节点图"
+	go_logic.focus_mode = Control.FOCUS_NONE
+	go_logic.add_theme_font_size_override("font_size", 10)
+	go_logic.pressed.connect(func(): _on_ws_selected("logic"))
+	lv_head.add_child(go_logic)
+	tr.add_child(lv_head)
+	var lv_add_row := HBoxContainer.new()
+	lv_add_row.add_theme_constant_override("separation", 2)
+	_trig_level_pick = OptionButton.new()
+	_trig_level_pick.clip_text = true
+	_trig_level_pick.fit_to_longest_item = false
+	_trig_level_pick.add_theme_font_size_override("font_size", 11)
+	_trig_level_pick.custom_minimum_size = Vector2(90, 0)
+	_trig_level_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lv_add_row.add_child(_trig_level_pick)
+	var lv_add_btn := Button.new()
+	lv_add_btn.text = "+挂载"
+	lv_add_btn.focus_mode = Control.FOCUS_NONE
+	lv_add_btn.add_theme_font_size_override("font_size", 11)
+	lv_add_btn.pressed.connect(func():
+		if _trig_level_pick.item_count == 0:
+			_set_status("暂无可用脚本——先到「逻辑」工作区新建并保存脚本")
+			return
+		var sn := str(_trig_level_pick.get_item_metadata(_trig_level_pick.selected))
+		var err := _mount_level_script(sn)
+		_set_status("已挂载关卡脚本「%s」（已落盘）" % sn if err == "" else err))
+	lv_add_row.add_child(lv_add_btn)
+	tr.add_child(lv_add_row)
+	_trig_level_list = VBoxContainer.new()
+	_trig_level_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_trig_level_list.add_theme_constant_override("separation", 2)
+	tr.add_child(_trig_level_list)
+	tr.add_child(HSeparator.new())
+	## ② 章节脚本挂载（当前选中章节的 scripts 列——含等级规则校验）
+	tr.add_child(_shell_cls_v2.make_label("章节脚本（本章节）", false, 11))
 	_trig_pick = OptionButton.new()
+	_trig_pick.clip_text = true
+	_trig_pick.fit_to_longest_item = false
+	_trig_pick.add_theme_font_size_override("font_size", 11)
+	_trig_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for i in _ch_rows.size():
 		_trig_pick.add_item("%s（%s）" % [_ch_rows[i].get("name", ""), _ch_rows[i].get("id", "")])
 	_trig_pick.item_selected.connect(_trig_pick_changed)
 	tr.add_child(_trig_pick)
+	var ch_add_row := HBoxContainer.new()
+	ch_add_row.add_theme_constant_override("separation", 2)
+	_trig_chap_pick = OptionButton.new()
+	_trig_chap_pick.clip_text = true
+	_trig_chap_pick.fit_to_longest_item = false
+	_trig_chap_pick.add_theme_font_size_override("font_size", 11)
+	_trig_chap_pick.custom_minimum_size = Vector2(90, 0)
+	_trig_chap_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ch_add_row.add_child(_trig_chap_pick)
+	var ch_add_btn := Button.new()
+	ch_add_btn.text = "+挂载"
+	ch_add_btn.focus_mode = Control.FOCUS_NONE
+	ch_add_btn.add_theme_font_size_override("font_size", 11)
+	ch_add_btn.pressed.connect(func():
+		if _trig_chap_pick.item_count == 0:
+			_set_status("暂无可用脚本——先到「逻辑」工作区新建并保存脚本")
+			return
+		var sn := str(_trig_chap_pick.get_item_metadata(_trig_chap_pick.selected))
+		var err := _mount_chapter_script(_trig_sel, sn)
+		_set_status("已挂载章节脚本「%s」——章节页「保存」后落盘" % sn if err == "" else err))
+	ch_add_row.add_child(ch_add_btn)
+	tr.add_child(ch_add_row)
+	_trig_chap_list = VBoxContainer.new()
+	_trig_chap_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_trig_chap_list.add_theme_constant_override("separation", 2)
+	tr.add_child(_trig_chap_list)
+	tr.add_child(HSeparator.new())
+	## ③ 旧格式文本触发器（批复 9：只读兼容展示 + 一键迁移为脚本）
+	var leg_head := HBoxContainer.new()
+	leg_head.add_theme_constant_override("separation", 2)
+	var leg_lbl: Label = _shell_cls_v2.make_label("旧文本触发器（只读）", true, 10)
+	leg_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	leg_head.add_child(leg_lbl)
+	var mig_btn := Button.new()
+	mig_btn.text = "迁移为脚本"
+	mig_btn.focus_mode = Control.FOCUS_NONE
+	mig_btn.add_theme_font_size_override("font_size", 10)
+	mig_btn.tooltip_text = "把本章 local_triggers / globe_triggers 迁移为 gameAssetBase/scripts/*.script.json 并自动挂载（批复 9）"
+	mig_btn.pressed.connect(func():
+		var res := _trig_migrate_chapter(_trig_sel)
+		_set_status(str(res.get("msg", ""))))
+	leg_head.add_child(mig_btn)
+	tr.add_child(leg_head)
 	var scope_o := OptionButton.new()
-	## 【m199】条目文案收短（原括注约 290px=OptionButton 最小宽撑宽右坞的来源——说明转悬停）
-	scope_o.add_item("局部章节（local_triggers）")
-	scope_o.add_item("全局章节（globe_triggers）")
-	scope_o.tooltip_text = "作用域——局部章节：仅本章 local_triggers；全局章节：globe_triggers（globe_ 前缀语义/所有章节）"
+	scope_o.clip_text = true
+	scope_o.fit_to_longest_item = false
+	scope_o.add_theme_font_size_override("font_size", 11)
+	scope_o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scope_o.add_item("旧局部（local_triggers）")
+	scope_o.add_item("旧全局（globe_triggers）")
+	scope_o.tooltip_text = "旧格式作用域——局部章节：local_triggers（迁出为 l_* 挂章节）；全局章节：globe_triggers（globe_ 前缀语义，迁出为 g_*/stage/settle 挂关卡）"
 	scope_o.item_selected.connect(func(i: int):
 		_trig_scope = i
 		_refresh_trigger_list())
 	tr.add_child(scope_o)
-	var tbtns := HBoxContainer.new()
-	tbtns.add_theme_constant_override("separation", 2)
-	tr.add_child(tbtns)
-	var addt := Button.new()
-	addt.text = "＋添加"
-	addt.focus_mode = Control.FOCUS_NONE
-	addt.tooltip_text = "追加合法模板：threshold:chaptertime>=60=toast(到位)（类型:条件=执行——勿删类型前缀，否则按逐帧 ticker 兜底执行）"
-	addt.pressed.connect(_trig_add)
-	tbtns.add_child(addt)
 	_trig_list = VBoxContainer.new()
-	_trig_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_trig_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_trig_list.add_theme_constant_override("separation", 2)
 	tr.add_child(_trig_list)
-	tr.add_child(_shell_cls_v2.make_label("条件/执行框回车或失焦=写回章节副本（保留类型前缀）——章节页「保存」后落盘", true, 10))
+	tr.add_child(_shell_cls_v2.make_label("章节挂载随章节页「保存」落盘；关卡挂载即时落盘内核 cfg。", true, 10))
 	tabs.add_child(tr)
 	## 【m184 作者令·三催】关卡剪辑合并——章节属性检查器并入本右坞（原"关卡"
 	## 工作区撤除·章节数据页同区——章节编辑不再跨工作区）
@@ -2305,6 +2397,8 @@ func _build_clip_right_dock() -> Control:
 	## 容器自带标签条隐藏；current_tab 语义不变（tab_changed 双向同步·外部跳转照旧）
 	tabs.tabs_visible = false
 	var wrap := VBoxContainer.new()
+	wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	wrap.add_theme_constant_override("separation", 4)
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 2)
@@ -2329,7 +2423,9 @@ func _build_clip_right_dock() -> Control:
 		for bi in head.get_child_count():
 			var hb := head.get_child(bi) as Button
 			hb.set_pressed_no_signal(bi == idx)
-			_shell_v2.style_dock_tab(hb, bi == idx))
+			_shell_v2.style_dock_tab(hb, bi == idx)
+		if idx == 2:
+			_refresh_trigger_list())
 	wrap.add_child(tabs)
 	return wrap
 
@@ -2394,9 +2490,9 @@ func _refresh_kf() -> void:
 			lab.add_theme_color_override("font_color", _shell_cls_v2.C_INFO)
 		_kf_box.add_child(lab)
 
-## —— 触发器（【m166 A4 重构】可编辑两段式行：条件/执行框写回副本+逐条删除）——
+## —— 脚本挂载与旧格式迁移（【流程 F1·批复 6/9】关卡挂载 + 章节挂载 + 旧格式只读与迁移）——
 func _trig_cell() -> String:
-	## 当前作用域单元格原文（local/globe）
+	## 当前旧格式作用域单元格原文（local/globe）
 	if _trig_sel < 0 or _trig_sel >= _ch_rows.size():
 		return ""
 	var key := "globe_triggers" if _trig_scope == 1 else "local_triggers"
@@ -2422,58 +2518,297 @@ func _split_trigger(s: String) -> Array:
 			return [s.substr(0, i), s.substr(i + 1)]
 	return [s, ""]
 
-func _refresh_trigger_list() -> void:
-	if _trig_list == null:
+func _mount_level_script(sn: String) -> String:
+	var s := sn.strip_edges()
+	if s == "":
+		return "未选择脚本"
+	var sc: FlowScript = FlowScriptStore.load_script(s)
+	if sc == null:
+		return "无法挂载「%s」：脚本不存在或存在结构错误" % s
+	var vi := sc.level_violations("level")
+	if not vi.is_empty():
+		return "拒绝挂载「%s」：%s" % [s, "；".join(vi)]
+	var cur := FlowScriptStore.level_scripts()
+	if cur.has(s):
+		return "关卡已挂载脚本「%s」" % s
+	cur.append(s)
+	var err := FlowScriptStore.set_level_scripts(cur)
+	if err != "":
+		return err
+	_refresh_trigger_list()
+	_ng_on_graph_changed()
+	return ""
+
+func _unmount_level_script(sn: String) -> void:
+	var cur := FlowScriptStore.level_scripts()
+	var kept := PackedStringArray()
+	for x in cur:
+		if x != sn:
+			kept.append(x)
+	FlowScriptStore.set_level_scripts(kept)
+	_refresh_trigger_list()
+	_ng_on_graph_changed()
+
+func _mount_chapter_script(ri: int, sn: String) -> String:
+	if ri < 0 or ri >= _ch_rows.size():
+		return "未选中章节"
+	var s := sn.strip_edges()
+	if s == "":
+		return "未选择脚本"
+	var sc: FlowScript = FlowScriptStore.load_script(s)
+	if sc == null:
+		return "无法挂载「%s」：脚本不存在或存在结构错误" % s
+	var vi := sc.level_violations("chapter")
+	if not vi.is_empty():
+		return "拒绝挂载「%s」到章节：%s" % [s, "；".join(vi)]
+	var cur := FlowScriptStore.parse_list(str(_ch_rows[ri].get("scripts", "")))
+	if cur.has(s):
+		return "本章节已挂载脚本「%s」" % s
+	cur.append(s)
+	_ch_rows[ri]["scripts"] = FlowScriptStore.join_list(cur)
+	_refresh_trigger_list()
+	if _tl_canvas != null:
+		_tl_canvas.set_rows(_ch_rows)
+	_ng_on_graph_changed()
+	return ""
+
+func _unmount_chapter_script(ri: int, sn: String) -> void:
+	if ri < 0 or ri >= _ch_rows.size():
 		return
-	for c in _trig_list.get_children():
-		(c as Node).queue_free() ## 【m166】remove_child 泄漏修
+	var cur := FlowScriptStore.parse_list(str(_ch_rows[ri].get("scripts", "")))
+	var kept := PackedStringArray()
+	for x in cur:
+		if x != sn:
+			kept.append(x)
+	_ch_rows[ri]["scripts"] = FlowScriptStore.join_list(kept)
+	_refresh_trigger_list()
+	if _tl_canvas != null:
+		_tl_canvas.set_rows(_ch_rows)
+	_ng_on_graph_changed()
+
+func _make_script_row(parent: VBoxContainer, sn: String, mount_kind: String, on_remove: Callable) -> void:
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 1)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 2)
+	var sc: FlowScript = FlowScriptStore.load_script(sn)
+	var tag := "[%s]" % PresetTriggers.LEVEL_NAMES[sc.level()] if sc != null else "[缺/错]"
+	var lbl: Label = _shell_cls_v2.make_label("%s %s" % [sn, tag], false, 11)
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.clip_text = true
+	lbl.tooltip_text = sn
+	if sc == null or not sc.level_violations(mount_kind).is_empty():
+		lbl.add_theme_color_override("font_color", Color("ff4d4d"))
+	hb.add_child(lbl)
+	var edb := Button.new()
+	edb.text = "编"
+	edb.focus_mode = Control.FOCUS_NONE
+	edb.add_theme_font_size_override("font_size", 10)
+	edb.tooltip_text = "在逻辑工作区打开「%s」" % sn
+	edb.pressed.connect(func():
+		_on_ws_selected("logic")
+		_ng_load_script(sn))
+	hb.add_child(edb)
+	var rm := Button.new()
+	rm.text = "−"
+	rm.focus_mode = Control.FOCUS_NONE
+	rm.add_theme_font_size_override("font_size", 10)
+	rm.tooltip_text = "卸载「%s」（不删脚本文件）" % sn
+	rm.pressed.connect(on_remove)
+	hb.add_child(rm)
+	box.add_child(hb)
+	if sc == null:
+		var er: Label = _shell_cls_v2.make_label("  ✕ 脚本文件缺失或存在结构错误", false, 10)
+		er.add_theme_color_override("font_color", Color("ff4d4d"))
+		er.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(er)
+	else:
+		for vmsg in sc.level_violations(mount_kind):
+			var vl: Label = _shell_cls_v2.make_label("  ✕ " + str(vmsg), false, 10)
+			vl.add_theme_color_override("font_color", Color("ff4d4d"))
+			vl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			box.add_child(vl)
+	parent.add_child(box)
+
+func _fill_mount_pick(ob: OptionButton, mount_kind: String) -> void:
+	if ob == null:
+		return
+	var prev := str(ob.get_item_metadata(ob.selected)) if ob.item_count > 0 and ob.selected >= 0 else ""
+	ob.clear()
+	var sel_i := 0
+	for sn in FlowScriptStore.list_names():
+		var sc: FlowScript = FlowScriptStore.load_script(sn)
+		var mark := ""
+		if sc == null:
+			mark = " [错]"
+		elif not sc.mount_allowed(mount_kind):
+			mark = " [越界]"
+		else:
+			mark = " [%s]" % PresetTriggers.LEVEL_NAMES[sc.level()]
+		ob.add_item(sn + mark)
+		ob.set_item_metadata(ob.item_count - 1, sn)
+		if sn == prev:
+			sel_i = ob.item_count - 1
+	if ob.item_count > 0:
+		ob.select(sel_i)
+
+func _refresh_trigger_list() -> void:
+	if _trig_pick != null and _trig_pick.item_count != _ch_rows.size():
+		_trig_pick.clear()
+		for i_ch in _ch_rows.size():
+			_trig_pick.add_item("%s（%s）" % [_ch_rows[i_ch].get("name", ""), _ch_rows[i_ch].get("id", "")])
+		if _trig_pick.item_count > 0:
+			_trig_sel = clampi(_trig_sel, 0, _ch_rows.size() - 1)
+			_trig_pick.select(_trig_sel)
 	if _trig_pick != null and _trig_pick.item_count > 0 and _trig_sel < 0:
 		_trig_pick.select(0)
 		_trig_sel = 0
+	## ① 关卡脚本挂载区
+	_fill_mount_pick(_trig_level_pick, "level")
+	if _trig_level_list != null:
+		for c in _trig_level_list.get_children():
+			(c as Node).queue_free()
+		var lvs := FlowScriptStore.level_scripts()
+		if lvs.is_empty():
+			_trig_level_list.add_child(_shell_cls_v2.make_label("（未挂载关卡脚本）", true, 10))
+		else:
+			for sn in lvs:
+				var s_cap: String = sn
+				_make_script_row(_trig_level_list, s_cap, "level", func(): _unmount_level_script(s_cap))
+	## ② 章节脚本挂载区
+	_fill_mount_pick(_trig_chap_pick, "chapter")
+	if _trig_chap_list != null:
+		for c in _trig_chap_list.get_children():
+			(c as Node).queue_free()
+		if _trig_sel < 0 or _trig_sel >= _ch_rows.size():
+			_trig_chap_list.add_child(_shell_cls_v2.make_label("（无章节）", true, 10))
+		else:
+			var chs := FlowScriptStore.parse_list(str(_ch_rows[_trig_sel].get("scripts", "")))
+			if chs.is_empty():
+				_trig_chap_list.add_child(_shell_cls_v2.make_label("（本章未挂载脚本）", true, 10))
+			else:
+				var ri_cap: int = _trig_sel
+				for sn2 in chs:
+					var s_cap2: String = sn2
+					_make_script_row(_trig_chap_list, s_cap2, "chapter", func(): _unmount_chapter_script(ri_cap, s_cap2))
+	## ③ 旧格式文本触发器（只读展示——运行时仍兼容，可点「迁移为脚本」）
+	if _trig_list == null:
+		return
+	for c in _trig_list.get_children():
+		(c as Node).queue_free()
 	var entries: PackedStringArray = _trig_cell().split(";", false)
-	var scope_tag := "globe" if _trig_scope == 1 else "local"
+	if entries.is_empty():
+		_trig_list.add_child(_shell_cls_v2.make_label("（无旧格式触发器）", true, 10))
+		return
 	for i in entries.size():
 		var e := entries[i].strip_edges()
-		var two := _split_trigger(e)
-		var box := VBoxContainer.new()
-		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var hb := HBoxContainer.new()
-		hb.add_theme_constant_override("separation", 2)
-		## 删除（逐条真删——旧版"删除选中"实删末条）
-		var del := Button.new()
-		del.text = "−"
-		del.focus_mode = Control.FOCUS_NONE
-		del.tooltip_text = "删除第 %d 条触发器" % (i + 1)
-		del.pressed.connect(func():
-			var cur: PackedStringArray = _trig_cell().split(";", false)
-			if int(del.get_meta("ti", -1)) < cur.size():
-				cur.remove_at(int(del.get_meta("ti")))
-				_trig_cell_write(cur)
-				_set_status("已删触发器第 %d 条（%s）——章节页「保存」后落盘" % [int(del.get_meta("ti")) + 1, scope_tag]))
-		del.set_meta("ti", i)
-		hb.add_child(del)
-		var cond := LineEdit.new()
-		cond.text = two[0]
-		cond.placeholder_text = "类型:条件（starter:/ticker:/threshold:/feedback:…——勿删前缀）"
-		cond.tooltip_text = "两段式=类型前缀+条件表达式；threshold/feedback 下段=执行。类型前缀缺失=按逐帧 ticker 兜底执行（雪崩源）"
-		cond.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var act := LineEdit.new()
-		act.text = two[1]
-		act.placeholder_text = "执行脚本 toast(…)/playclips(…)/cancel()/letenemy(…){…}"
-		act.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		cond.text_submitted.connect(func(_t: String): _trig_row_write(int(cond.get_meta("ti")), cond.text, act.text))
-		cond.focus_exited.connect(func(): _trig_row_write(int(cond.get_meta("ti")), cond.text, act.text))
-		act.text_submitted.connect(func(_t: String): _trig_row_write(int(act.get_meta("ti")), cond.text, act.text))
-		act.focus_exited.connect(func(): _trig_row_write(int(act.get_meta("ti")), cond.text, act.text))
-		cond.set_meta("ti", i)
-		act.set_meta("ti", i)
-		hb.add_child(cond)
-		hb.add_child(act)
-		box.add_child(hb)
-		_trig_list.add_child(box)
+		if e == "":
+			continue
+		var rl: Label = _shell_cls_v2.make_label("%d. %s" % [i + 1, e], true, 10)
+		rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_trig_list.add_child(rl)
+
+## 旧格式触发器一键迁移为脚本文件（批复 9）
+func _sanitize_script_base(s: String) -> String:
+	var out := ""
+	for ch in s.strip_edges():
+		var c := ch.unicode_at(0)
+		var ok := (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) \
+			or c == 95 or c == 45 or (c >= 0x4e00 and c <= 0x9fff)
+		out += ch if ok else "_"
+	return out if out != "" else "migrated"
+
+func _unique_script_name(base: String) -> String:
+	var clean := _sanitize_script_base(base).substr(0, 56)
+	if not FlowScriptStore.exists(clean):
+		return clean
+	var k := 2
+	while FlowScriptStore.exists("%s_%d" % [clean, k]):
+		k += 1
+	return "%s_%d" % [clean, k]
+
+func _trig_migrate_chapter(ri: int = -1) -> Dictionary:
+	var idx := _trig_sel if ri < 0 else ri
+	if idx < 0 or idx >= _ch_rows.size():
+		return {"ok": false, "created": PackedStringArray(), "skipped": PackedStringArray(), "msg": "未选中章节，无法迁移"}
+	var row: Dictionary = _ch_rows[idx]
+	var cid := str(row.get("id", "chapter"))
+	var created := PackedStringArray()
+	var skipped := PackedStringArray()
+	var chap_scripts := FlowScriptStore.parse_list(str(row.get("scripts", "")))
+	var lv_scripts := FlowScriptStore.level_scripts()
+	var lv_dirty := false
+	for pair in [["local_triggers", "local"], ["globe_triggers", "globe"]]:
+		var col: String = pair[0]
+		var scope: String = pair[1]
+		var raw := str(row.get(col, "")).strip_edges()
+		if raw == "":
+			continue
+		var kept_raw := PackedStringArray()
+		for seg in raw.split(";", false):
+			var seg_s := seg.strip_edges()
+			if seg_s == "":
+				continue
+			var parsed := ChapterData.parse_triggers(seg_s)
+			if parsed.is_empty():
+				kept_raw.append(seg_s)
+				skipped.append(seg_s)
+				continue
+			var tr: Dictionary = parsed[0]
+			var preset := FlowScriptStore.legacy_preset(str(tr.get("type", "")), scope)
+			if preset == "" or not PresetTriggers.has(preset):
+				kept_raw.append(seg_s)
+				skipped.append(seg_s)
+				continue
+			var tparams := {}
+			var fire := PresetTriggers.fire_of(preset)
+			if fire == "threshold":
+				tparams["条件"] = str(tr.get("cond", ""))
+			elif fire == "feedback":
+				tparams["事件"] = str(tr.get("cond", ""))
+			var ops: Array = []
+			var stxt := str(tr.get("script", "")).strip_edges()
+			if stxt != "":
+				var pt := FlowSignature.parse_text(stxt)
+				if str(pt.get("op", "")) != "":
+					ops.append(pt)
+			var sname := _unique_script_name("%s_%s" % [cid, preset])
+			var sc := FlowScript.make(sname, preset, tparams, ops)
+			var nodes := FlowGraph.nodes_from_script(sc)
+			var wr := FlowScriptStore.write_graph(sname, nodes)
+			if not bool(wr.get("ok", false)):
+				kept_raw.append(seg_s)
+				skipped.append("%s（%s）" % [seg_s, str(wr.get("msg", ""))])
+				continue
+			created.append(sname)
+			if PresetTriggers.level_of(preset) == PresetTriggers.LV_LEVEL:
+				if not lv_scripts.has(sname):
+					lv_scripts.append(sname)
+					lv_dirty = true
+			else:
+				if not chap_scripts.has(sname):
+					chap_scripts.append(sname)
+		row[col] = ";".join(kept_raw)
+	row["scripts"] = FlowScriptStore.join_list(chap_scripts)
+	if lv_dirty:
+		FlowScriptStore.set_level_scripts(lv_scripts)
+	_refresh_trigger_list()
+	_refresh_ng_scripts(_ng_script_name)
+	if _asset_mode == "逻辑":
+		_asset_cat("逻辑")
+	if _tl_canvas != null:
+		_tl_canvas.set_rows(_ch_rows)
+	if created.is_empty() and skipped.is_empty():
+		return {"ok": true, "created": created, "skipped": skipped, "msg": "本章没有需要迁移的旧格式触发器"}
+	var msg := "已迁移 %d 条旧触发器为脚本：%s（章节挂载请章节页「保存」落盘）" % [created.size(), "、".join(created)]
+	if not skipped.is_empty():
+		msg += "；另有 %d 条未能识别已保留原文" % skipped.size()
+	return {"ok": true, "created": created, "skipped": skipped, "msg": msg}
 
 func _trig_row_write(ti: int, cond_t: String, act_t: String) -> void:
-	## 条件/执行框写回第 ti 条（保留类型前缀——条件框含原前缀原文）
+	## 兼容保留：外部/旧脚本仍可写回旧格式触发器条目
 	var cur: PackedStringArray = _trig_cell().split(";", false)
 	if ti < 0 or ti >= cur.size():
 		return
@@ -2485,10 +2820,9 @@ func _trig_row_write(ti: int, cond_t: String, act_t: String) -> void:
 
 func _trig_add() -> void:
 	var cur: PackedStringArray = _trig_cell().split(";", false)
-	## 【m166 A4】合法模板（旧版 chaptertime>=0>>toast() 缺类型前缀+>>转义=解析落 ticker 兜底每帧雪崩族）
 	cur.append("threshold:chaptertime>=60=toast(到位)")
 	_trig_cell_write(cur)
-	_set_status("已加触发器（合法模板 threshold:条件=执行）——章节页「保存」后落盘")
+	_set_status("已加旧格式触发器模板——建议点「迁移为脚本」改用节点图脚本")
 
 ## =============================================================
 ## 【m142 关卡工作区批（解答案 §4.4 板04）】右坞=章节属性检查器：
@@ -2498,7 +2832,7 @@ func _trig_add() -> void:
 const _CH_INSP_FIELDS := ["name", "order", "loop", "goto", "skip", "select", "fix",
 	"midboss", "music_plan", "music_track", "music_start", "background",
 	"enemypcs", "boss_data", "chars", "entrance_clips", "moves", ## 【m152 纠偏恢复】m148 误删 enemypcs——#8 原意=恶性输入框堆叠而非数据本身
-	"local_triggers", "globe_triggers"]
+	"scripts", "local_triggers", "globe_triggers"]
 var _clip_dock_tabs: TabContainer = null ## 【m187】关卡剪辑右坞标签组（运动走向跳转用）
 var _chap_insp_pick: OptionButton = null
 
@@ -3026,129 +3360,397 @@ func _ws_pick(page_key: String) -> void:
 					return
 
 ## =============================================================
-## 【m144 逻辑工作区批（解答案 §4.5 板05）】节点图=可视化编程层面配置流程
-## （非剧情设计）。持久化=gameAssetBase/chapters_flow/<章id>.flow.json
-## （ContentFS 双环境）；编译回章节触发器/流程语言=逻辑批二段（待 spec 确认）。
+## 【流程系统 F1·作者批复 20261214（批复 8/10）】逻辑工作区原地改造
+## 一张节点图 = 一个脚本文件（gameAssetBase/scripts/<脚本名>.script.json，thx_flow_v2）；
+## 节点语义与编译由内核 FlowGraph/FlowScriptStore 承担，编辑器不另开界面：
+##   工具条行1=脚本文件管理（选择/新建/改名/删脚本/保存/示例）
+##   工具条行2=节点添加（全量分级操作选栏 + 触发器/命题/选择器/流程/删节点）
+##   右坞=脚本实时检查（红错/琥珀提醒/等级/挂载反查）+ 选中节点检查器
+##   底坞=编译产物预览（触发器 → 操作执行序列）
 ## =============================================================
 var _ng = null ## node_graph 实例
 var _ng_flow_pick: OptionButton = null
+var _ng_script_name := "" ## 当前编辑脚本名（空=未命名草稿）
+var _ng_func_o: OptionButton = null
 var _ng_insp_title: LineEdit = null
 var _ng_insp_box: VBoxContainer = null
+var _ng_check_box: VBoxContainer = null
+var _ng_bottom_lbl: Label = null
+var _ng_loading := false
+
+func _fill_op_option(ob: OptionButton, cur_op := "") -> void:
+	if ob == null:
+		return
+	ob.clear()
+	var groups := [
+		[PresetTriggers.LV_CHARA, "—— 角色级操作 ——"],
+		[PresetTriggers.LV_CHAPTER, "—— 章节级操作 ——"],
+		[PresetTriggers.LV_LEVEL, "—— 关卡级操作 ——"],
+	]
+	var want := cur_op.strip_edges().to_lower()
+	var sel_idx := -1
+	var first_valid := -1
+	var danmaku_idx := -1
+	for g in groups:
+		ob.add_separator(str(g[1]))
+		var lv_tag: String = str(PresetTriggers.LEVEL_NAMES[int(g[0])])
+		for op0 in OpLevels.names_of_level(int(g[0])):
+			var op := str(op0)
+			ob.add_item("%s [%s]" % [op, lv_tag])
+			var idx := ob.item_count - 1
+			ob.set_item_metadata(idx, op)
+			if first_valid < 0:
+				first_valid = idx
+			if op == "danmaku":
+				danmaku_idx = idx
+			if want != "" and op == want:
+				sel_idx = idx
+	if sel_idx >= 0:
+		ob.select(sel_idx)
+	elif danmaku_idx >= 0:
+		ob.select(danmaku_idx)
+	elif first_valid >= 0:
+		ob.select(first_valid)
+
+func _fill_preset_option(ob: OptionButton, cur_preset := "") -> void:
+	if ob == null:
+		return
+	ob.clear()
+	ob.add_item("（留空·不触发）")
+	ob.set_item_metadata(0, "")
+	var want := PresetTriggers.norm(cur_preset)
+	var sel_idx := 0
+	var groups := [
+		["—— 章节（挂章节）——", "chapter", PresetTriggers.LV_CHAPTER],
+		["—— 关卡（挂关卡）——", "chapter", PresetTriggers.LV_LEVEL],
+		["—— 角色/符卡（后续批运行时）——", "chara", PresetTriggers.LV_CHARA],
+	]
+	for g in groups:
+		ob.add_separator(str(g[0]))
+		for nm0 in PresetTriggers.names():
+			var nm := str(nm0)
+			if PresetTriggers.host_of(nm) != str(g[1]) or PresetTriggers.level_of(nm) != int(g[2]):
+				continue
+			ob.add_item("%s %s" % [nm, PresetTriggers.zh_of(nm)])
+			var idx := ob.item_count - 1
+			ob.set_item_metadata(idx, nm)
+			if want != "" and nm == want:
+				sel_idx = idx
+	ob.select(sel_idx)
 
 func _build_logic_page() -> Control:
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 4)
-	var tools := HBoxContainer.new()
-	tools.add_theme_constant_override("separation", 2)
-	v.add_child(tools)
+	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	v.add_theme_constant_override("separation", 3)
+	## 工具条行 1：脚本文件管理（拆两行+11 号字防 1152×648 默认窗横向溢出）
+	var tools_file := HBoxContainer.new()
+	tools_file.add_theme_constant_override("separation", 3)
+	v.add_child(tools_file)
 	_ng_flow_pick = OptionButton.new()
-	_ng_flow_pick.custom_minimum_size = Vector2(180, 0)
-	_refresh_ng_chaps()
-	_ng_flow_pick.item_selected.connect(func(_i: int): _ng_flow_load())
-	tools.add_child(_ng_flow_pick)
-	var func_o := OptionButton.new()
-	for fop in FLOW_OPS.keys():
-		func_o.add_item(str(fop))
-	func_o.select(0)
-	_ng_func_o = func_o
-	tools.add_child(func_o) ## 【m159 A12】函数目录选栏（FLOW_OPS）
-	for tn in [["+ 触发器信号", "trig"], ["+ 命题嵌套", "prop"], ["+ 目标选择器", "tsel"], ["+ 流程", "flow"], ["+ 函数", "func"]]:
+	_ng_flow_pick.clip_text = true
+	_ng_flow_pick.fit_to_longest_item = false
+	_ng_flow_pick.add_theme_font_size_override("font_size", 11)
+	_ng_flow_pick.custom_minimum_size = Vector2(150, 0)
+	_ng_flow_pick.item_selected.connect(func(i: int):
+		if _ng_loading or i < 0 or i >= _ng_flow_pick.item_count:
+			return
+		var sn := str(_ng_flow_pick.get_item_metadata(i))
+		if sn != "":
+			_ng_load_script(sn))
+	tools_file.add_child(_ng_flow_pick)
+	for fbtn in [["+新建", Callable(self, "_ng_new_script_dialog").bind(false)],
+		["改名", Callable(self, "_ng_rename_script_dialog")],
+		["删脚本", Callable(self, "_ng_delete_script_dialog")],
+		["💾保存", Callable(self, "_ng_flow_save")],
+		["↺示例", Callable(self, "_ng_demo")]]:
 		var b := Button.new()
-		b.text = tn[0]
+		b.text = str(fbtn[0])
 		b.focus_mode = Control.FOCUS_NONE
-		b.pressed.connect(_ng_add.bind(tn[1]))
-		tools.add_child(b)
+		b.add_theme_font_size_override("font_size", 11)
+		b.pressed.connect(fbtn[1])
+		tools_file.add_child(b)
+	## 工具条行 2：节点添加与编辑
+	var tools_node := HBoxContainer.new()
+	tools_node.add_theme_constant_override("separation", 3)
+	v.add_child(tools_node)
+	var func_o := OptionButton.new()
+	func_o.clip_text = true
+	func_o.fit_to_longest_item = false
+	func_o.add_theme_font_size_override("font_size", 11)
+	func_o.custom_minimum_size = Vector2(130, 0)
+	_fill_op_option(func_o)
+	_ng_func_o = func_o
+	tools_node.add_child(func_o)
+	for tn in [["+操作", "func"], ["+触发器", "trig"], ["+命题", "prop"], ["+选择器", "tsel"], ["+流程", "flow"]]:
+		var b2 := Button.new()
+		b2.text = tn[0]
+		b2.focus_mode = Control.FOCUS_NONE
+		b2.add_theme_font_size_override("font_size", 11)
+		b2.pressed.connect(_ng_add.bind(tn[1]))
+		tools_node.add_child(b2)
 	var delb := Button.new()
-	delb.text = "🗑 删除选中"
+	delb.text = "🗑删节点"
 	delb.focus_mode = Control.FOCUS_NONE
+	delb.add_theme_font_size_override("font_size", 11)
 	delb.pressed.connect(_ng_del_sel)
-	tools.add_child(delb)
-	var saveb := Button.new()
-	saveb.text = "💾 保存流程"
-	saveb.focus_mode = Control.FOCUS_NONE
-	saveb.pressed.connect(_ng_flow_save)
-	tools.add_child(saveb)
-	var demob := Button.new()
-	demob.text = "↺ 示例链"
-	demob.focus_mode = Control.FOCUS_NONE
-	demob.pressed.connect(_ng_demo)
-	tools.add_child(demob)
+	tools_node.add_child(delb)
 	var ng_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/node_graph.gd")
 	_ng = ng_cls.new()
 	_ng.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_ng.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_ng.selection_changed.connect(_ng_sel_changed)
+	_ng.graph_changed.connect(_ng_on_graph_changed)
 	v.add_child(_ng)
-	_ng_flow_load()
+	_refresh_ng_scripts()
+	var existing := FlowScriptStore.list_names()
+	if not existing.is_empty():
+		_ng_load_script(existing[0])
+	else:
+		_ng_demo()
 	return v
 
-func _ng_chap_id() -> String:
-	if _ng_flow_pick == null or _ng_flow_pick.item_count == 0 or _ch_rows.is_empty():
-		return "default"
-	return str(_ch_rows[mini(_ng_flow_pick.selected, _ch_rows.size() - 1)].get("id", "default"))
-
-func _ng_flow_path() -> String:
-	return "gameAssetBase/chapters_flow/" + _ng_chap_id() + ".flow.json"
-
-func _refresh_ng_chaps() -> void:
-	if _ch_rows.is_empty():
-		_build_chapter_page()
+func _refresh_ng_scripts(select_name := "") -> void:
 	if _ng_flow_pick == null:
 		return
+	var prev := select_name if select_name != "" else _ng_script_name
+	_ng_loading = true
 	_ng_flow_pick.clear()
-	for r in _ch_rows:
-		_ng_flow_pick.add_item("%s（%s）" % [r.get("name", ""), r.get("id", "")])
-	if _ng_flow_pick.item_count > 0:
-		_ng_flow_pick.select(0)
+	var names := FlowScriptStore.list_names()
+	var sel_i := -1
+	for sn in names:
+		_ng_flow_pick.add_item(sn)
+		var idx := _ng_flow_pick.item_count - 1
+		_ng_flow_pick.set_item_metadata(idx, sn)
+		if sn == prev:
+			sel_i = idx
+	if _ng_flow_pick.item_count == 0 or sel_i < 0:
+		var draft_lbl := "（未命名草稿）" if prev == "" else ("（草稿：" + prev + "）")
+		_ng_flow_pick.add_item(draft_lbl)
+		_ng_flow_pick.set_item_metadata(_ng_flow_pick.item_count - 1, "")
+		_ng_flow_pick.select(_ng_flow_pick.item_count - 1)
+	else:
+		_ng_flow_pick.select(sel_i)
+	_ng_loading = false
 
-func _ng_flow_load() -> void:
-	if _ng == null:
+func _ng_load_script(sname: String) -> bool:
+	if _ng == null or sname.strip_edges() == "":
+		return false
+	var g := FlowScriptStore.read_graph(sname)
+	if not bool(g.get("ok", false)):
+		_set_status("载入脚本失败：%s" % str(g.get("msg", "")))
+		return false
+	_ng_loading = true
+	_ng_script_name = sname.strip_edges()
+	_ng.set_nodes(g.get("nodes", []))
+	_ng_loading = false
+	_refresh_ng_scripts(_ng_script_name)
+	_ng_sel_changed({})
+	_ng_on_graph_changed()
+	_set_status("已载入脚本「%s」（%s）" % [_ng_script_name, FlowScriptStore.path_of(_ng_script_name)])
+	return true
+
+func _ng_create_script_apply(sname: String, use_current := false) -> String:
+	var clean := sname.strip_edges()
+	var ne := FlowScriptStore.name_error(clean)
+	if ne != "":
+		return ne
+	if FlowScriptStore.exists(clean):
+		return "已存在同名脚本：%s" % clean
+	var nodes_to_save: Array = _ng.nodes if (use_current and _ng != null) else [FlowGraph.make_node("trig", FlowGraph.START_POS, "trig")]
+	var w := FlowScriptStore.write_graph(clean, nodes_to_save)
+	if not bool(w.get("ok", false)):
+		return str(w.get("msg", "保存失败"))
+	_ng_script_name = clean
+	if not use_current and _ng != null:
+		_ng_loading = true
+		_ng.set_nodes(nodes_to_save)
+		_ng_loading = false
+	_refresh_ng_scripts(clean)
+	_ng_sel_changed({})
+	_ng_on_graph_changed()
+	_refresh_trigger_list()
+	if _asset_mode == "逻辑":
+		_asset_cat("逻辑")
+	return ""
+
+func _ng_new_script_dialog(save_current := false) -> void:
+	var dlg := AcceptDialog.new()
+	dlg.title = "保存为新脚本" if save_current else "新建流程脚本"
+	dlg.dialog_text = "输入脚本名（即文件名，保存于 gameAssetBase/scripts/<名>.script.json）："
+	var le := LineEdit.new()
+	le.placeholder_text = "例如 ch1_opener"
+	dlg.add_child(le)
+	_dialog_reparent(dlg)
+	dlg.confirmed.connect(func():
+		var err := _ng_create_script_apply(le.text, save_current)
+		_set_status("已创建并保存脚本「%s」" % _ng_script_name if err == "" else "新建失败：" + err))
+	dlg.popup_centered(Vector2i(420, 140))
+
+func _ng_rename_script_apply(old_name: String, new_name: String) -> String:
+	var on := old_name.strip_edges()
+	var nn := new_name.strip_edges()
+	if on == "" or not FlowScriptStore.exists(on):
+		return "当前未打开已保存的脚本"
+	if nn == on:
+		return "新旧脚本名相同"
+	var err := FlowScriptStore.rename(on, nn)
+	if err != "":
+		return err
+	## 同步挂载引用：章节 scripts 列 + 关卡 level_scripts
+	var ch_touched := 0
+	for r0 in _ch_rows:
+		var r: Dictionary = r0
+		var lst := FlowScriptStore.parse_list(str(r.get("scripts", "")))
+		var changed := false
+		for i in lst.size():
+			if lst[i] == on:
+				lst[i] = nn
+				changed = true
+		if changed:
+			r["scripts"] = FlowScriptStore.join_list(lst)
+			ch_touched += 1
+	var lvs := FlowScriptStore.level_scripts()
+	var lv_changed := false
+	for i2 in lvs.size():
+		if lvs[i2] == on:
+			lvs[i2] = nn
+			lv_changed = true
+	if lv_changed:
+		FlowScriptStore.set_level_scripts(lvs)
+	_ng_script_name = nn
+	_refresh_ng_scripts(nn)
+	_ng_on_graph_changed()
+	_refresh_trigger_list()
+	if _asset_mode == "逻辑":
+		_asset_cat("逻辑")
+	if ch_touched > 0:
+		_set_status("已重命名「%s」→「%s」（同步 %d 个章节挂载，请章节页保存落盘）" % [on, nn, ch_touched])
+	else:
+		_set_status("已重命名脚本「%s」→「%s」" % [on, nn])
+	return ""
+
+func _ng_rename_script_dialog() -> void:
+	if _ng_script_name == "" or not FlowScriptStore.exists(_ng_script_name):
+		_set_status("请先保存或打开一个脚本再改名")
 		return
-	var rel := _ng_flow_path()
-	if ContentFS.exists(rel):
-		if _ng.deserialize(ContentFS.read_text(rel)):
-			_set_status("已载入流程（%s）" % _ng_chap_id())
-			return
-	_ng_demo()
+	var old_n := _ng_script_name
+	var dlg := AcceptDialog.new()
+	dlg.title = "重命名流程脚本"
+	dlg.dialog_text = "将脚本「%s」改名为（会同步更新章节与关卡挂载引用）：" % old_n
+	var le := LineEdit.new()
+	le.text = old_n
+	dlg.add_child(le)
+	_dialog_reparent(dlg)
+	dlg.confirmed.connect(func():
+		var err := _ng_rename_script_apply(old_n, le.text)
+		if err != "":
+			_set_status("改名失败：" + err))
+	dlg.popup_centered(Vector2i(440, 140))
+
+func _ng_delete_script_apply(sname: String) -> bool:
+	var sn := sname.strip_edges()
+	if sn == "" or not FlowScriptStore.exists(sn):
+		return false
+	if not FlowScriptStore.delete(sn):
+		return false
+	for r0 in _ch_rows:
+		var r: Dictionary = r0
+		var lst := FlowScriptStore.parse_list(str(r.get("scripts", "")))
+		if lst.has(sn):
+			var kept := PackedStringArray()
+			for x in lst:
+				if x != sn:
+					kept.append(x)
+			r["scripts"] = FlowScriptStore.join_list(kept)
+	var lvs := FlowScriptStore.level_scripts()
+	if lvs.has(sn):
+		var kept_lv := PackedStringArray()
+		for x2 in lvs:
+			if x2 != sn:
+				kept_lv.append(x2)
+		FlowScriptStore.set_level_scripts(kept_lv)
+	if _ng_script_name == sn:
+		_ng_script_name = ""
+		var rem := FlowScriptStore.list_names()
+		if not rem.is_empty():
+			_ng_load_script(rem[0])
+		elif _ng != null:
+			_ng_loading = true
+			_ng.set_nodes([FlowGraph.make_node("trig", FlowGraph.START_POS, "trig")])
+			_ng_loading = false
+			_refresh_ng_scripts()
+			_ng_on_graph_changed()
+	else:
+		_refresh_ng_scripts(_ng_script_name)
+	_refresh_trigger_list()
+	if _asset_mode == "逻辑":
+		_asset_cat("逻辑")
+	return true
+
+func _ng_delete_script_dialog() -> void:
+	if _ng_script_name == "" or not FlowScriptStore.exists(_ng_script_name):
+		_set_status("当前草稿尚未保存，无需删除文件")
+		return
+	var sn := _ng_script_name
+	var refs: PackedStringArray = FlowScriptStore.chapters_mounting(sn, _ch_rows)
+	var lv_ref := FlowScriptStore.level_mounting(sn)
+	var ref_txt := ""
+	if lv_ref:
+		ref_txt += "关卡、"
+	if not refs.is_empty():
+		ref_txt += "章节(" + ",".join(refs) + ")"
+	var dlg := ConfirmationDialog.new()
+	dlg.title = "删除流程脚本"
+	dlg.dialog_text = "确认删除脚本文件「%s」？%s" % [sn,
+		"\n⚠ 当前被挂载于：" + ref_txt.trim_suffix("、") + "（删除后将自动卸载）" if ref_txt != "" else ""]
+	_dialog_reparent(dlg)
+	dlg.confirmed.connect(func():
+		if _ng_delete_script_apply(sn):
+			_set_status("已删除脚本「%s」" % sn)
+		else:
+			_set_status("删除脚本失败：「%s」" % sn))
+	dlg.popup_centered(Vector2i(420, 140))
 
 func _ng_flow_save() -> void:
 	if _ng == null:
 		return
-	if ContentFS.write_text(_ng_flow_path(), _ng.serialize()):
-		_set_status("流程已保存（%s）" % _ng_flow_path())
-	else:
-		_set_status("流程保存失败（content 不可写）")
-
-var _ng_func_o: OptionButton = null
+	if _ng_script_name == "":
+		_ng_new_script_dialog(true)
+		return
+	var w := FlowScriptStore.write_graph(_ng_script_name, _ng.nodes)
+	_ng_on_graph_changed()
+	if not bool(w.get("ok", false)):
+		_set_status("拒存「%s」：%s" % [_ng_script_name, str(w.get("msg", ""))])
+		return
+	_refresh_ng_scripts(_ng_script_name)
+	_refresh_trigger_list()
+	if _asset_mode == "逻辑":
+		_asset_cat("逻辑")
+	var wc: int = (w.get("warnings", PackedStringArray()) as PackedStringArray).size()
+	_set_status("已保存脚本「%s」%s（%s）" % [_ng_script_name,
+		"（含 %d 条提醒）" % wc if wc > 0 else "", FlowScriptStore.path_of(_ng_script_name)])
 
 func _ng_func_op_selected() -> String:
-	## 【m159 A12】逻辑工具条函数选栏当前 op
-	if _ng_func_o != null and _ng_func_o.item_count > 0:
-		return _ng_func_o.get_item_text(_ng_func_o.selected)
+	if _ng_func_o != null and _ng_func_o.item_count > 0 and _ng_func_o.selected >= 0:
+		var m := str(_ng_func_o.get_item_metadata(_ng_func_o.selected))
+		if m != "":
+			return m
 	return "danmaku"
 
 func _ng_add(type: String) -> void:
-	if type == "func" and _ng != null:
-		## 【m159→m165 A12 v2 作者批复】外部函数节点：形参自动分配——
-		## value 槽=节点内输入框（双击编辑，预填 dflt）；连线外供仍可用（手改即清线）
-		var op: String = str(_ng_func_op_selected())
-		var nid: String = _ng.add_node("func", Vector2(80, 60 + randi() % 200))
-		var n12: Dictionary = _ng.get_node_by_id(nid)
-		if not n12.is_empty():
-			n12["func_op"] = op
-			n12["title"] = "函数：" + op
-			var ps: Array = []
-			for spec in FlowSignature.params_of(op):
-				ps.append({"name": str(spec.get("name", "参数")), "kind": "value",
-					"value": str(spec.get("dflt", "")), "from": "", "dtype": "any",
-					"hint": str(spec.get("hint", "")), "dflt": str(spec.get("dflt", ""))})
-			n12["params"] = ps
-			_ng.queue_redraw()
-			_set_status("已添加函数节点 %s（%d 形参——节点内双击输入框编辑；也可拉线外供，手改即清线）" % [op, ps.size()])
+	if _ng == null:
 		return
-	if _ng != null:
-		var base: Vector2 = _ng.size / 2.0 - Vector2(130, 40)
-		_ng.add_node(type, base + Vector2(randf_range(-40, 40), randf_range(-30, 30)))
+	var base: Vector2 = _ng.size / 2.0 - Vector2(130, 40)
+	if base.x < 40.0 or base.y < 40.0:
+		base = Vector2(140, 100)
+	var pos := base + Vector2(randf_range(-40, 40), randf_range(-30, 30))
+	if type == "func":
+		var op: String = _ng_func_op_selected()
+		var nid: String = _ng.add_node("func", pos)
+		_ng.set_node_op(nid, op)
+		_set_status("已添加操作节点「%s」——把「接续」槽连到上游右侧出口；形参可双击填写或拉线外供" % op)
+		return
+	_ng.add_node(type, pos)
 
 func _ng_del_sel() -> void:
 	if _ng != null:
@@ -3157,69 +3759,261 @@ func _ng_del_sel() -> void:
 func _ng_demo() -> void:
 	if _ng == null:
 		return
+	_ng_loading = true
 	_ng.nodes.clear()
-	var t0: String = _ng.add_node("trig", Vector2(40, 80))
-	var p1: String = _ng.add_node("prop", Vector2(360, 80))
-	var t1: String = _ng.add_node("tsel", Vector2(680, 80))
-	var f1: String = _ng.add_node("flow", Vector2(960, 60))
-	_ng.try_connect(t0, p1, 0) ## 流→流（圆）
-	_ng.try_connect(p1, t1, 0) ## 命题三角→选择器输入（三角）
-	_ng.try_connect(t1, f1, 0) ## 流→流（圆）
+	## 紧凑双行排版：1152×648 默认窗全貌 5 节点同屏可见、零重叠
+	var t0: String = _ng.add_node("trig", Vector2(20, 24))
+	_ng.set_node_preset(t0, "l_threshold")
+	var f1: String = _ng.add_node("func", Vector2(340, 24))
+	_ng.set_node_op(f1, "danmaku")
+	var f1n: Dictionary = _ng.get_node_by_id(f1)
+	(f1n["params"][1] as Dictionary)["value"] = "demo_aimed"
+	var p1: String = _ng.add_node("prop", Vector2(20, 130))
+	var p1n: Dictionary = _ng.get_node_by_id(p1)
+	(p1n["params"][0] as Dictionary)["value"] = "chaptertime"
+	(p1n["params"][1] as Dictionary)["value"] = ">="
+	(p1n["params"][2] as Dictionary)["value"] = "60"
+	var f2: String = _ng.add_node("func", Vector2(340, 148))
+	_ng.set_node_op(f2, "toast")
+	var f2n: Dictionary = _ng.get_node_by_id(f2)
+	(f2n["params"][1] as Dictionary)["value"] = "阈值到位"
+	var s1: String = _ng.add_node("tsel", Vector2(20, 250))
+	_ng.try_connect(t0, f1, 0) ## 接续：触发器→操作1（flow→flow）
+	_ng.try_connect(f1, f2, 0) ## 接续：操作1→操作2（flow→flow）
+	_ng.try_connect(p1, t0, 1) ## 数据线：命题三角→条件（prop→prop）
+	_ng.try_connect(s1, f1, 2) ## 数据线：目标选择器→目标（list→list）
 	_ng.sel_id = ""
+	_ng_loading = false
 	_ng.queue_redraw()
-	_set_status("已载入示例链：触发器信号→命题嵌套→目标选择器→流程（板05）")
+	_ng_sel_changed({})
+	_ng_on_graph_changed()
+	_set_status("已载入示例脚本：l_threshold(chaptertime>=60) → danmaku(demo_aimed,closest()) → toast(阈值到位)")
+
+## 实时编译 + 节点红/琥珀框 + 右坞检查汇总 + 底坞编译预览
+func _ng_on_graph_changed() -> void:
+	if _ng == null or _ng_loading:
+		return
+	var cmp: Dictionary = FlowGraph.compile(_ng.nodes, _ng_script_name)
+	var sc: FlowScript = cmp.get("script")
+	var errs := PackedStringArray()
+	for e in cmp.get("errors", PackedStringArray()):
+		errs.append(str(e))
+	if sc != null:
+		for e2 in sc.errors():
+			errs.append(str(e2))
+	var warns := PackedStringArray()
+	for w in cmp.get("warnings", PackedStringArray()):
+		warns.append(str(w))
+	if sc != null:
+		for w2 in sc.warnings():
+			warns.append(str(w2))
+	var eids := {}
+	var wids := {}
+	for n0 in _ng.nodes:
+		var n: Dictionary = n0
+		var nid := str(n["id"])
+		var lbl := FlowGraph.label(n)
+		for em in errs:
+			if em.contains(lbl) or em.contains(nid):
+				eids[nid] = true
+				break
+		if not eids.has(nid):
+			for wm in warns:
+				if wm.contains(lbl) or wm.contains(nid) or (str(n["type"]) == "trig" and wm.contains("留空")):
+					wids[nid] = true
+					break
+	_ng.error_ids = eids
+	_ng.warn_ids = wids
+	_ng.queue_redraw()
+	## 刷新右坞脚本检查汇总区
+	if _ng_check_box != null:
+		for c in _ng_check_box.get_children():
+			_ng_check_box.remove_child(c)
+			(c as Node).queue_free()
+		var sname_show := _ng_script_name if _ng_script_name != "" else "（未命名草稿）"
+		if sc != null:
+			var mounts: PackedStringArray = []
+			for m in sc.allowed_mounts():
+				mounts.append(FlowScript.mount_zh(str(m)))
+			var head_l: Label = _shell_cls_v2.make_label("脚本：%s｜%s级｜可挂：%s" % [
+				sname_show, str(PresetTriggers.LEVEL_NAMES[sc.level()]), "/".join(mounts)], false, 10)
+			head_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_ng_check_box.add_child(head_l)
+		else:
+			_ng_check_box.add_child(_shell_cls_v2.make_label("脚本：" + sname_show, false, 10))
+		if _ng_script_name != "":
+			var ref_chs := FlowScriptStore.chapters_mounting(_ng_script_name, _ch_rows)
+			var ref_lv := FlowScriptStore.level_mounting(_ng_script_name)
+			var rparts := PackedStringArray()
+			if ref_lv:
+				rparts.append("关卡")
+			for cid in ref_chs:
+				rparts.append("章:" + cid)
+			var ref_l: Label = _shell_cls_v2.make_label("已挂载：" + ("、".join(rparts) if not rparts.is_empty() else "（未挂载）"), true, 10)
+			ref_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_ng_check_box.add_child(ref_l)
+		for em2 in errs:
+			var el: Label = _shell_cls_v2.make_label("✕ " + em2, false, 10)
+			el.add_theme_color_override("font_color", Color("ff4d4d"))
+			el.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_ng_check_box.add_child(el)
+		for wm2 in warns:
+			var wl: Label = _shell_cls_v2.make_label("⚠ " + wm2, false, 10)
+			wl.add_theme_color_override("font_color", Color("eeb30b"))
+			wl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_ng_check_box.add_child(wl)
+		if errs.is_empty():
+			var ok_l: Label = _shell_cls_v2.make_label("✓ 结构合规，可保存" + ("（有提醒）" if not warns.is_empty() else ""), false, 10)
+			ok_l.add_theme_color_override("font_color", Color("3bff40"))
+			_ng_check_box.add_child(ok_l)
+	## 刷新底坞编译预览（单行截断+悬停看全文——勿开 autowrap 避免首次入树 1px 宽折成 15 行撑爆底坞）
+	if _ng_bottom_lbl != null:
+		if not errs.is_empty():
+			var etxt := "✕ 编译错（%d）：%s" % [errs.size(), " ｜ ".join(errs)]
+			_ng_bottom_lbl.text = etxt
+			_ng_bottom_lbl.tooltip_text = etxt
+			_ng_bottom_lbl.add_theme_color_override("font_color", Color("ff4d4d"))
+		elif sc != null:
+			var tdesc := "（留空·不触发）" if sc.is_blank() else (sc.trigger_preset + ("" if sc.trigger_params.is_empty() else str(sc.trigger_params)))
+			var op_txts := PackedStringArray()
+			for oi in sc.ops.size():
+				op_txts.append(sc.op_text(oi))
+			var otxt := "触发器：%s  →  操作(%d)：%s" % [tdesc, op_txts.size(),
+				"  →  ".join(op_txts) if not op_txts.is_empty() else "（无）"]
+			_ng_bottom_lbl.text = otxt
+			_ng_bottom_lbl.tooltip_text = otxt
+			_ng_bottom_lbl.add_theme_color_override("font_color", Color("eeb30b") if not warns.is_empty() else Color("e8e8e8"))
 
 func _ng_sel_changed(n: Dictionary) -> void:
 	if _ng_insp_title == null or _ng_insp_box == null:
 		return
 	for c in _ng_insp_box.get_children():
 		_ng_insp_box.remove_child(c)
+		(c as Node).queue_free()
 	if n.is_empty():
 		_ng_insp_title.text = ""
-		_ng_insp_box.add_child(_shell_cls_v2.make_label("（未选中节点——点选节点后编辑）", true, 11))
+		_ng_insp_title.editable = false
+		_ng_insp_box.add_child(_shell_cls_v2.make_label("（点选画布中的节点后在此编辑）", true, 10))
 		return
+	var nid: String = str(n["id"])
+	var nty: String = str(n.get("type", ""))
 	_ng_insp_title.text = str(n["title"])
+	_ng_insp_title.editable = (nty != "trig" and nty != "func")
+	if nty == "trig":
+		_ng_insp_box.add_child(_shell_cls_v2.make_label("预设触发器（留空=false 不触发）", true, 10))
+		var pob := OptionButton.new()
+		pob.clip_text = true
+		pob.fit_to_longest_item = false
+		pob.add_theme_font_size_override("font_size", 11)
+		pob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_fill_preset_option(pob, FlowGraph.preset_of(n))
+		pob.item_selected.connect(func(i: int):
+			var pr := str(pob.get_item_metadata(i))
+			_ng.set_node_preset(nid, pr))
+		_ng_insp_box.add_child(pob)
+	elif nty == "func":
+		_ng_insp_box.add_child(_shell_cls_v2.make_label("执行操作", true, 10))
+		var oob := OptionButton.new()
+		oob.clip_text = true
+		oob.fit_to_longest_item = false
+		oob.add_theme_font_size_override("font_size", 11)
+		oob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_fill_op_option(oob, str(n.get("func_op", "")))
+		oob.item_selected.connect(func(i: int):
+			var op := str(oob.get_item_metadata(i))
+			if op != "":
+				_ng.set_node_op(nid, op))
+		_ng_insp_box.add_child(oob)
 	for pi in n["params"].size():
 		var p: Dictionary = n["params"][pi]
-		_ng_insp_box.add_child(_shell_cls_v2.make_label("%s（%s）" % [p["name"], p["kind"]], true, 10))
-		var e := LineEdit.new()
-		e.text = str(p.get("value", ""))
-		e.custom_minimum_size = Vector2(120, 0)
-		var nid: String = str(n["id"])
-		e.text_submitted.connect(_ng_param_edit.bind(nid, pi))
-		_ng_insp_box.add_child(e)
-		if p["kind"] == "conn" and str(p.get("from", "")) != "":
-			var unl := Button.new()
-			unl.text = "断开连线"
-			unl.focus_mode = Control.FOCUS_NONE
-			unl.pressed.connect(_ng_param_unlink.bind(nid, pi))
-			_ng_insp_box.add_child(unl)
+		if nty == "trig" and str(p["name"]) == FlowGraph.SLOT_PRESET:
+			continue
+		var from_s := str(p.get("from", ""))
+		var lbl: Label = _shell_cls_v2.make_label("%s [%s]" % [str(p["name"]), str(p.get("dtype", "flow"))], true, 10)
+		lbl.tooltip_text = str(p.get("hint", ""))
+		_ng_insp_box.add_child(lbl)
+		if str(p["kind"]) == "conn":
+			var cl: Label = _shell_cls_v2.make_label("← " + (from_s if from_s != "" else "（未连接——从上游右侧出口拉线）"), true, 10)
+			cl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_ng_insp_box.add_child(cl)
+			if from_s != "":
+				var unl := Button.new()
+				unl.text = "断开接续"
+				unl.focus_mode = Control.FOCUS_NONE
+				unl.pressed.connect(_ng_param_unlink.bind(nid, pi))
+				_ng_insp_box.add_child(unl)
+		elif from_s != "":
+			_ng_insp_box.add_child(_shell_cls_v2.make_label("外供 ← " + from_s, false, 10))
+			var unl2 := Button.new()
+			unl2.text = "断开外供"
+			unl2.focus_mode = Control.FOCUS_NONE
+			unl2.pressed.connect(_ng_param_unlink.bind(nid, pi))
+			_ng_insp_box.add_child(unl2)
+		else:
+			var e := LineEdit.new()
+			e.text = str(p.get("value", ""))
+			e.placeholder_text = str(p.get("hint", ""))
+			e.tooltip_text = str(p.get("hint", ""))
+			e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var pi_cap: int = pi
+			e.text_submitted.connect(func(t: String): _ng_param_edit(t, nid, pi_cap))
+			e.focus_exited.connect(func(): _ng_param_edit(e.text, nid, pi_cap))
+			_ng_insp_box.add_child(e)
 
 func _ng_param_edit(t: String, nid: String, pi: int) -> void:
+	if _ng == null:
+		return
 	var nd: Dictionary = _ng.get_node_by_id(nid)
 	if not nd.is_empty() and pi < nd["params"].size():
+		if str(nd["params"][pi].get("value", "")) == t:
+			return
 		nd["params"][pi]["value"] = t
 		_ng.queue_redraw()
+		_ng_on_graph_changed()
 
 func _ng_param_unlink(nid: String, pi: int) -> void:
+	if _ng == null:
+		return
+	_ng.unlink(nid, pi)
 	var nd: Dictionary = _ng.get_node_by_id(nid)
-	if not nd.is_empty() and pi < nd["params"].size():
-		nd["params"][pi]["from"] = ""
-		_ng.queue_redraw()
+	if not nd.is_empty():
+		_ng_sel_changed(nd)
 
 func _build_ng_inspector() -> Control:
+	## 右坞本身已包外层 ScrollContainer——直用 VBoxContainer 防内层滚动塌缩
 	var v := VBoxContainer.new()
-	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_theme_constant_override("separation", 4)
-	v.add_child(_shell_cls_v2.make_label("节点检查器", false, 12))
-	v.add_child(_shell_cls_v2.make_label("标题", true, 10))
+	v.add_child(_shell_cls_v2.make_label("脚本检查与挂载", false, 12))
+	_ng_check_box = VBoxContainer.new()
+	_ng_check_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ng_check_box.add_theme_constant_override("separation", 2)
+	v.add_child(_ng_check_box)
+	v.add_child(HSeparator.new())
+	v.add_child(_shell_cls_v2.make_label("选中节点", false, 12))
 	_ng_insp_title = LineEdit.new()
+	_ng_insp_title.editable = false
+	_ng_insp_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_child(_ng_insp_title)
-	v.add_child(_shell_cls_v2.make_label("参数槽（空缺安放参数元件）", true, 10))
 	_ng_insp_box = VBoxContainer.new()
-	_ng_insp_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_ng_insp_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ng_insp_box.add_theme_constant_override("separation", 3)
 	v.add_child(_ng_insp_box)
-	v.add_child(_shell_cls_v2.make_label("参数形参内嵌输入框；外部形参向左拉曲线；分支=顶部开口（板05）", true, 10))
+	v.add_child(_shell_cls_v2.make_label("双击节点内槽位快速编辑；右端口拖到下游「接续」建立流程链，或拖到形参槽外供数据；右键划过断线。", true, 10))
+	_ng_on_graph_changed()
+	return v
+
+func _build_ng_bottom() -> Control:
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", 2)
+	_ng_bottom_lbl = _shell_cls_v2.make_label("脚本编译预览（修改节点图实时刷新）", true, 11)
+	_ng_bottom_lbl.clip_text = true
+	_ng_bottom_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_ng_bottom_lbl.custom_minimum_size = Vector2(0, 24)
+	_ng_bottom_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(_ng_bottom_lbl)
+	_ng_on_graph_changed()
 	return v
 
 
@@ -3582,8 +4376,8 @@ func _mount_ws_docks(page_key: String) -> void:
 					_build_chapter_page() ## 补载章节副本（数据同源）
 				_ws_dock_cache["clip"] = {"right": _build_clip_right_dock(), "bottom": _build_timeline_panel()}
 			"logic":
-				## 【m144 逻辑批】右坞=选中节点检查器；底坞=流程 JSON 预览位
-				_ws_dock_cache["logic"] = {"right": _build_ng_inspector(), "bottom": _build_dock_note("流程数据预览（flow JSON）——随逻辑批二段：编译回 chapter 触发器/流程语言")}
+				## 【流程 F1】右坞=脚本检查+选中节点检查器；底坞=实时编译预览
+				_ws_dock_cache["logic"] = {"right": _build_ng_inspector(), "bottom": _build_ng_bottom()}
 			"field":
 				## 【m146 场地批】右坞=选中规则检查器（拖画布写回 box）
 				if _fr_rows.is_empty():
@@ -6802,7 +7596,7 @@ func _module_owner(mod_name: String) -> int:
 func _file_module_owner(rel_path: String) -> int:
 	## 【m164 A9 分流映射】按相对路径归类到七大模块 → 0=游戏数据(public.thxe) / 1=关卡数据(关卡.thxe)
 	var p := rel_path.replace("\\", "/").to_lower()
-	if p.ends_with("chapters.csv"):
+	if p.ends_with("chapters.csv") or p.ends_with(".script.json") or p.contains("/scripts/"):
 		return _module_owner("章节链")
 	if p.contains("/music/") or p.ends_with(".ogg") or p.ends_with(".wav"):
 		return _module_owner("背景音乐")
@@ -6819,14 +7613,11 @@ func _file_module_owner(rel_path: String) -> int:
 	return 0 ## 默认共用（贴图/基础配置）
 
 func _build_chapters_csv_text() -> String:
-	var lines: Array[String] = [",".join(ChapterData.COLUMNS)]
+	## 【流程 F1】保留盘上原有列（如 music_dur）与 scripts 列，避免导出丢列
+	var cols: PackedStringArray = ChapterData.save_columns(THXKit.kpath("res://addons/thx_gamekit/data/chapters.csv"), _ch_rows)
+	var lines: Array[String] = [",".join(cols)]
 	for rd0 in _ch_rows:
-		var rd: Dictionary = rd0 as Dictionary
-		var line: Array = []
-		for col in ChapterData.COLUMNS:
-			var cs := str(rd.get(col, ""))
-			line.append(('"%s"' % cs.replace('"', '""')) if (cs.contains(",") or cs.contains('"')) else cs)
-		lines.append(",".join(line))
+		lines.append(ChapterData._csv_line(rd0 as Dictionary, cols))
 	return "\n".join(lines) + "\n"
 
 func _write_signed_zip(path: String, fmt: String, payload: Dictionary) -> bool:
@@ -6894,6 +7685,10 @@ func _assemble_package_payload(fmt: String) -> Dictionary:
 	payload["danmaku_clip.csv"] = ClipData.save_csv(GameGlobals.editor_clips).to_utf8_buffer()
 	if not _ch_rows.is_empty():
 		payload["chapters.csv"] = _build_chapters_csv_text().to_utf8_buffer()
+	for sn_p in FlowScriptStore.list_names():
+		var sp_rel := FlowScriptStore.path_of(sn_p)
+		if ContentFS.exists(sp_rel):
+			payload[sp_rel] = ContentFS.read_text(sp_rel).to_utf8_buffer()
 	if THXKit.scenario_name != "":
 		var scn_path := THXKit.SCENARIO_DIR.path_join(THXKit.scenario_name + ".thxs")
 		if FileAccess.file_exists(scn_path):

@@ -147,6 +147,7 @@ func restart_from(anchor_f: int) -> void:
 	_chars.clear()
 	_op_log.clear()
 	_thr_fired.clear()
+	_unimpl_seen.clear()
 	_missing_clips.clear()
 	_last_toast = ""
 	_toast_ttl = 0
@@ -467,12 +468,9 @@ func _on_flow_op(script_or_op: String, arg_extra: String, where: String) -> void
 	var raw := script_or_op.strip_edges()
 	if raw == "":
 		return
-	## threshold 触发器：chapter_flow 遵循"上下沿消费方管理"，章内同一规则上升沿触发一次（防 chaptertime>=N 每帧雪崩）
-	if where == "threshold":
-		var tkey := _active_ch_id + "|" + raw + "|" + arg_extra
-		if _thr_fired.has(tkey):
-			return
-		_thr_fired[tkey] = true
+	## 【流程 F1·批复 2】threshold 改由内核统一做上升沿（"只在到达阈值的那一次变化中触发"）
+	## ——预览侧的"章内只发一次"锁存撤除（否则回落后再次到达被吞=与实机不同口径）；
+	## 挂载脚本的操作节点同样经本入口执行（where=script:<脚本名>:<时机>）
 	var op := ""
 	var arg := ""
 	if arg_extra != "":
@@ -500,6 +498,23 @@ func _on_flow_op(script_or_op: String, arg_extra: String, where: String) -> void
 			_show_toast("cancel：已清空进行中片段")
 		"letenemy", "letchara":
 			_exec_preview_let(arg, where)
+		_:
+			## 【流程 F1】未实装操作不再静默（预览字幕一次——逐帧触发器不刷屏；
+			## 宿主实机同口径见 battle_arena._chapter_op）
+			var uk := where + "|" + op
+			if not _unimpl_seen.has(uk):
+				_unimpl_seen[uk] = true
+				var lv := OpLevels.level_of(op)
+				var why := "词表未收录"
+				if lv == PresetTriggers.LV_LEVEL:
+					why = "关卡操作——执行分支尚未实装"
+				elif lv == PresetTriggers.LV_CHARA:
+					why = "角色操作需要角色主体——请用 letenemy/letchara{…} 包住"
+				elif lv == PresetTriggers.LV_CHAPTER:
+					why = "章节操作——执行分支尚未实装"
+				_show_toast("⚠ %s 未执行：%s" % [op, why])
+
+var _unimpl_seen: Dictionary = {} ## 未实装操作字幕去重（where|op）
 
 func _exec_preview_let(arg: String, where: String) -> void:
 	var bi := arg.find("{")

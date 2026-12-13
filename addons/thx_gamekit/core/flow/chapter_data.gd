@@ -92,12 +92,14 @@ static func order_rows(rows: Array) -> Array:
 ##     music_plan,music_track,music_start,
 ##     entrance_clips,local_triggers,globe_triggers,enemypcs,boss_data
 ## entrance_clips=分号片段名序列（入场编排——消费方按序 playclips）
-## local/globe_triggers=分号分隔"类型:脚本文本"条目（脚本执行随章节系统后续批）
+## local/globe_triggers=分号分隔"类型:脚本文本"条目（**旧格式**——流程 F1 起编辑器只读，
+##   迁移为脚本；非空仍被执行=老工程兼容）
+## scripts=分号分隔脚本名（【流程 F1·20261214】本章节挂载的脚本——ChapterFlow.start_rows 读）
 ## =============================================================
 const CSV_PATH_DEFAULT := "res://addons/thx_gamekit/data/chapters.csv"
 const COLUMNS := ["id", "name", "order", "transition", "loop", "goto", "skip", "select", "fix",
 	"music_plan", "music_track", "music_start", "entrance_clips", "chars", "chara_clips", "char_anims", "local_triggers",
-	"globe_triggers", "enemypcs", "boss_data", "background", "moves", "midboss"]
+	"globe_triggers", "enemypcs", "boss_data", "background", "moves", "midboss", "scripts"]
 
 ## 【m170 轨道树数据面（作者策划案"角色剪辑"定稿）】chara_clips=角色搭载片段列
 ## 格式：`角色名:片段名@tick[:长度];…`（同角色同 tick=列表序并发——实现案二.2
@@ -168,17 +170,54 @@ static func load_csv(path: String = CSV_PATH_DEFAULT) -> int:
 	f.close()
 	return n
 
+## 【流程 F1】存盘列集=代码列 ∪ 盘上表头里的其它列（原序保留——此前按代码列重写会把
+## 盘上多出的列（如 music_dur）静默丢掉）∪ 行里出现的其它字段（"_"开头=运行态不存）。
+static func save_columns(path: String = CSV_PATH_DEFAULT, rows: Array = []) -> PackedStringArray:
+	var header := PackedStringArray()
+	if FileAccess.file_exists(path):
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f != null:
+			header = f.get_csv_line()
+			f.close()
+	return save_columns_from(header, rows)
+
+## 表头（可空）→ 存盘列集
+static func save_columns_from(header: PackedStringArray, rows: Array = []) -> PackedStringArray:
+	var cols := PackedStringArray()
+	for c in COLUMNS:
+		cols.append(c)
+	for h in header:
+		var hs := str(h).strip_edges()
+		if hs != "" and not cols.has(hs):
+			cols.append(hs)
+	var extras := PackedStringArray()
+	for r0 in rows:
+		var r: Dictionary = r0
+		for k in r:
+			var ks := str(k)
+			if ks.begins_with("_") or cols.has(ks) or extras.has(ks):
+				continue
+			extras.append(ks)
+	extras.sort()
+	cols.append_array(extras)
+	return cols
+
+## 一行 → CSV 文本（含逗号/引号的字段加引号）
+static func _csv_line(row: Dictionary, cols: PackedStringArray) -> String:
+	var line: Array = []
+	for col in cols:
+		var cs := str(row.get(col, ""))
+		line.append(('"%s"' % cs.replace('"', '""')) if (cs.contains(",") or cs.contains('"')) else cs)
+	return ",".join(line)
+
 static func save_csv(path: String = CSV_PATH_DEFAULT) -> String:
+	var cols := save_columns(path, _chapters) ## 先读盘上表头（必须在以写模式打开之前）
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		return "写盘失败：%d" % FileAccess.get_open_error()
-	f.store_line(",".join(COLUMNS))
+	f.store_line(",".join(cols))
 	for r in _chapters:
-		var line: Array = []
-		for col in COLUMNS:
-			var cs := str(r.get(col, ""))
-			line.append(('"%s"' % cs.replace('"', '""')) if (cs.contains(",") or cs.contains('"')) else cs)
-		f.store_line(",".join(line))
+		f.store_line(_csv_line(r, cols))
 	f.close()
 	return ""
 
@@ -206,16 +245,11 @@ static func csv_rows(path: String = CSV_PATH_DEFAULT) -> Array:
 	return out
 
 static func save_csv_rows(rows: Array, path: String = CSV_PATH_DEFAULT) -> String:
+	var cols := save_columns(path, rows) ## 【流程 F1】保盘上其它列（如 music_dur）——先读表头再开写
 	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null:
-		return "写盘失败：%d" % FileAccess.get_open_error()
-	f.store_line(",".join(COLUMNS))
+	f.store_line(",".join(cols))
 	for rd in rows:
-		var line: Array = []
-		for col in COLUMNS:
-			var cs := str(rd.get(col, ""))
-			line.append(('"%s"' % cs.replace('"', '""')) if (cs.contains(",") or cs.contains('"')) else cs)
-		f.store_line(",".join(line))
+		f.store_line(_csv_line(rd, cols))
 	f.close()
 	return ""
 

@@ -1404,7 +1404,27 @@ func _chapter_op(script: String, _arg: String, where: String) -> void:
 			"letenemy", "letchara":
 				_chapter_let(op, arg)
 				return
-	print("[章节脚本·未实装] %s（%s）" % [t, where])
+	## 【流程 F1】响亮提示（操作节点来自挂载脚本 where=script:<脚本名>:<时机>）——
+	## 按等级说明为什么没执行：关卡操作=宿主尚未实装；角色操作=缺角色主体（须由
+	## letenemy/letchara{…} 包住——角色操作有事件发出者）；其余=词表未收录
+	var lp2 := t.find("(")
+	var opn := (t.substr(0, lp2) if lp2 > 0 else t).strip_edges().to_lower()
+	var lv := OpLevels.level_of(opn)
+	var why := "词表未收录"
+	if lv == PresetTriggers.LV_LEVEL:
+		why = "关卡操作——宿主执行分支尚未实装"
+	elif lv == PresetTriggers.LV_CHARA:
+		why = "角色操作需要角色主体——章节/关卡挂载的脚本请用 letenemy/letchara{…} 包住"
+	elif lv == PresetTriggers.LV_CHAPTER:
+		why = "章节操作——宿主执行分支尚未实装"
+	print("[章节脚本·未实装] %s（%s；来源 %s）" % [t, why, where])
+	## 字幕只提示一次（逐帧触发器挂未实装操作=每拍一条会刷屏；控制台 print 保留全量）
+	var uk := where + "|" + opn
+	if where.begins_with("script:") and not _script_unimpl_warned.has(uk):
+		_script_unimpl_warned[uk] = true
+		_toast("【脚本】%s 未执行：%s" % [opn, why])
+
+var _script_unimpl_warned: Dictionary = {} ## 【流程 F1】未实装操作字幕去重（where|op）
 
 ## =============================================================
 ## 【m120 章节操作 letenemy/letchara（scheme 章节操作节+“### 角色流程”节
@@ -1485,9 +1505,10 @@ func _chapter_char_op(ent: BattleEntity, st: Dictionary, run_ctx: Dictionary) ->
 		## —— 实体操作 ——
 		"damage":
 			## damage(角色选择器，数值)——来自触发角色的伤害
+			## 【流程 F1】选择器留空=self（策划案角色操作节："如果留空(但逗号要保留)，则默认为 self"）
 			var segs := params.split(",")
 			if segs.size() >= 2:
-				for tgt in EntityOps.resolve(segs[0].strip_edges(), ent, self):
+				for tgt in EntityOps.resolve(segs[0].strip_edges() if segs[0].strip_edges() != "" else "self", ent, self):
 					if tgt is BattleEntity:
 						tgt.take_hit(maxi(1, int(float(segs[1].strip_edges()))), 0, 0.0)
 		"setspell":
@@ -1509,7 +1530,8 @@ func _chapter_char_op(ent: BattleEntity, st: Dictionary, run_ctx: Dictionary) ->
 			if segs3.size() >= 3:
 				var rn := segs3[1].strip_edges().to_lower()
 				var amt := int(float(segs3[2].strip_edges()))
-				for tgt2 in EntityOps.resolve(segs3[0].strip_edges(), ent, self):
+				## 【流程 F1】选择器留空=self（策划案：留空但逗号保留=默认 self）
+				for tgt2 in EntityOps.resolve(segs3[0].strip_edges() if segs3[0].strip_edges() != "" else "self", ent, self):
 					if tgt2 is BattleEntity:
 						match rn:
 							"pp", "p":
@@ -1527,7 +1549,7 @@ func _chapter_char_op(ent: BattleEntity, st: Dictionary, run_ctx: Dictionary) ->
 			## 作者 20261123 定案"前者=出生捕获+实时改写"）
 			var sgd := params.split(",")
 			if sgd.size() >= 2 and sgd[1].strip_edges().is_valid_float():
-				for tgt4 in EntityOps.resolve(sgd[0].strip_edges(), ent, self):
+				for tgt4 in EntityOps.resolve(sgd[0].strip_edges() if sgd[0].strip_edges() != "" else "self", ent, self):
 					if tgt4 is BattleEntity:
 						tgt4.dmg_mul_tag = maxf(0.0, float(sgd[1].strip_edges()))
 				print("[章节] setdamage %s → %s" % [params, ent.chara_name()])
