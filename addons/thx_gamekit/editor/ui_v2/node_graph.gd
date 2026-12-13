@@ -202,16 +202,23 @@ func delete_selected() -> void:
 	queue_redraw()
 
 ## —— 序列化（编辑器层落盘 flow JSON）——
+## 【流程 F0·20261213】存读对称：此前不存 out_dtype/func_op 与形参 hint/dflt，读回也不恢复
+## dtype——函数节点重开后失去身份（func_op 丢）、所有端口类型回落流程形。现全部保留；
+## 旧文件缺这些键时按缺省回落（向后兼容）。
 func serialize() -> String:
 	var clean := []
 	for n in nodes:
 		var c := {"id": n["id"], "type": n["type"], "title": n["title"],
 			"top_open": n.get("top_open", false),
+			"out_dtype": n.get("out_dtype", "flow"), "gen_used": n.get("gen_used", false),
 			"pos": [n["pos"].x, n["pos"].y], "params": []}
+		if n.has("func_op"):
+			c["func_op"] = str(n["func_op"])
 		for p in n["params"]:
 			c["params"].append({"name": p["name"], "kind": p["kind"],
 				"value": p.get("value", ""), "from": p.get("from", ""),
-				"dtype": p.get("dtype", "flow"), "gen_used": p.get("gen_used", false)})
+				"dtype": p.get("dtype", "flow"), "gen_used": p.get("gen_used", false),
+				"hint": p.get("hint", ""), "dflt": p.get("dflt", "")})
 		clean.append(c)
 	return JSON.stringify({"format": "thx_flow_v1", "nodes": clean}, "  ")
 
@@ -224,10 +231,15 @@ func deserialize(txt: String) -> bool:
 	for nd in d["nodes"]:
 		var n := {"id": str(nd["id"]), "type": str(nd["type"]), "title": str(nd["title"]),
 			"top_open": bool(nd.get("top_open", false)),
+			"out_dtype": str(nd.get("out_dtype", "flow")), "gen_used": bool(nd.get("gen_used", false)),
 			"pos": Vector2(nd["pos"][0], nd["pos"][1]), "params": []}
+		if nd.has("func_op"):
+			n["func_op"] = str(nd["func_op"])
 		for p in nd.get("params", []):
 			n["params"].append({"name": str(p["name"]), "kind": str(p["kind"]),
-				"value": str(p.get("value", "")), "from": str(p.get("from", ""))})
+				"value": str(p.get("value", "")), "from": str(p.get("from", "")),
+				"dtype": str(p.get("dtype", "flow")), "gen_used": bool(p.get("gen_used", false)),
+				"hint": str(p.get("hint", "")), "dflt": str(p.get("dflt", ""))})
 		nodes.append(n)
 	queue_redraw()
 	return true
