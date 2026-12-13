@@ -433,6 +433,12 @@ func _ready() -> void:
 	## 【m137 遮挡硬底】窗口模式最小尺寸（分割条被动适配的下限保护）
 	if _in_window_mode() and get_window() != null:
 		get_window().min_size = Vector2i(1024, 600)
+		if get_window() == get_tree().root and not get_window().size_changed.is_connected(_win_prefs_schedule_save):
+			## 【m200 作者裁定】记住上次窗口：窗口尺寸变化（含最大化/还原）=延迟落盘。
+			## 用 Window.size_changed 信号——NOTIFICATION_WM_SIZE_CHANGED 在 4.7.2 不派发给
+			## 根窗口的普通子节点（探针实测收到的通知数=0）
+			get_window().size_changed.connect(_win_prefs_schedule_save)
+		_apply_window_prefs() ## 【m200 作者裁定】启动最大化/记住上次窗口（默认均关）
 	_build_ui()
 	if GameGlobals.editor_events.is_empty():
 		_load_official_csv()
@@ -612,7 +618,12 @@ func _show_top_page(key: String) -> void:
 	if key == "probe" and not _top_pages.has("probe"):
 		_top_pages["probe"] = _build_probe_page()
 	for k in _top_pages:
-		_top_pages[k].visible = (k == key)
+		var pg: Control = _top_pages[k]
+		## 【m200】懒建页在此挂载（构建函数不再自挂）；已挂在项目设置页签里的页不动
+		if pg.get_parent() == null:
+			_page_holder.add_child(pg)
+		if pg.get_parent() == _page_holder:
+			pg.visible = (k == key)
 	if key == "probe":
 		_refresh_probe()
 
@@ -646,9 +657,11 @@ func _open_project_settings(_id: int = 0) -> void:
 		var st := _build_settings_page()
 		st.name = "设置"
 		_proj_tabs.add_child(st)
+		_top_pages["settings"] = st ## 【m200】登记顶页表（_show_top_page/_refresh_probe 回读）
 		var pb := _build_probe_page()
 		pb.name = "探针"
 		_proj_tabs.add_child(pb)
+		_top_pages["probe"] = pb ## 【m200】同上——再次打开设置窗时 _refresh_probe 有页可刷
 		## 【m148 验收#7】插件启用/关闭分区（内容域插件列表——keshinozo 等）
 		var pg := VBoxContainer.new()
 		## 【m159 A9③ 作者定稿】模块归属标记（游戏数据/关卡数据——解压界线判定，
@@ -2693,8 +2706,9 @@ func _build_settings_page() -> Control:
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 10)
 	sc.add_child(box)
-	_page_holder.add_child(sc)
-	sc.visible = false
+	## 【m200】不在构建函数内自挂 _page_holder——由调用方挂载（项目设置子窗口页签
+	## 或 _show_top_page 顶页）。此前这里先挂 _page_holder，项目设置再 add_child
+	## 被 Godot 拒绝（already has a parent）=「设置」页签自 m135 起一直是空的。
 	## 存档与游戏格式（作者 20261112：保存→对应 .thxp；draft 机制保留）
 	var l1 := Label.new()
 	l1.text = "【存档与游戏格式】"
@@ -2752,6 +2766,35 @@ func _build_settings_page() -> Control:
 		_show_spin_overlay = spv.button_pressed
 		spv.text = "旋转中心覆盖显示：%s" % ("开" if spv.button_pressed else "关"))
 	sw_row.add_child(spv)
+	## 【m200 作者裁定】窗口行为两勾选框（默认均关=1152×648 默认窗）——本机偏好，
+	## 存 user://thx_gamekit/editor_prefs.json（不随工程/导出走）；两项互斥
+	var lw := Label.new()
+	lw.text = "【编辑器窗口】（独立进程窗口；本机偏好，不随工程走；两项互斥；下次启动生效）"
+	lw.add_theme_font_size_override("font_size", 16)
+	box.add_child(lw)
+	var prefs0: Dictionary = _load_editor_prefs()
+	var cb_max := CheckBox.new()
+	cb_max.name = "WinStartMax"
+	cb_max.button_pressed = bool(prefs0.get("win_start_max", false))
+	cb_max.text = "启动时最大化窗口"
+	cb_max.tooltip_text = "每次启动编辑器即最大化（与「记住上次」互斥）"
+	var cb_rem := CheckBox.new()
+	cb_rem.name = "WinRemember"
+	cb_rem.button_pressed = bool(prefs0.get("win_remember", false))
+	cb_rem.text = "记住上次窗口尺寸与最大化状态"
+	cb_rem.tooltip_text = "记住关闭前的窗口大小/位置/是否最大化，下次启动还原（与「启动最大化」互斥）"
+	cb_max.toggled.connect(func(on: bool):
+		_set_editor_pref("win_start_max", on)
+		if on and cb_rem.button_pressed:
+			cb_rem.button_pressed = false ## 互斥（其 toggled(False) 落盘 win_remember=false）
+		_set_status("启动时最大化窗口：%s（下次启动生效）" % ("开" if on else "关")))
+	cb_rem.toggled.connect(func(on: bool):
+		_set_editor_pref("win_remember", on)
+		if on and cb_max.button_pressed:
+			cb_max.button_pressed = false ## 互斥（其 toggled(False) 落盘 win_start_max=false）
+		_set_status("记住上次窗口：%s（下次启动生效）" % ("开" if on else "关")))
+	box.add_child(cb_max)
+	box.add_child(cb_rem)
 	## 内容文件夹配置（③-B 归入；与标题画面选项页同数据源 THXKit.content_dirs）
 	## 【资源管理器浏览 20261114（作者：手动定位处加浏览）】
 	var l2 := Label.new()
@@ -2824,8 +2867,7 @@ func _build_probe_page() -> Control:
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 8)
 	sc.add_child(box)
-	_page_holder.add_child(sc)
-	sc.visible = false
+	## 【m200】不在构建函数内自挂 _page_holder（同 _build_settings_page——「探针」页签空根因）
 	var tip := Label.new()
 	tip.text = "探针面板（③-C）：编辑模式调试数据一览——切到本页即刷新。"
 	tip.add_theme_font_size_override("font_size", 12)
@@ -5091,6 +5133,84 @@ func _asset_ref_lines(mode: String, nm: String) -> Array:
 func _in_window_mode() -> bool:
 	return get_parent() is Window
 
+## 【m200 作者裁定】窗口偏好（默认均关=1152×648 默认窗）：启动最大化 / 记住上次窗口
+## ——本机偏好，存 user://thx_gamekit/editor_prefs.json（不随工程与导出走）。
+## 仅独立进程主窗口（parent=根 Window）套用；宿主内窗口子窗不套用。
+## static var（非 const）=路径可重定向：探针在 Godot 写不了 user:// 的测试环境里指到工程内验证
+static var editor_prefs_path := "user://thx_gamekit/editor_prefs.json"
+
+func _load_editor_prefs() -> Dictionary:
+	if not FileAccess.file_exists(editor_prefs_path):
+		return {}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(editor_prefs_path))
+	return parsed if parsed is Dictionary else {}
+
+func _set_editor_pref(key: String, val: Variant) -> void:
+	var prefs := _load_editor_prefs()
+	prefs[key] = val
+	DirAccess.make_dir_recursive_absolute(editor_prefs_path.get_base_dir()) ## 首次运行 user://thx_gamekit 不存在
+	var f := FileAccess.open(editor_prefs_path, FileAccess.WRITE)
+	if f == null:
+		push_warning("[editor_prefs] 写入失败：%s" % key)
+		return
+	f.store_string(JSON.stringify(prefs, "  "))
+	f.close()
+
+## 启动套用：记住上次（有存档）优先→否则按「启动最大化」；存档窗口须落在某块屏幕内
+func _apply_window_prefs() -> void:
+	if not _in_window_mode() or get_window() == null:
+		return
+	var w := get_window()
+	if w != get_tree().root:
+		return ## 仅独立进程主窗口
+	var prefs := _load_editor_prefs()
+	var has_size: bool = prefs.get("win_size") is Array and (prefs["win_size"] as Array).size() >= 2
+	if bool(prefs.get("win_remember", false)) and has_size:
+		if bool(prefs.get("win_max", false)):
+			w.mode = Window.MODE_MAXIMIZED
+		else:
+			var a: Array = prefs["win_size"]
+			var sz := Vector2i(maxi(int(a[0]), w.min_size.x), maxi(int(a[1]), w.min_size.y))
+			if prefs.get("win_pos") is Array and (prefs["win_pos"] as Array).size() >= 2:
+				var b: Array = prefs["win_pos"]
+				var pos := Vector2i(int(b[0]), int(b[1]))
+				for i in DisplayServer.get_screen_count():
+					if DisplayServer.screen_get_usable_rect(i).intersects(Rect2i(pos, sz)):
+						w.position = pos ## 屏幕外（拔了副屏等）=不套位置，留引擎默认
+						break
+			w.size = sz
+	elif bool(prefs.get("win_start_max", false)):
+		w.mode = Window.MODE_MAXIMIZED
+
+var _win_prefs_gen := 0 ## 防抖代次（旧协程醒来即作废）
+
+func _win_prefs_schedule_save() -> void:
+	if not bool(_load_editor_prefs().get("win_remember", false)):
+		return
+	_win_prefs_gen += 1
+	var gen := _win_prefs_gen
+	await get_tree().create_timer(0.4).timeout
+	if gen != _win_prefs_gen or not is_inside_tree():
+		return
+	_win_prefs_save_now()
+
+func _win_prefs_save_now() -> void:
+	if not _in_window_mode() or get_window() == null or get_window() != get_tree().root:
+		return
+	var prefs := _load_editor_prefs()
+	if not bool(prefs.get("win_remember", false)):
+		return
+	var w := get_window()
+	prefs["win_max"] = w.mode == Window.MODE_MAXIMIZED
+	if not bool(prefs["win_max"]):
+		prefs["win_size"] = [w.size.x, w.size.y]
+		prefs["win_pos"] = [w.position.x, w.position.y]
+	DirAccess.make_dir_recursive_absolute(editor_prefs_path.get_base_dir())
+	var f := FileAccess.open(editor_prefs_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(prefs, "  "))
+		f.close()
+
 ## 顶栏菜单
 func _build_menubar() -> MenuBar:
 	var mb := MenuBar.new()
@@ -6649,6 +6769,7 @@ func _close_exit_panel() -> void:
 	_exit_panel = null
 
 func _after_exit(_mode: String) -> void:
+	_win_prefs_save_now() ## 【m200】记住窗口（退出链唯一出口——窗口位置只在此时读）
 	## 【独立进程终版 20261114·推翻旧实现——"退出后卡死"真凶修复】
 	## 编辑器=独立 OS 进程（GameKit 标题菜单/th75 bat 启动=本进程主场景，
 	## parent=根 Window→_in_window_mode()为真）→ 退出=get_tree().quit()：
