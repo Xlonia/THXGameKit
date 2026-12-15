@@ -272,6 +272,7 @@ func _ready() -> void:
 	if ContentFS.exists("gameAssetBase/progess.gd"):
 		for fl in CharFlowData.parse_gd(ContentFS.read_text("gameAssetBase/progess.gd")):
 			THXKit.char_flows[fl.flow_name] = fl
+			THXKit.char_flow_src[fl.flow_name] = "gameAssetBase/progess.gd" ## 【流程 F2】来源登记（旧格式迁移按源重写）
 	## 【m85 片段化】部署侧 danmaku_clip.csv 并入内核注册表（同 progess 约定：
 	## 部署数据覆盖/补充本体侧——火力点配置已从直引弹幕改为单弹幕片段）
 	if ContentFS.exists("gameAssetBase/danmaku_clip.csv"):
@@ -480,6 +481,7 @@ func _setup_versus() -> void:
 			"box": [0.0, 0.0, 400.0, 400.0], "sattle": [25.0, 25.0, 375.0, 375.0],
 			"mutual": ["total_support"],
 			"ops": ["支援类指令不消耗P（相对前线的后方部署带）"]})
+	_ms_install() ## 【流程 F2】角色/符卡/场地挂载脚本索引装填（须在场地规则装载之后）
 	_chapters_start() ## 【m116 章节运行时（0.2.0 第一批）——chapters.csv 装载+总剪辑流转】
 
 func _rows_for(names: Array, from_enemy_csv: bool) -> Array:
@@ -1703,6 +1705,7 @@ func _ct_fire(e: BattleEntity, fl: CharFlowData, ctx: Dictionary = {}) -> void:
 func _ct_fire_all(e: BattleEntity, tg: String, ctx: Dictionary = {}) -> void:
 	for fl in _ct_flows(e, tg):
 		_ct_fire(e, fl, ctx)
+	_ms_fire_chara(e, tg, ctx) ## 【流程 F2】角色/场地挂载的脚本（同触发器名的预设）
 
 func _ct_cond_ok(e: BattleEntity, cond: String, extra: Dictionary = {}) -> bool:
 	## 命题求值（scheme 角色参数：hp 当前血量/hpper 剩余比值/allhp 血条/x/y）
@@ -1729,7 +1732,7 @@ func _ct_cond_ok(e: BattleEntity, cond: String, extra: Dictionary = {}) -> bool:
 
 func _char_triggers_tick() -> void:
 	## 四宫格 tick+start 沿+smif（每物理帧驱动；tick/smif 事件帧节拍=10 帧）
-	if _char_trigs.is_empty():
+	if _char_trigs.is_empty() and not _ms_has_chara():
 		return
 	var evf := time_frames % 10 == 0
 	for e in entities:
@@ -1748,6 +1751,7 @@ func _char_triggers_tick() -> void:
 			for fl in _ct_flows(ent, "smif"):
 				if _ct_cond_ok(ent, fl.t_cond):
 					_ct_fire(ent, fl)
+			_ms_smif(ent) ## 【流程 F2】挂载脚本的 smif（条件=触发器节点「条件」形参）
 		if moving and not prev_m:
 			_ct_fire_all(ent, "movestart")
 		if (not moving) and prev_m:
@@ -1762,11 +1766,12 @@ func _char_triggers_tick() -> void:
 func _dmapproach_tick() -> void:
 	## 每弹每次从外侧进入距离=一次上升沿（上一拍在外+这一拍在内——无状态
 	## 判定，池 id 复用免疫；含友方物弹——作者答 3）。有 watcher 才扫描。
-	if _char_trigs.is_empty():
+	if _char_trigs.is_empty() and not _ms_has_chara():
 		return
 	var watchers: Array = []
 	for e in entities:
-		if e is BattleEntity and not (e as BattleEntity).dead and not _ct_flows(e, "dmapproach").is_empty():
+		if e is BattleEntity and not (e as BattleEntity).dead \
+				and (not _ct_flows(e, "dmapproach").is_empty() or not _ms_scripts_for(e, "dmapproach").is_empty()):
 			watchers.append(e)
 	if watchers.is_empty():
 		return
@@ -1787,25 +1792,27 @@ func _dmapproach_tick() -> void:
 						var thr: float = fl.t_dist if fl.t_dist > 0.0 else d_thr
 						if d_now <= thr and d_prev > thr:
 							_ct_fire(w, fl, {"bullet": bl})
+					_ms_dmapproach(w, bl, d_now, d_prev)
 
 func _ct_dist_of(e: BattleEntity) -> float:
 	## 该实体 dmapproach 触发器最小距离（扫描门；缺省=120 兜底）
 	var d := 1e9
 	for fl in _ct_flows(e, "dmapproach"):
 		d = minf(d, fl.t_dist if fl.t_dist > 0.0 else 120.0)
-	return minf(d, 1e9)
+	return minf(minf(d, _ms_min_approach(e)), 1e9)
 
 func _on_char_trig_dmif(ent: BattleEntity) -> void:
 	## 被弹时满足角色条件（damaged 信号——dmg 由 take_hit 记 _last_hit_dmg）
-	if _char_trigs.is_empty():
+	if _char_trigs.is_empty() and not _ms_has_chara():
 		return
 	for fl in _ct_flows(ent, "dmif"):
 		if _ct_cond_ok(ent, fl.t_cond, {"damage": float(ent._last_hit_dmg)}):
 			_ct_fire(ent, fl, {"damage": ent._last_hit_dmg})
+	_ms_fire_chara(ent, "dmif", {"damage": float(ent._last_hit_dmg)})
 
 func _char_trig_fire_named(src: BattleEntity, ev: DanmakuEventData) -> void:
 	## danmaku 触发器：角色释放弹幕时（scheme：[弹幕事件]=返回触发时释放的弹幕）
-	if _char_trigs.is_empty() or src == null or src.dead:
+	if (_char_trigs.is_empty() and not _ms_has_chara()) or src == null or src.dead:
 		return
 	_ct_fire_all(src, "danmaku", {"ev": ev.event_name if ev != null else ""})
 
@@ -1813,7 +1820,7 @@ func _on_char_trig_deathrattle(ent: BattleEntity) -> void:
 	## 角色死亡后（destroyed 信号——实体已 dead：不渲染/不跟踪/不锁定/不被弹；
 	## 弹幕还在场）。deathrattle(弹幕选择器)[被选中的弹幕的参数、发射者]——
 	## 弹幕语境由流程步骤自身 sel 段选取（t_sel 登记待消费）
-	if _char_trigs.is_empty():
+	if _char_trigs.is_empty() and not _ms_has_chara():
 		return
 	for fl in _ct_flows(ent, "deathrattle"):
 		var run_ctx: Dictionary = {}
@@ -1823,6 +1830,291 @@ func _on_char_trig_deathrattle(ent: BattleEntity) -> void:
 				_exec_flow_step(ent, st, run_ctx) ## 死亡语境直发（不存活门）
 			else:
 				_chapter_char_op(ent, {"op": op, "params": str(st.get("p", ""))}, run_ctx)
+	_ms_fire_chara(ent, "deathrattle") ## 【流程 F2】角色/场地挂载的 deathrattle 脚本
+
+## =============================================================
+## 【流程 F2·作者 20261216】挂载脚本运行时（角色/符卡/场地）
+## 实践案六/七："预设触发器节点接到现有的触发实现上，操作节点接到现有操作执行器上，
+## 脚本运行时只负责'哪个实体挂了哪些脚本、触发时按顺序执行操作节点'"。
+##   角色：characters.csv scripts 列 → 与旧 CHARFLOW 同八个角色触发钩位（_ct_fire_all 同径）
+##   符卡：spell.csv scripts 列 → 符卡 start/tick/fin 钩位（_spell_runs 生命周期；
+##         能力档 n 不算符卡）；角色符卡触发器 spell*c(序号)=挂角色·按序号响应本角色符卡
+##   场地：field_rules.csv scripts 列 → 起始=处理对象（角色）进入规则范围／结束=离开／
+##         逐帧=在范围内每个事件帧（每实体上升沿）；角色触发器=对范围内的处理对象生效
+##         （策划案场地规则节未定义触发时机——此映射待作者核对）
+## 旧格式（CHARFLOW/符卡三列）照旧执行=只读兼容；越界/缺失/不支持的时机=响亮提示一次。
+## =============================================================
+var _ms_chara: Dictionary = {} ## 角色键名 → {触发时机: [FlowScript]}
+var _ms_spell: Dictionary = {} ## 符卡键名 → {触发时机: [FlowScript]}
+var _ms_field: Array = []      ## [{rule, starter:[], finner:[], ticker:[], chara:{时机:[FlowScript]}}]
+var _ms_cache: Dictionary = {} ## 脚本名 → FlowScript（缺/错=null）
+var _ms_warned: Dictionary = {}
+
+func _ms_has_chara() -> bool:
+	return not _ms_chara.is_empty() or not _ms_field.is_empty()
+
+func _ms_warn_once(key: String, msg: String) -> void:
+	if _ms_warned.has(key):
+		return
+	_ms_warned[key] = true
+	print("[脚本] " + msg)
+
+func _ms_get(p_name: String) -> FlowScript:
+	if _ms_cache.has(p_name):
+		return _ms_cache[p_name]
+	var sc := FlowScriptStore.load_script(p_name)
+	_ms_cache[p_name] = sc
+	if sc == null:
+		_ms_warn_once("缺:" + p_name, "脚本文件缺失或无法编译（已挂载但不执行）：%s" % FlowScriptStore.path_of(p_name))
+	return sc
+
+## 运行期越界校验（挂载处已拦；文件日后被改越界=不执行+提示一次）
+func _ms_mount_ok(sc: FlowScript, mount: String, key: String) -> bool:
+	if sc.mount_allowed(mount):
+		return true
+	var v := sc.level_violations(mount)
+	_ms_warn_once("越:" + key, "越界未执行（脚本的触发者不能僭越实体）：%s" % (v[0] if not v.is_empty() else sc.script_name))
+	return false
+
+## 挂载表 {属主: [脚本名]} → {属主: {触发时机: [FlowScript]}}
+func _ms_index_all(mounts: Dictionary, into: Dictionary, mount_kind: String) -> void:
+	for owner in mounts:
+		var by_fire := {}
+		for nm in mounts[owner]:
+			var sc := _ms_get(str(nm))
+			if sc == null or not _ms_mount_ok(sc, mount_kind, "%s:%s" % [owner, nm]):
+				continue
+			var fire := sc.trigger_fire()
+			if fire == "":
+				continue ## 触发器留空=false：不触发
+			if not by_fire.has(fire):
+				by_fire[fire] = []
+			(by_fire[fire] as Array).append(sc)
+		into[str(owner)] = by_fire
+
+func _ms_install() -> void:
+	_ms_chara.clear()
+	_ms_spell.clear()
+	_ms_field.clear()
+	_ms_warned.clear()
+	_ms_index_all(FlowScriptStore.chara_mounts(), _ms_chara, "chara")
+	## 符卡数据集=内核注册表+编辑器工作集（工作集同名覆盖——与 _mount_tier_spell 同序）
+	var spells: Array = THXKit.spell_cards.values()
+	for sp0 in GameGlobals.editor_spells:
+		if not (sp0 is SpellData):
+			continue
+		var replaced := false
+		for k in spells.size():
+			if spells[k] is SpellData and (spells[k] as SpellData).spell_name == (sp0 as SpellData).spell_name:
+				spells[k] = sp0
+				replaced = true
+				break
+		if not replaced:
+			spells.append(sp0)
+	_ms_index_all(FlowScriptStore.spell_mounts(spells), _ms_spell, "spell")
+	## 场地：每条挂了脚本的规则一档（时机映射见上）
+	var fm := FlowScriptStore.field_mounts()
+	for rid0 in fm:
+		var rid := str(rid0)
+		var rule := FieldRules.get_rule(rid)
+		if rule.is_empty():
+			continue
+		var entry := {"rule": rule, "starter": [], "finner": [], "ticker": [], "chara": {}}
+		for nm2 in fm[rid0]:
+			var sc2 := _ms_get(str(nm2))
+			if sc2 == null or not _ms_mount_ok(sc2, "field", "%s:%s" % [rid, nm2]):
+				continue
+			var fire2 := sc2.trigger_fire()
+			if fire2 == "":
+				continue
+			var handles_chara := bool(rule.get("chara", false))
+			if PresetTriggers.host_of(sc2.trigger_preset) == "chara":
+				if handles_chara:
+					if not (entry["chara"] as Dictionary).has(fire2):
+						entry["chara"][fire2] = []
+					((entry["chara"] as Dictionary)[fire2] as Array).append(sc2)
+				else:
+					_ms_warn_once("fc:%s:%s" % [rid, sc2.script_name], "场地规则「%s」挂了角色触发器脚本「%s」，但处理对象未勾选角色——不执行" % [rid, sc2.script_name])
+			elif fire2 in ["starter", "finner", "ticker"]:
+				if handles_chara:
+					(entry[fire2] as Array).append(sc2)
+				else:
+					_ms_warn_once("ft:%s:%s" % [rid, sc2.script_name], "场地规则「%s」挂了脚本「%s」，但处理对象未勾选角色——不执行" % [rid, sc2.script_name])
+			else:
+				_ms_warn_once("fx:%s:%s" % [rid, sc2.script_name], "场地规则「%s」的脚本「%s」用了「%s」——场地挂载暂只支持 起始/结束/逐帧（=进入/离开/在范围内）与角色触发器，不执行" % [rid, sc2.script_name, sc2.trigger_preset])
+		_ms_field.append(entry)
+		if bool(rule.get("danmaku", false)):
+			_ms_warn_once("fd:%s" % rid, "场地规则「%s」处理对象含弹幕——挂载脚本暂只对处理对象=角色生效" % rid)
+
+## 该实体此刻生效的脚本（角色挂载 + 所在场地规则范围内）：某触发时机
+func _ms_scripts_for(e: BattleEntity, fire: String) -> Array:
+	var out: Array = []
+	if e == null:
+		return out
+	var nm := e.chara_name()
+	if _ms_chara.has(nm) and (_ms_chara[nm] as Dictionary).has(fire):
+		out.append_array((_ms_chara[nm] as Dictionary)[fire])
+	for fr in _ms_active_field_rules(e):
+		if ((fr as Dictionary)["chara"] as Dictionary).has(fire):
+			out.append_array(((fr as Dictionary)["chara"] as Dictionary)[fire])
+	return out
+
+## 该实体此刻所在的、挂了脚本的场地规则（活跃=范围内+未被互斥覆盖+依赖满足）
+func _ms_active_field_rules(e: BattleEntity) -> Array:
+	var out: Array = []
+	if _ms_field.is_empty() or e == null:
+		return out
+	var act: Array = FieldRules.active_for(e.position, "chara")
+	for fr in _ms_field:
+		var rid := str(((fr as Dictionary)["rule"] as Dictionary).get("id", ""))
+		for r0 in act:
+			if str((r0 as Dictionary).get("id", "")) == rid:
+				out.append(fr)
+				break
+	return out
+
+## 角色钩位：与预设同名的触发时机（movetick/movestart/danmaku/deathrattle/dmif/spell*c…）
+func _ms_fire_chara(e: BattleEntity, fire: String, ctx: Dictionary = {}) -> void:
+	if e == null or (_ms_field.is_empty() and _ms_chara.is_empty()):
+		return
+	_ms_fire_list(e, _ms_scripts_for(e, fire), fire, ctx)
+
+func _ms_fire_list(e: BattleEntity, list: Array, fire: String, ctx: Dictionary) -> void:
+	for sc0 in list:
+		var sc: FlowScript = sc0
+		if sc == null:
+			continue
+		## 触发器节点的形参决定检测什么（条件/距离/序号）
+		match fire:
+			"smif":
+				if not _ct_cond_ok(e, str(sc.trigger_params.get("条件", ""))):
+					continue
+			"dmif":
+				if not _ct_cond_ok(e, str(sc.trigger_params.get("条件", "")), {"damage": float(ctx.get("damage", 0.0))}):
+					continue
+			"spelltickc", "spellstartc", "spellfinc":
+				var no := str(sc.trigger_params.get("序号", "")).strip_edges()
+				if no != "" and no.is_valid_float() and int(float(no)) != int(ctx.get("idx", -1)):
+					continue
+		_ms_run_ops(e, sc, fire)
+
+func _ms_smif(e: BattleEntity) -> void:
+	_ms_fire_list(e, _ms_scripts_for(e, "smif"), "smif", {})
+
+## dmapproach：挂载脚本的「距离数字」（留空=120 兜底）——扫描门
+func _ms_min_approach(e: BattleEntity) -> float:
+	var d := 1e9
+	for sc0 in _ms_scripts_for(e, "dmapproach"):
+		var no := str((sc0 as FlowScript).trigger_params.get("距离数字", "")).strip_edges()
+		d = minf(d, float(no) if no.is_valid_float() else 120.0)
+	return d
+
+func _ms_dmapproach(w: BattleEntity, _bl, d_now: float, d_prev: float) -> void:
+	for sc0 in _ms_scripts_for(w, "dmapproach"):
+		var no := str((sc0 as FlowScript).trigger_params.get("距离数字", "")).strip_edges()
+		var thr := float(no) if no.is_valid_float() else 120.0
+		if d_now <= thr and d_prev > thr:
+			_ms_run_ops(w, sc0 as FlowScript, "dmapproach")
+
+## 非符卡 run 的流程载体（playclips/loopclips 的片段队列挂在 run 上——与章节 playclips 分支同形；
+## 实体死亡=随 _spell_runs_tick 移除；60s 上限防滞留）
+func _ms_transient_run(e: BattleEntity) -> Dictionary:
+	var run := {"ent": e, "tl": {"tl_name": "ms_run", "ticks": {"0": []}, "flow_start": "", "flow_every": "", "steps_tick": []},
+		"start_frame": time_frames, "tick": -1, "svg": {}, "r": 80.0, "spell": null,
+		"steps_tick": [], "until_frame": time_frames + 3600, "ms": true}
+	_spell_runs.append(run)
+	return run
+
+## 执行一个脚本的全部操作节点（按序）——接到现有执行器：
+##   弹幕族→_exec_flow_step（inverse 族读 st.ev）；实体操作→_chapter_char_op（params=含选择器的完整形参串）；
+##   修饰操作→_chapter_mod（第 0 形参=角色选择器，角色挂载下即 self）；toast/print→字幕/控制台
+func _ms_run_ops(e: BattleEntity, sc: FlowScript, _fire: String, run: Dictionary = {}) -> void:
+	var run_ctx: Dictionary = run
+	var transient := false
+	for i in sc.ops.size():
+		var stn: Dictionary = sc.ops[i]
+		var op := str(stn.get("op", ""))
+		var args: Array = stn.get("args", [])
+		var a0 := str(args[0]) if args.size() > 0 else ""
+		var rest := ",".join(PackedStringArray(args.slice(1))) if args.size() > 1 else ""
+		match op:
+			"toast":
+				_toast(a0)
+			"print":
+				print("[脚本] %s：%s" % [sc.script_name, a0])
+			"stop", "setspeed", "banshoot", "itemget":
+				_chapter_mod(e, op, rest)
+			"inverse", "inversep", "inheritdamage":
+				_exec_flow_step(e, {"op": op, "ev": a0, "params": rest}, run_ctx)
+			"playclips", "loopclips":
+				if not transient:
+					run_ctx = _ms_transient_run(e)
+					transient = true
+				_exec_flow_step(e, {"op": op, "arg": a0, "params": ""}, run_ctx)
+			_:
+				if CT_DANMAKU_OPS.has(op):
+					_exec_flow_step(e, {"op": op, "arg": a0, "params": rest}, run_ctx)
+				else:
+					_chapter_char_op(e, {"op": op, "params": ",".join(PackedStringArray(args))}, run_ctx)
+
+## —— 符卡钩位（_mount_tier_spell/_spell_timeline_run/_spell_runs_tick/_exec_spellfin 调用）——
+## as_spell=该 run 算不算"符卡"（能力档 n 不算——spell*c 不响应）
+func _ms_spell_start(ent: BattleEntity, sp: SpellData, run: Dictionary, idx: int, as_spell: bool) -> void:
+	if as_spell:
+		run["ms_idx"] = idx
+	if sp != null and _ms_spell.has(sp.spell_name) and (_ms_spell[sp.spell_name] as Dictionary).has("spellstart"):
+		for sc in (_ms_spell[sp.spell_name] as Dictionary)["spellstart"]:
+			_ms_run_ops(ent, sc as FlowScript, "spellstart", run)
+	if as_spell:
+		_ms_fire_chara(ent, "spellstartc", {"idx": idx})
+
+func _ms_spell_tick(ent: BattleEntity, run: Dictionary) -> void:
+	if _ms_spell.is_empty() and not run.has("ms_idx"):
+		return
+	var sp: SpellData = run.get("spell")
+	if sp != null and _ms_spell.has(sp.spell_name) and (_ms_spell[sp.spell_name] as Dictionary).has("spelltick"):
+		for sc in (_ms_spell[sp.spell_name] as Dictionary)["spelltick"]:
+			_ms_run_ops(ent, sc as FlowScript, "spelltick", run)
+	if run.has("ms_idx"):
+		_ms_fire_chara(ent, "spelltickc", {"idx": int(run["ms_idx"])})
+
+func _ms_spell_fin(run: Dictionary) -> void:
+	var ent: BattleEntity = run.get("ent")
+	if ent == null or not is_instance_valid(ent):
+		return
+	var sp: SpellData = run.get("spell")
+	if sp != null and _ms_spell.has(sp.spell_name) and (_ms_spell[sp.spell_name] as Dictionary).has("spellfin"):
+		for sc in (_ms_spell[sp.spell_name] as Dictionary)["spellfin"]:
+			_ms_run_ops(ent, sc as FlowScript, "spellfin", run)
+	if run.has("ms_idx"):
+		_ms_fire_chara(ent, "spellfinc", {"idx": int(run["ms_idx"])})
+
+## —— 场地钩位：处理对象（角色）进入/离开规则范围（上升/下降沿）+在范围内每事件帧 ——
+func _ms_field_tick() -> void:
+	if _ms_field.is_empty():
+		return
+	var evf := time_frames % 10 == 0
+	for e in entities:
+		if not (e is BattleEntity) or (e as BattleEntity).dead:
+			continue
+		var ent := e as BattleEntity
+		var now_in: Array = []
+		for fi in _ms_field.size():
+			var rule: Dictionary = (_ms_field[fi] as Dictionary)["rule"]
+			if bool(rule.get("chara", false)) and FieldRules.is_active(str(rule.get("id", "")), ent.position, "chara"):
+				now_in.append(fi)
+		var was: Array = ent.get_meta("_ms_field_in", [])
+		for fi2 in now_in:
+			if not was.has(fi2):
+				_ms_fire_list(ent, (_ms_field[fi2] as Dictionary)["starter"], "starter", {})
+		for fi3 in was:
+			if not now_in.has(fi3):
+				_ms_fire_list(ent, (_ms_field[fi3] as Dictionary)["finner"], "finner", {})
+		if evf:
+			for fi4 in now_in:
+				_ms_fire_list(ent, (_ms_field[fi4] as Dictionary)["ticker"], "ticker", {})
+		if now_in != was:
+			ent.set_meta("_ms_field_in", now_in)
 
 func _ent_banned(e: BattleEntity) -> bool:
 	for m in _ent_mods:
@@ -2758,6 +3050,7 @@ func _mount_tier_spell(ent: BattleEntity, tier: String, tier_r: float, idx_in: i
 	var run0: Dictionary = _spell_runs[_spell_runs.size() - 1]
 	for st in sp0.steps_start:
 		_exec_flow_step(ent, st, run0)
+	_ms_spell_start(ent, sp0, run0, idx, tier != "n") ## 【流程 F2】挂载脚本：spellstart + 角色符卡触发器
 	run0["steps_tick"] = sp0.steps_tick if sp0.steps_tick.size() > 0 \
 		else [{"op": "clean", "arg": "", "params": "inspellrange"}] ## 古典兜底
 	return true
@@ -2810,10 +3103,12 @@ func _spell_timeline_run(ent: BattleEntity, tier_r: float = 200.0) -> float:
 		_exec_flow_step(ent, {"op": "svgresign", "arg": "", "params": "序号=0"}, run0)
 		if run0["steps_tick"].is_empty():
 			run0["steps_tick"] = [{"op": "clean", "arg": "", "params": "inspellrange"}]
+	_ms_spell_start(ent, sp, run0, idx, true) ## 【流程 F2】挂载脚本：spellstart + 角色符卡触发器
 	return float(tl.ticks.keys().max()) * 0.1 + 0.1 ## 最后事件执行时刻（秒）
 
 ## 【m77 spellfin】符卡结束流程（时长尽/时间轴播完/施放者死亡）
 func _exec_spellfin(run: Dictionary) -> void:
+	_ms_spell_fin(run) ## 【流程 F2】挂载脚本：spellfin + 角色符卡触发器
 	var sp: SpellData = run.get("spell")
 	if sp == null or sp.steps_fin.is_empty():
 		return
@@ -2879,6 +3174,7 @@ func _spell_runs_tick() -> void:
 		if tick <= int(run["tick"]):
 			continue
 		run["tick"] = tick
+		_ms_spell_tick(ent, run) ## 【流程 F2】挂载脚本：spelltick + 角色符卡触发器（每事件帧）
 		## 【m74 角色触发器】每事件帧流程（0.1s/事件帧=符卡每 tick）
 		if tl.flow_every != "":
 			_run_char_flow(ent, tl.flow_every)
@@ -3253,8 +3549,9 @@ func _physics_process(delta: float) -> void:
 		_flow_runs_tick() ## 【m75】事件帧流程载体（n 档等）
 		_vanguard_tick() ## 【m100 角色前锋】结界破损自动离场（每帧轻量）
 		_graze_tick() ## 【m109 擦弹（scheme graze(距离)）】
-		_char_triggers_tick() ## 【m125 角色触发器】四宫格 tick/start 沿/smif
+		_char_triggers_tick() ## 【m125 角色触发器】四宫格 tick/start 沿/smif（【流程 F2】含挂载脚本）
 		_dmapproach_tick() ## 【m125】弹幕进入距离上升沿（dmapproach）
+		_ms_field_tick() ## 【流程 F2】场地挂载脚本：处理对象进入/离开规则范围/在范围内每事件帧
 		_chapters_tick() ## 【m116 章节流转】
 		_item_ai_tick() ## 【m114 道具 AI 逻辑（消望插件域）】
 		if is_preview:

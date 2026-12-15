@@ -32,6 +32,9 @@ const C_BAD := Color("ff4d4d")
 
 signal selection_changed(node: Dictionary)
 signal graph_changed  ## 【流程 F1】结构/参数改动（连接/断开/换预设/改值/增删节点）——编辑器层重编译+检查
+## 【流程 F2·作者 20261216】触发器「预设」槽双击=请编辑器层弹节点菜单窗口（带介绍）；
+## 无接手方（独立使用）时回退到本文件自带的扁平选框。
+signal preset_pick_requested(node_id: String)
 
 var nodes: Array = [] ## [{id,type,title,top_open,pos:Vector2,params:[{name,kind,value,from}]}]
 var sel_id := ""
@@ -474,6 +477,10 @@ var _preset_ids: Array = [] ## 选单项 id → 预设名（"" = 留空）
 
 func _open_preset_menu(n: Dictionary) -> void:
 	_preset_target = str(n["id"])
+	## 【流程 F2】编辑器层接手=节点菜单窗口（按作用范围分组+介绍——作者 20261216）
+	if preset_pick_requested.get_connections().size() > 0:
+		preset_pick_requested.emit(_preset_target)
+		return
 	_preset_menu.clear()
 	_preset_ids = [""]
 	_preset_menu.add_item("（留空）——留空=false，不触发", 0)
@@ -499,6 +506,11 @@ func _on_preset_picked(id: int) -> void:
 	if _preset_target == "" or id < 0 or id >= _preset_ids.size():
 		return
 	set_node_preset(_preset_target, str(_preset_ids[id]))
+	_preset_target = ""
+
+## 【流程 F2】编辑器层的菜单窗口选定预设后的写回（接手 preset_pick_requested 的编辑器调用）
+func apply_preset_pick(node_id: String, preset: String) -> void:
+	set_node_preset(node_id, preset)
 	_preset_target = ""
 
 func _commit_param_editor() -> void:

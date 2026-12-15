@@ -163,3 +163,57 @@ static func names_of_host(host: String) -> Array:
 		if str((_presets()[k] as Dictionary).get("host", "")) == host:
 			out.append(k)
 	return out
+
+## =============================================================
+## 【流程 F2·作者 20261216】作用范围（"用下拉菜单选取范围是角色/……/章节的作用
+## 方向，然后点按钮弹出相关方面的节点的菜单窗口"）——菜单窗口按范围只列相关预设。
+## 范围键与挂载实体键同一套（FlowScript.MOUNTS：chara/spell/chapter/field/level）。
+## 分组依策划案标题：角色触发器/角色符卡触发器（L1357/L1399——源实体=角色，
+## L1407"保存的文件夹也分别属于 spell 和 character"）/符卡触发器（L1391）/
+## 独有触发器（L853）/全局触发器（L833）。
+## 场地规则无专属触发器（策划案场地规则节未定义）——场地挂载按时机映射：
+## 起始=处理对象进入规则范围／结束=离开／逐帧=在范围内每个事件帧（g_/l_ 在场地
+## 上等效，菜单列 l_ 一组）；角色触发器对范围内的处理对象生效（宿主运行时）。
+## =============================================================
+const SCOPES := ["chara", "spell", "chapter", "field", "level"]
+const SCOPE_ZH := {"chara": "角色", "spell": "符卡", "chapter": "章节", "field": "场地", "level": "关卡"}
+## 源实体=符卡本身的三个预设（其余 chara 域预设的源实体=角色）
+const _SPELL_HOST_PRESETS := ["spelltick", "spellstart", "spellfin"]
+## 角色符卡触发器（挂角色·按序号响应本角色的符卡——L1399–1405）
+const _CHARA_SPELL_PRESETS := ["spelltickc", "spellstartc", "spellfinc"]
+
+static func scope_zh(scope: String) -> String:
+	return str(SCOPE_ZH.get(scope, scope))
+
+## 预设所属作用范围（未登记=""）
+static func scope_of(name: String) -> String:
+	var p := get_preset(name)
+	if p.is_empty():
+		return ""
+	var nm := norm(name)
+	if str(p.get("host", "")) == "chara":
+		if nm in _SPELL_HOST_PRESETS:
+			return "spell"
+		return "chara"
+	return "chapter" if int(p.get("level", LV_CHAPTER)) == LV_CHAPTER else "level"
+
+## 某作用范围的预设分组：[[组标题, [预设名…]], …]（空=该范围无专属预设）
+static func groups(scope: String) -> Array:
+	var chara_core: Array = []
+	for nm in _CHARA_PRESETS:
+		if not str(nm) in _SPELL_HOST_PRESETS and not str(nm) in _CHARA_SPELL_PRESETS:
+			chara_core.append(str(nm))
+	match scope:
+		"chara":
+			return [["角色触发器（挂角色·本角色）", chara_core],
+				["角色符卡触发器（挂角色·按序号响应本角色的符卡）", _CHARA_SPELL_PRESETS.duplicate()]]
+		"spell":
+			return [["符卡触发器（挂符卡·源实体=符卡本身）", _SPELL_HOST_PRESETS.duplicate()]]
+		"chapter":
+			return [["独有触发器（挂章节·只对本章节生效）", ["l_starter", "l_finner", "l_ticker", "l_threshold", "l_feedback"]]]
+		"level":
+			return [["全局触发器（挂关卡·对所有章节生效）", ["stage", "settle", "g_starter", "g_finner", "g_ticker", "g_next", "g_threshold", "g_feedback"]]]
+		"field":
+			return [["进入/离开/在范围内（起始/结束/逐帧——g_ 与 l_ 在场地上等效）", ["l_starter", "l_finner", "l_ticker"]],
+				["角色触发器（对规则范围内的处理对象生效）", chara_core]]
+	return []

@@ -149,6 +149,25 @@ func _run_spell_steps() -> void:
 				_loop_clip = cd
 				_loop_acc = 0
 				_play_clip(cd) ## 首轮立即起播
+	## 【流程 F2】挂载脚本（spellstart 预设）的 playclips/loopclips 同样起播（预览只表演片段）
+	for sn in spell.scripts_list():
+		var sc := FlowScriptStore.load_script(sn)
+		if sc == null or sc.trigger_fire() != "spellstart":
+			continue
+		for stn in sc.ops:
+			var op2 := str((stn as Dictionary).get("op", ""))
+			if op2 != "playclips" and op2 != "loopclips":
+				continue
+			var args: Array = (stn as Dictionary).get("args", [])
+			var cd2: ClipData = THXKit.resolve_clip(str(args[0]).strip_edges() if args.size() > 0 else "")
+			if cd2 == null:
+				continue
+			if op2 == "playclips":
+				_play_clip(cd2)
+			else:
+				_loop_clip = cd2
+				_loop_acc = 0
+				_play_clip(cd2)
 
 const MAX_PREVIEW_BULLETS := 2000 ## 【22b 20261030】预览弹上限（超出移除最旧；
 ## 预览=看形状非对局——战场 cap 6000 在预览会 6000×12µs≈72ms/帧=physics 81ms 卡顿源）

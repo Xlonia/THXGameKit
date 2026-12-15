@@ -154,12 +154,15 @@ func _ready() -> void:
 ## 注册表。data/morerule.gd=**原生预设**（内核自带）；progess.gd=**已有保存的
 ## 逻辑**（部署项目里编辑器 tab 修补的产物，宿主载入并入、覆盖同名预设）。
 var char_flows: Dictionary = {}
+## 【流程 F2】流程名 → 来源文件路径（morerule.gd／progess.gd——旧格式迁移后按来源重写文件）
+var char_flow_src: Dictionary = {}
 
 func load_char_flows() -> void:
 	var p := kpath("res://addons/thx_gamekit/data/morerule.gd")
 	if FileAccess.file_exists(p):
 		for f in CharFlowData.parse_gd(FileAccess.get_file_as_string(p)):
 			char_flows[f.flow_name] = f
+			char_flow_src[f.flow_name] = p
 
 func resolve_flow(flow_name: String) -> CharFlowData:
 	return char_flows.get(flow_name)

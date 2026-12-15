@@ -12,6 +12,12 @@ var spell_name := "untitled_spell" ## 本地化键名
 var steps_start: Array = []
 var steps_fin: Array = []
 var steps_tick: Array = []
+## 【流程 F2·作者批复 9/10】挂载的流程脚本（分号分隔脚本名——符卡=可挂载脚本的实体；
+## 旧三列步骤迁成脚本后写这里；旧三列仍只读兼容执行）
+var scripts := ""
+
+func scripts_list() -> PackedStringArray:
+	return FlowScriptStore.parse_list(scripts)
 
 static func _cell_json(steps: Array) -> String:
 	if steps.is_empty():
@@ -46,6 +52,8 @@ static func parse_csv(text: String) -> Array:
 		sp.steps_start = _parse_cell(cells[1])
 		sp.steps_fin = _parse_cell(cells[2])
 		sp.steps_tick = _parse_cell(cells[3])
+		if cells.size() >= 5:
+			sp.scripts = cells[4].strip_edges() ## 【流程 F2】第五列=挂载的脚本（旧四列文件无此列）
 		out.append(sp)
 	return out
 
@@ -77,11 +85,15 @@ static func _split_csv_line(line: String) -> PackedStringArray:
 	cells.append(cur)
 	return cells
 
+## spell.csv 表头（第五列 scripts=流程 F2 挂载的脚本——旧四列文件仍可读）
+const CSV_HEADER := "spell_name,spellstart,spellfin,spelltick,scripts"
+
 static func save_csv(spells: Array) -> String:
-	var lines: Array[String] = ["spell_name,spellstart,spellfin,spelltick"]
+	var lines: Array[String] = [CSV_HEADER]
 	for sp in spells:
 		var row := PackedStringArray()
-		for c in [sp.spell_name, _cell_json(sp.steps_start), _cell_json(sp.steps_fin), _cell_json(sp.steps_tick)]:
+		for c in [sp.spell_name, _cell_json(sp.steps_start), _cell_json(sp.steps_fin), _cell_json(sp.steps_tick),
+				str((sp as SpellData).scripts)]:
 			row.append(_csv_cell(str(c)))
 		lines.append(",".join(row))
 	return "\n".join(lines) + "\n"

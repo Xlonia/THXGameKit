@@ -167,8 +167,9 @@ static func save_row(chara_name: String, row: Dictionary) -> bool:
 	## 【自愈 20261020】角色弹幕列表列缺失时补入表头（写侧迁移——
 	## 防旧表无列时绑定数据被丢弃；新建表头含列的文件原样）
 	## 【m172】motion_track=角色运动单轨列（`名@tick;…`——运动树面板写回）
+	## 【流程 F2】scripts=挂载的流程脚本（分号分隔脚本名——角色=可挂载脚本的实体）
 	var need := ["main_evs", "sub_evs", "rest_evs", "skill_evs", "spell_evs", "motion_track",
-		"Hit_Shape", "Hit_Scale", "HP0"] ## 【m182】判定形状/规格倍乘/初始 HP（写侧自愈补头）
+		"Hit_Shape", "Hit_Scale", "HP0", "scripts"] ## 【m182】判定形状/规格倍乘/初始 HP（写侧自愈补头）
 	var hdr_keys := []
 	for h in header:
 		hdr_keys.append(String(h).strip_edges().replace("﻿", ""))

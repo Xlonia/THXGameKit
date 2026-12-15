@@ -69,6 +69,8 @@ static func register(rule: Dictionary) -> String:
 		"smooth": rule.get("smooth", null),  ## smooth 子框（过渡带=子框边→主框边）
 		"multi": _to_multi(rule.get("multi")),  ## 倍乘数值（null=非倍乘规则——作者 20261123）
 		"overwrite": bool(rule.get("overwrite", false)),  ## 覆盖=数值上的覆盖先者（区别于 mutual 整体覆盖）
+		## 【流程 F2】挂载的流程脚本（分号分隔脚本名——场地=可挂载脚本的实体；空=无）
+		"scripts": String(rule.get("scripts", "")),
 	}
 	_rules.append(r)
 	_by_id[id] = r
@@ -92,6 +94,14 @@ static func clear() -> void:
 
 static func get_rule(id: String) -> Dictionary:
 	return _by_id.get(id, {})
+
+## 【流程 F2】挂了流程脚本的规则（注册序；空=零成本跳过——宿主 tick 快速门）
+static func rules_with_scripts() -> Array:
+	var out: Array = []
+	for r in _rules:
+		if String(r.get("scripts", "")).strip_edges() != "":
+			out.append(r)
+	return out
 
 ## 主范围判定（缺省对=条带：null 边=该轴不设限）
 static func in_main(rule: Dictionary, pos: Vector2) -> bool:
@@ -338,6 +348,7 @@ static func load_csv(path: String) -> int:
 			"ops": String(d.get("ops", "")).split(";", false),
 			"multi": d.get("multi", ""),
 			"overwrite": String(d.get("overwrite", "0")).strip_edges() in ["1", "true"],
+			"scripts": String(d.get("scripts", "")), ## 【流程 F2】挂载的脚本（旧文件无此列=空）
 		})
 		n += 1
 	f.close()
@@ -371,7 +382,8 @@ static func save_csv_rows(rows: Array, path: String) -> String:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		return "写盘失败：%d" % FileAccess.get_open_error()
-	f.store_line("id,tag,chara,danmaku,box,sattle,mutual,require,ops,multi,overwrite")
+	## 【流程 F2】末列 scripts=挂载的流程脚本（分号分隔）
+	f.store_line("id,tag,chara,danmaku,box,sattle,mutual,require,ops,multi,overwrite,scripts")
 	for rd in rows:
 		var r: Dictionary = rd
 		var box_arr = _str_to_box(String(r.get("box", "")))
@@ -382,6 +394,7 @@ static func save_csv_rows(rows: Array, path: String) -> String:
 			String(r.get("mutual", "")).replace(",", ""), String(r.get("require", "")).replace(",", ""),
 			String(r.get("ops", "")), String(r.get("multi", "")),
 			"1" if String(r.get("overwrite", "0")).strip_edges() in ["1", "true"] else "0",
+			String(r.get("scripts", "")),
 		]
 		var line: Array = []
 		for c in cells:
@@ -405,5 +418,6 @@ static func save_csv(path: String) -> String:
 			"ops": _list_to_str(r["ops"]),
 			"multi": (str(r["multi"]) if float(r["multi"]) >= 0.0 else ""),
 			"overwrite": "1" if bool(r["overwrite"]) else "0",
+			"scripts": String(r.get("scripts", "")),
 		})
 	return save_csv_rows(rows, path)

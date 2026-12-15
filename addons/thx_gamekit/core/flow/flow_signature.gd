@@ -146,6 +146,146 @@ const TYPE_DTYPE := {
 	"string": "str", "event": "str", "clip": "str",
 }
 
+## =============================================================
+## 【流程 F2·作者 20261216】操作说明表——节点菜单窗口"用额外窗口的空间介绍这个流程
+## 是干什么的"。zh=策划案原意（出处=新二行号）；impl=实装状态（""=已实装，否则写明
+## 差异/未实装原因——实装进度变化时同步改这里）；args=策划案形参串（未登记形参的
+## 关卡操作用它在菜单里展示形参）。
+## =============================================================
+const OP_DOC := {
+	## —— 角色操作：符卡的操作（新二 L1351–1355）——
+	"svgresign": {"zh": "注册或更新一个矢量图形，存活至符卡持续时间结束，在符卡内标一个序号；图形留空=默认圆形。该图形可作为选择器（原符卡消弹机制的规范化形态）",
+		"src": "新二 L1351", "impl": "简化实装：仅圆形，半径取宿主档位（能力 80/符卡 200/主要 500）"},
+	"playclips": {"zh": "在该符卡上播放一次独立于章节的弹幕片段", "src": "新二 L1353", "impl": ""},
+	"loopclips": {"zh": "在该符卡上循环播放一个独立于章节的弹幕片段（至符卡结束）", "src": "新二 L1355", "impl": ""},
+	## —— 角色操作：实体操作（新二 L1291–1301）——
+	"damage": {"zh": "对一个角色造成来自触发角色的伤害；目标是自机且未开启 HP 进位系统时，无论数值多少均改为扣除 1 残机", "src": "新二 L1291", "impl": ""},
+	"setresource": {"zh": "为一个角色的资源或掉落资源设定一个特定值（角色所属资源应用于自机，掉落资源应用于敌机）", "src": "新二 L1293",
+		"impl": "资源名已实装 pp／spell"},
+	"setclip": {"zh": "为当前角色在目标帧添加新的弹幕片段", "src": "新二 L1295",
+		"impl": "部分实装：已登记片段槽，发射消费点待接"},
+	"removeclip": {"zh": "为当前角色移除某一帧的特定弹幕片段一次", "src": "新二 L1297",
+		"impl": "部分实装：已登记片段槽，发射消费点待接"},
+	"setdamage": {"zh": "倍乘角色伤害", "src": "新二 L1299", "impl": ""},
+	"setspell": {"zh": "为当前角色覆盖新的符卡为序号位符卡", "src": "新二 L1301", "impl": ""},
+	## —— 角色操作：修饰操作（新二 L1305–1315）——
+	"stop": {"zh": "禁用一个角色的某个方向轴，直至到达解除条件；不填写方向轴则完全停滞这个角色", "src": "新二 L1309", "impl": ""},
+	"itemget": {"zh": "为一个角色设定磁吸效果，可以让半径范围内的道具自动吸附", "src": "新二 L1311", "impl": ""},
+	"setspeed": {"zh": "为一个角色的方向的速度设置运动速度，也可使得到达某个目的点的运动中断，以及类似辉针城鬼人正邪给自机的反方向速度", "src": "新二 L1313", "impl": ""},
+	"banshoot": {"zh": "令一个角色的弹幕事件被跳过，使其不再能发射弹幕（时符、角色符卡等）", "src": "新二 L1315", "impl": ""},
+	## —— 角色操作：对弹幕的操作（新二 L1323–1339）——
+	"danmaku": {"zh": "在该角色上释放一个弹幕事件，对其目标发射（事件含 gettarget 表达时目标必填）", "src": "新二 L1323", "impl": ""},
+	"clean": {"zh": "清除对于该角色有伤害的所有特定弹幕（inspellrange=注册图形范围）", "src": "新二 L1325", "impl": ""},
+	"reflex": {"zh": "将弹幕以相反方向反射过来，同接触场地边缘的弹幕反射", "src": "新二 L1327", "impl": ""},
+	"inverse": {"zh": "将弹幕实体替换为特定弹幕实体", "src": "新二 L1329", "impl": ""},
+	"inversep": {"zh": "将弹幕实体替换为特定弹幕事件起点", "src": "新二 L1331", "impl": ""},
+	"totarget": {"zh": "将弹幕目标定位特定条件的满足者，并使得弹幕的 gettarget 参数指向该目标", "src": "新二 L1333",
+		"impl": "未实装——运行期响亮提示"},
+	"inheritdamage": {"zh": "使得所有角色继承某一个弹幕事件的伤害", "src": "新二 L1335", "impl": ""},
+	"setdanmaku": {"zh": "使得所有满足条件的弹幕变为特定事件的弹幕，但目标不变", "src": "新二 L1337",
+		"impl": "未实装——运行期响亮提示"},
+	"revolt": {"zh": "将弹幕的当前发射者改为角色选择器 1 定位的角色，并使得目标瞄准角色选择器 2 的随机角色", "src": "新二 L1339",
+		"impl": "简化实装：发射者=施法者，弹幕选择留空=全部敌对弹"},
+	## —— 章节操作（新二 L913–925；behaviorReset 见 L1075）——
+	"letenemy": {"zh": "为先前章节没有被清除的一个角色施加一个角色操作流程——主要给 boss 用（直接 letenemy(boss){spell“什么什么”} 给原先的 boss 放新的符卡）", "src": "新二 L915", "impl": ""},
+	"letchara": {"zh": "为一个角色施加一个角色操作流程", "src": "新二 L917", "impl": ""},
+	"setdanmakurate": {"zh": "为当前章节剩余事件里覆盖一个新的弹幕事件帧率", "src": "新二 L919",
+		"impl": "未实装——运行期响亮提示"},
+	"cancel": {"zh": "使得特定角色或特定操作的解除条件设定为 true，持续一个事件帧；可以留空即解除所有有解除条件的操作", "src": "新二 L921",
+		"impl": "简化实装：留空=解除全部带解除条件的操作；按角色/操作名匹配待接"},
+	"behaviorreset": {"zh": "行为检测重置（重新开始统计行为检测的数值）", "src": "新二 L1075",
+		"impl": "未实装——运行期响亮提示"},
+	## —— 实现新增（m117 脚本最小操作集；策划案暂无）——
+	"toast": {"zh": "在战场/预览 HUD 显示一条提示字幕（调试用）——实现新增，策划案暂无", "src": "实现新增", "impl": ""},
+	"print": {"zh": "向调试控制台输出一条日志（调试用）——实现新增，策划案暂无", "src": "实现新增", "impl": ""},
+	## —— 关卡操作（新二 L1129–1155）：全部未实装，args=策划案形参 ——
+	"graze": {"zh": "触发一次假的擦弹效果", "src": "新二 L1129", "impl": "未实装——宿主执行分支尚未实装", "args": "距离"},
+	"miss": {"zh": "强制走一次被弹流程", "src": "新二 L1131", "impl": "未实装——宿主执行分支尚未实装", "args": "（无形参）"},
+	"extend": {"zh": "增加特定数量残机", "src": "新二 L1133", "impl": "未实装——宿主执行分支尚未实装", "args": "数量"},
+	"bomb": {"zh": "增加特定数量符卡", "src": "新二 L1135", "impl": "未实装——宿主执行分支尚未实装", "args": "数量"},
+	"spell": {"zh": "强制释放符卡；若不止一个符卡则填写序号，序号从 0 开始", "src": "新二 L1137", "impl": "未实装——宿主执行分支尚未实装", "args": "序号（从 0 开始）"},
+	"bonus": {"zh": "额外奖励分数", "src": "新二 L1139", "impl": "未实装——宿主执行分支尚未实装", "args": "数"},
+	"ruleget": {"zh": "为角色应用场地规则", "src": "新二 L1141", "impl": "未实装——宿主执行分支尚未实装", "args": "角色选择器，规则tag"},
+	"ruleset": {"zh": "为场地规则的某一个参数设定为一个新的值，直至被 rulereset", "src": "新二 L1143", "impl": "未实装——宿主执行分支尚未实装", "args": "规则tag，下属参数，目标值"},
+	"rulereset": {"zh": "为场地规则的某一个参数还原；若不填写下属参数，则还原整个场地规则", "src": "新二 L1145（原文写“设定为一个新的值”=笔误，按“还原”）",
+		"impl": "未实装——宿主执行分支尚未实装", "args": "规则tag，下属参数"},
+	"display": {"zh": "文字显示，用于在场地内显示分数结算、倒计时等的操作", "src": "新二 L1149", "impl": "未实装——宿主执行分支尚未实装", "args": "位置，字符串"},
+	"effect": {"zh": "以矢量动画每帧为渲染中心，显示图片效果；把图像改为“spell card”就是原作的符卡宣言背景", "src": "新二 L1151",
+		"impl": "未实装——宿主执行分支尚未实装", "args": "图像资源，矢量动画"},
+	"image": {"zh": "显示一个图像，以“速度”（像素/帧）沿贝塞尔文件的曲线运动；可用于显示原作符卡宣言立绘", "src": "新二 L1153",
+		"impl": "未实装——宿主执行分支尚未实装", "args": "图像资源，贝塞尔文件，起点在画布的位置，速度"},
+	"dialog": {"zh": "以一个主题，显示内嵌对话", "src": "新二 L1155", "impl": "未实装——宿主执行分支尚未实装", "args": "对话文件，主题"},
+	## —— 关卡修饰操作（新二 L1159–1161）——
+	"setpause": {"zh": "暂停关卡所有的弹幕与角色，除了特定角色，直到解除条件满足", "src": "新二 L1159",
+		"impl": "未实装——宿主执行分支尚未实装", "args": "角色选择器、弹幕选择器，解除条件"},
+	"settempo": {"zh": "为关卡所有的弹幕与角色设定一个速度，除了特定角色，直到解除条件满足", "src": "新二 L1161",
+		"impl": "未实装——宿主执行分支尚未实装", "args": "数字，角色选择器、弹幕选择器，解除条件"},
+}
+
+## 操作说明（未登记=空字典）：{zh, src, impl, args?}
+static func doc_of(op: String) -> Dictionary:
+	return OP_DOC.get(op.strip_edges().to_lower(), {})
+
+## 操作分组（角色级五族——策划案小节标题与登记序）
+const _GROUPS_CHARA := [
+	["符卡的操作", ["svgresign", "playclips", "loopclips"]],
+	["角色实体操作", ["damage", "setresource", "setclip", "removeclip", "setdamage", "setspell"]],
+	["角色修饰操作（有解除条件，到解除条件生效为止）", ["stop", "itemget", "setspeed", "banshoot"]],
+	["角色对弹幕的操作", ["danmaku", "clean", "reflex", "inverse", "inversep", "totarget", "inheritdamage", "setdanmaku", "revolt"]],
+	["实现新增（调试用）", ["toast", "print"]],
+]
+const _GROUPS_CHAPTER := [["章节操作", ["letenemy", "letchara", "setdanmakurate", "cancel", "behaviorreset"]]]
+const _GROUPS_LEVEL := [
+	["关卡操作", ["graze", "miss", "extend", "bomb", "spell", "bonus", "ruleget", "ruleset", "rulereset", "display", "effect", "image", "dialog"]],
+	["关卡修饰操作", ["setpause", "settempo"]],
+]
+const _SPELL_FIRST := ["svgresign", "playclips", "loopclips", "danmaku", "clean"]
+
+## 某作用范围的操作分组：[[组标题, [操作名…]], …]。
+## 范围=该方面的操作（作者：下拉选取范围→菜单只列相关方面的节点）；低等级操作在
+## 任何脚本中都可用（脚本的触发者不能僭越实体）——切范围即可添加。
+##   符卡与角色同级（"符卡本身共用角色数据，做角色操作的一些流程"·新二 L1347）
+##   → 同列角色级操作，符卡的操作排前；场地=章节+角色操作（批复 4：暂不放行关卡操作）。
+static func groups(scope: String) -> Array:
+	match scope:
+		"chara":
+			return _GROUPS_CHARA
+		"spell":
+			var out: Array = []
+			var front: Array = []
+			var rest: Array = []
+			for g in _GROUPS_CHARA:
+				for op in g[1]:
+					if str(op) in _SPELL_FIRST:
+						front.append(op)
+					else:
+						rest.append(op)
+			out.append(["符卡的操作", front])
+			out.append(["角色操作（符卡共用角色数据）", rest])
+			return out
+		"chapter":
+			return _GROUPS_CHAPTER
+		"field":
+			var f_all: Array = []
+			for g2 in _GROUPS_CHARA:
+				f_all.append_array(g2[1])
+			return [["章节操作（场地可用·关卡操作暂不放行）", _GROUPS_CHAPTER[0][1]], ["角色操作（对规则范围内的处理对象生效）", f_all]]
+		"level":
+			return _GROUPS_LEVEL
+	return []
+
+## 操作所属的"方面"（范围下拉默认值用：选中节点→它属于哪个范围）
+static func scope_of_op(op: String) -> String:
+	match OpLevels.level_of(op):
+		PresetTriggers.LV_CHAPTER:
+			return "chapter"
+		PresetTriggers.LV_FIELD:
+			return "field"
+		PresetTriggers.LV_LEVEL:
+			return "level"
+		_:
+			return "spell" if (_GROUPS_CHARA[0][1] as Array).has(op.strip_edges().to_lower()) else "chara"
+
 ## 形参表读取（未知 op=单 string 形参兜底——开发者新 op 自动适配的保底形态）
 static func params_of(op: String) -> Array:
 	return SIGNATURES.get(op.strip_edges().to_lower(), [{"name": "参数", "type": "string", "hint": "", "dflt": ""}])

@@ -2653,6 +2653,102 @@ func _fill_mount_pick(ob: OptionButton, mount_kind: String) -> void:
 	if ob.item_count > 0:
 		ob.select(sel_i)
 
+## =============================================================
+## 【流程 F2·作者 20261216（实践案七：符卡/角色/章节/场地/关卡各加一处引用）】
+## 挂载区（角色/符卡/场地共用构件——与剪辑右坞「触发器」页同形）：
+## 各实体页提供 list_get()/list_set(names)（读写各自数据源；list_set 返回空串=成功）；
+## 本构件=脚本下拉（[等级]/[越界]/[错]）+「+挂载」+已挂行（编/卸载/越界明细）+统一刷新。
+##   角色=characters.csv scripts 列（挂载即写回）｜符卡=spell.csv 第五列（随符卡保存）
+##   场地=field_rules.csv 末列（挂载即落盘并重注册）
+## =============================================================
+var _ms_sections: Dictionary = {} ## mount_kind → {pick, rows, get, set, refresh}
+
+## 全部挂载区刷新 + 逻辑页右坞「已挂载」反查（挂载/卸载/改名/删除/迁移后调用）
+func _ms_refresh_all() -> void:
+	for k in _ms_sections:
+		var sec: Dictionary = _ms_sections[k]
+		if is_instance_valid(sec.get("rows")) and (sec.get("refresh", Callable()) as Callable).is_valid():
+			(sec["refresh"] as Callable).call()
+	if _ng != null:
+		_ng_on_graph_changed()
+
+## 挂载一个脚本到某实体（等级门：脚本的触发者不能僭越实体；已挂=提示；空串=成功）
+func _ms_mount(mount_kind: String, sn0: String, list_get: Callable, list_set: Callable) -> String:
+	var s := sn0.strip_edges()
+	if s == "":
+		return "未选择脚本"
+	var sc: FlowScript = FlowScriptStore.load_script(s)
+	if sc == null:
+		return "无法挂载「%s」：脚本不存在或存在结构错误" % s
+	var vi := sc.level_violations(mount_kind)
+	if not vi.is_empty():
+		return "拒绝挂载「%s」到%s：%s" % [s, FlowScript.mount_zh(mount_kind), "；".join(vi)]
+	var cur: PackedStringArray = list_get.call()
+	if cur.has(s):
+		return "%s已挂载脚本「%s」" % [FlowScript.mount_zh(mount_kind), s]
+	cur.append(s)
+	return str(list_set.call(cur))
+
+## 挂载区构件（见上）
+func _build_mount_section(mount_kind: String, list_get: Callable, list_set: Callable) -> VBoxContainer:
+	var sec := VBoxContainer.new()
+	sec.name = "MountSec_" + mount_kind
+	sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sec.add_theme_constant_override("separation", 2)
+	var cap: Label = _shell_cls_v2.make_label("▸ 流程脚本（挂载于%s）" % FlowScript.mount_zh(mount_kind), false, 12)
+	sec.add_child(cap)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 3)
+	sec.add_child(head)
+	var pick := OptionButton.new()
+	pick.clip_text = true
+	pick.fit_to_longest_item = false
+	pick.add_theme_font_size_override("font_size", 11)
+	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pick.tooltip_text = "选择要挂载的脚本：[等级]=脚本等级；[越界]=脚本的触发者高于本实体（不能挂）；[错]=文件缺失或结构错误"
+	head.add_child(pick)
+	var addb := Button.new()
+	addb.text = "+挂载"
+	addb.custom_minimum_size = Vector2(50, 0) ## 窄坞里 34px 会把「+挂载」挤到贴边裁字
+	addb.focus_mode = Control.FOCUS_NONE
+	addb.add_theme_font_size_override("font_size", 10)
+	head.add_child(addb)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 1)
+	sec.add_child(rows)
+	var refresh := func():
+		var names: PackedStringArray = list_get.call()
+		_fill_mount_pick(pick, mount_kind)
+		for c in rows.get_children():
+			rows.remove_child(c)
+			c.queue_free()
+		if names.is_empty():
+			rows.add_child(_shell_cls_v2.make_label("（未挂载脚本）", true, 10))
+			return
+		for sn0 in names:
+			var sn_cap := str(sn0)
+			_make_script_row(rows, sn_cap, mount_kind, func():
+				var kept := PackedStringArray()
+				for x in list_get.call():
+					if str(x) != sn_cap:
+						kept.append(str(x))
+				var m2: String = str(list_set.call(kept))
+				_ms_refresh_all()
+				_set_status(("卸载失败：" + m2) if m2 != "" else "已从%s卸载脚本「%s」（脚本文件保留）" % [FlowScript.mount_zh(mount_kind), sn_cap]))
+	_ms_sections[mount_kind] = {"pick": pick, "rows": rows, "get": list_get, "set": list_set, "refresh": refresh}
+	addb.pressed.connect(func():
+		var pi := pick.selected
+		var sn := str(pick.get_item_metadata(pi)) if pi >= 0 and pi < pick.item_count else ""
+		var msg := _ms_mount(mount_kind, sn, list_get, list_set)
+		if msg != "":
+			_set_status(msg)
+			return
+		_ms_refresh_all()
+		_set_status("已把脚本「%s」挂载到%s" % [sn.strip_edges(), FlowScript.mount_zh(mount_kind)]))
+	refresh.call()
+	return sec
+
 func _refresh_trigger_list() -> void:
 	if _trig_pick != null and _trig_pick.item_count != _ch_rows.size():
 		_trig_pick.clear()
@@ -2997,13 +3093,35 @@ func _build_field_inspector() -> Control:
 	sc.add_child(g)
 	_fc_grid = g
 	v.add_child(_shell_cls_v2.make_label("回车/失焦写规则副本——规则表单页「保存」后落盘", true, 10))
+	## 【流程 F2】流程脚本挂载区（field_rules.csv 末列——挂载即落盘并重注册）
+	v.add_child(_build_mount_section("field",
+		func():
+			var frs: Array = _fr_rows_get()
+			if _fc_sel < 0 or _fc_sel >= frs.size():
+				return PackedStringArray()
+			return FlowScriptStore.parse_list(str((frs[_fc_sel] as Dictionary).get("scripts", ""))),
+		func(names):
+			var frs2: Array = _fr_rows_get()
+			if _fc_sel < 0 or _fc_sel >= frs2.size():
+				return "未选中场地规则（先在场地画布点选规则框）"
+			(frs2[_fc_sel] as Dictionary)["scripts"] = FlowScriptStore.join_list(names)
+			return _fr_rows_save()))
 	_refresh_fc_fields()
 	return v
+
+## 某一类挂载区单独刷新（选中实体变化时——不触发逻辑页重编译）
+func _ms_refresh_kind(mount_kind: String) -> void:
+	if not _ms_sections.has(mount_kind):
+		return
+	var sec: Dictionary = _ms_sections[mount_kind]
+	if is_instance_valid(sec.get("rows")) and (sec.get("refresh", Callable()) as Callable).is_valid():
+		(sec["refresh"] as Callable).call()
 
 func _refresh_fc_fields() -> void:
 	if _fc_grid == null:
 		return
 	_fc_sel = clampi(_fc_sel, -1, _fr_rows.size() - 1)
+	_ms_refresh_kind("field") ## 【流程 F2】选中规则变化=挂载区跟随
 	for c in _fc_grid.get_children():
 		_fc_grid.remove_child(c)
 	if _fc_sel < 0 or _fc_sel >= _fr_rows.size():
@@ -3364,79 +3482,119 @@ func _ws_pick(page_key: String) -> void:
 ## 一张节点图 = 一个脚本文件（gameAssetBase/scripts/<脚本名>.script.json，thx_flow_v2）；
 ## 节点语义与编译由内核 FlowGraph/FlowScriptStore 承担，编辑器不另开界面：
 ##   工具条行1=脚本文件管理（选择/新建/改名/删脚本/保存/示例）
-##   工具条行2=节点添加（全量分级操作选栏 + 触发器/命题/选择器/流程/删节点）
+##   工具条行2=作用范围下拉 + 添加节点（操作/触发器=节点菜单窗口；命题/选择器/流程/删节点）
 ##   右坞=脚本实时检查（红错/琥珀提醒/等级/挂载反查）+ 选中节点检查器
 ##   底坞=编译产物预览（触发器 → 操作执行序列）
+## 【流程 F2·作者 20261216】"下拉菜单的内容太多有些不方便"→ 工具条不再铺全量下拉：
+##   作用范围下拉（角色/符卡/章节/场地/关卡）+「+操作/+触发器」弹节点菜单窗口
+##   （ui_v2/flow_node_picker.gd：窗口内切范围·搜索·右栏介绍含义/形参/实装状态/出处）；
+##   触发器节点内预设槽双击、右坞检查器换预设/换操作=同一个窗口。
 ## =============================================================
 var _ng = null ## node_graph 实例
 var _ng_flow_pick: OptionButton = null
 var _ng_script_name := "" ## 当前编辑脚本名（空=未命名草稿）
-var _ng_func_o: OptionButton = null
+var _ng_scope_pick: OptionButton = null
+var _ng_scope := "chara" ## 作用范围（PresetTriggers.SCOPES 键）——「+操作/+触发器」菜单窗口只列该范围的节点
 var _ng_insp_title: LineEdit = null
 var _ng_insp_box: VBoxContainer = null
 var _ng_check_box: VBoxContainer = null
 var _ng_bottom_lbl: Label = null
 var _ng_loading := false
 
-func _fill_op_option(ob: OptionButton, cur_op := "") -> void:
-	if ob == null:
-		return
-	ob.clear()
-	var groups := [
-		[PresetTriggers.LV_CHARA, "—— 角色级操作 ——"],
-		[PresetTriggers.LV_CHAPTER, "—— 章节级操作 ——"],
-		[PresetTriggers.LV_LEVEL, "—— 关卡级操作 ——"],
-	]
-	var want := cur_op.strip_edges().to_lower()
-	var sel_idx := -1
-	var first_valid := -1
-	var danmaku_idx := -1
-	for g in groups:
-		ob.add_separator(str(g[1]))
-		var lv_tag: String = str(PresetTriggers.LEVEL_NAMES[int(g[0])])
-		for op0 in OpLevels.names_of_level(int(g[0])):
-			var op := str(op0)
-			ob.add_item("%s [%s]" % [op, lv_tag])
-			var idx := ob.item_count - 1
-			ob.set_item_metadata(idx, op)
-			if first_valid < 0:
-				first_valid = idx
-			if op == "danmaku":
-				danmaku_idx = idx
-			if want != "" and op == want:
-				sel_idx = idx
-	if sel_idx >= 0:
-		ob.select(sel_idx)
-	elif danmaku_idx >= 0:
-		ob.select(danmaku_idx)
-	elif first_valid >= 0:
-		ob.select(first_valid)
+## 节点菜单窗口（每次打开新建实例——同符卡页流程工具范式；picked→on_pick）
+func _ng_open_picker(kind: String, scope: String, on_pick: Callable) -> void:
+	var cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/flow_node_picker.gd")
+	var pk: PopupPanel = cls.new()
+	pk.set("kind", kind)
+	pk.set("scope", scope if scope != "" else _ng_scope)
+	pk.connect("picked", func(_k: String, item: String): on_pick.call(item))
+	pk.connect("scope_changed", _ng_set_scope)
+	_dialog_reparent(pk, Vector2i(700, 470))
 
-func _fill_preset_option(ob: OptionButton, cur_preset := "") -> void:
-	if ob == null:
+func _ng_set_scope(s: String) -> void:
+	_ng_scope = s
+	if _ng_scope_pick != null:
+		for i in _ng_scope_pick.item_count:
+			if str(_ng_scope_pick.get_item_metadata(i)) == s:
+				_ng_scope_pick.select(i)
+				break
+
+## 范围下拉默认值=跟随当前脚本：挂载处（取最高等级者）→ 触发器预设的范围 → 最高操作的范围 → 保持
+func _ng_scope_default() -> String:
+	if _ng_script_name != "":
+		var mounts := _ng_script_mounts(_ng_script_name)
+		for s in ["level", "field", "chapter", "spell", "chara"]:
+			if mounts.has(s):
+				return s
+	if _ng == null:
+		return _ng_scope
+	var trig_pre := ""
+	var best_lv := -1
+	for n0 in _ng.nodes:
+		var n: Dictionary = n0
+		if str(n.get("type", "")) == "trig":
+			trig_pre = FlowGraph.preset_of(n)
+		elif str(n.get("type", "")) == "func":
+			var ol := OpLevels.level_of(str(n.get("func_op", "")))
+			if ol > best_lv:
+				best_lv = ol
+	if trig_pre != "" and PresetTriggers.has(trig_pre):
+		return PresetTriggers.scope_of(trig_pre)
+	if best_lv >= 0:
+		for op0 in _ng.nodes:
+			if str((op0 as Dictionary).get("type", "")) == "func" and OpLevels.level_of(str((op0 as Dictionary).get("func_op", ""))) == best_lv:
+				return FlowSignature.scope_of_op(str((op0 as Dictionary).get("func_op", "")))
+	return _ng_scope
+
+## 选中节点的换预设/换操作：范围默认=该节点当前项的方面（没有则=工具条范围）
+func _ng_pick_for_node(nid: String, kind: String) -> void:
+	var nd: Dictionary = _ng.get_node_by_id(nid)
+	if nd.is_empty():
 		return
-	ob.clear()
-	ob.add_item("（留空·不触发）")
-	ob.set_item_metadata(0, "")
-	var want := PresetTriggers.norm(cur_preset)
-	var sel_idx := 0
-	var groups := [
-		["—— 章节（挂章节）——", "chapter", PresetTriggers.LV_CHAPTER],
-		["—— 关卡（挂关卡）——", "chapter", PresetTriggers.LV_LEVEL],
-		["—— 角色/符卡（后续批运行时）——", "chara", PresetTriggers.LV_CHARA],
-	]
-	for g in groups:
-		ob.add_separator(str(g[0]))
-		for nm0 in PresetTriggers.names():
-			var nm := str(nm0)
-			if PresetTriggers.host_of(nm) != str(g[1]) or PresetTriggers.level_of(nm) != int(g[2]):
+	var sc := ""
+	if kind == "trig":
+		var pr := FlowGraph.preset_of(nd)
+		sc = PresetTriggers.scope_of(pr) if pr != "" else _ng_scope
+	else:
+		var op := str(nd.get("func_op", ""))
+		sc = FlowSignature.scope_of_op(op) if op != "" else _ng_scope
+	_ng_open_picker(kind, sc, func(item: String):
+		if not _ng.get_node_by_id(nid).is_empty():
+			if kind == "trig":
+				_ng.apply_preset_pick(nid, item)
+			elif item != "":
+				_ng.set_node_op(nid, item))
+
+## 接续链尾节点（触发器→操作→操作…的最后一个；无触发器=空）
+func _ng_chain_tail() -> Dictionary:
+	var cur := {}
+	for n0 in _ng.nodes:
+		if str((n0 as Dictionary).get("type", "")) == "trig":
+			cur = n0
+			break
+	if cur.is_empty():
+		return {}
+	## 步数上限=节点数（成环时编译器另报错，这里只防死循环）
+	for _i in _ng.nodes.size() + 1:
+		var nxt := {}
+		for n1 in _ng.nodes:
+			var ps: Array = (n1 as Dictionary).get("params", [])
+			if ps.is_empty():
 				continue
-			ob.add_item("%s %s" % [nm, PresetTriggers.zh_of(nm)])
-			var idx := ob.item_count - 1
-			ob.set_item_metadata(idx, nm)
-			if want != "" and nm == want:
-				sel_idx = idx
-	ob.select(sel_idx)
+			var p0: Dictionary = ps[0]
+			if str(p0.get("name", "")) == FlowGraph.SLOT_EXEC and str(p0.get("from", "")) == str(cur["id"]):
+				nxt = n1
+				break
+		if nxt.is_empty():
+			break
+		cur = nxt
+	return cur
+
+func _ng_node_base_pos() -> Vector2:
+	var base: Vector2 = _ng.size / 2.0 - Vector2(130, 40)
+	if base.x < 40.0 or base.y < 40.0:
+		base = Vector2(140, 100)
+	return base
 
 func _build_logic_page() -> Control:
 	var v := VBoxContainer.new()
@@ -3469,24 +3627,37 @@ func _build_logic_page() -> Control:
 		b.add_theme_font_size_override("font_size", 11)
 		b.pressed.connect(fbtn[1])
 		tools_file.add_child(b)
-	## 工具条行 2：节点添加与编辑
+	## 工具条行 2：【流程 F2】作用范围下拉 + 添加节点（操作/触发器=节点菜单窗口）
 	var tools_node := HBoxContainer.new()
 	tools_node.add_theme_constant_override("separation", 3)
 	v.add_child(tools_node)
-	var func_o := OptionButton.new()
-	func_o.clip_text = true
-	func_o.fit_to_longest_item = false
-	func_o.add_theme_font_size_override("font_size", 11)
-	func_o.custom_minimum_size = Vector2(130, 0)
-	_fill_op_option(func_o)
-	_ng_func_o = func_o
-	tools_node.add_child(func_o)
+	var scope_o := OptionButton.new()
+	scope_o.clip_text = true
+	scope_o.fit_to_longest_item = false
+	scope_o.add_theme_font_size_override("font_size", 11)
+	scope_o.custom_minimum_size = Vector2(96, 0)
+	scope_o.tooltip_text = "作用范围：「+操作」「+触发器」的节点菜单窗口只列这一方面的节点（窗口内也能切换）\n低等级操作在任何脚本中都可用"
+	for s0 in PresetTriggers.SCOPES:
+		scope_o.add_item("范围：" + PresetTriggers.scope_zh(str(s0)))
+		scope_o.set_item_metadata(scope_o.item_count - 1, str(s0))
+	_ng_scope_pick = scope_o
+	_ng_set_scope(_ng_scope)
+	scope_o.item_selected.connect(func(i: int): _ng_set_scope(str(scope_o.get_item_metadata(i))))
+	tools_node.add_child(scope_o)
+	var tn_tips := {
+		"func": "操作节点：选一个操作——弹出节点菜单窗口（按作用范围分组，右栏介绍这个操作是干什么的）。\n新节点自动接在接续链尾",
+		"trig": "触发器节点：选一个预设——弹出节点菜单窗口（按作用范围分组，右栏介绍这个触发器是干什么的）。\n一张图只有一个触发器节点：已有则改它的预设",
+		"prop": "命题嵌套：左式 比较 右式 → 输出一条命题（三角端口）。\n例：chaptertime >= 60——拉线接到触发器的「条件」槽或操作的命题形参",
+		"tsel": "目标选择器：输出一个角色选择器文本（日字=列表端口）。\n例：closest()/enemies()/boss()/player()/iterate(命题)——拉线接到「目标」「角色选择器」形参槽",
+		"flow": "流程块：接续直通（分支/循环 if/for 的顶部开口=随后批）",
+	}
 	for tn in [["+操作", "func"], ["+触发器", "trig"], ["+命题", "prop"], ["+选择器", "tsel"], ["+流程", "flow"]]:
 		var b2 := Button.new()
-		b2.text = tn[0]
+		b2.text = str(tn[0])
 		b2.focus_mode = Control.FOCUS_NONE
 		b2.add_theme_font_size_override("font_size", 11)
-		b2.pressed.connect(_ng_add.bind(tn[1]))
+		b2.tooltip_text = str(tn_tips.get(str(tn[1]), ""))
+		b2.pressed.connect(_ng_add.bind(str(tn[1])))
 		tools_node.add_child(b2)
 	var delb := Button.new()
 	delb.text = "🗑删节点"
@@ -3500,6 +3671,7 @@ func _build_logic_page() -> Control:
 	_ng.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_ng.selection_changed.connect(_ng_sel_changed)
 	_ng.graph_changed.connect(_ng_on_graph_changed)
+	_ng.preset_pick_requested.connect(func(nid: String): _ng_pick_for_node(nid, "trig"))
 	v.add_child(_ng)
 	_refresh_ng_scripts()
 	var existing := FlowScriptStore.list_names()
@@ -3544,10 +3716,44 @@ func _ng_load_script(sname: String) -> bool:
 	_ng.set_nodes(g.get("nodes", []))
 	_ng_loading = false
 	_refresh_ng_scripts(_ng_script_name)
+	_ng_set_scope(_ng_scope_default()) ## 【流程 F2】范围下拉跟随脚本
 	_ng_sel_changed({})
 	_ng_on_graph_changed()
 	_set_status("已载入脚本「%s」（%s）" % [_ng_script_name, FlowScriptStore.path_of(_ng_script_name)])
 	return true
+
+## 脚本的挂载处（种类键 chara/spell/chapter/field/level——范围下拉默认值与右坞反查共用）
+func _ng_script_mounts(sn: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	if not FlowScriptStore.charas_mounting(sn).is_empty():
+		out.append("chara")
+	if not FlowScriptStore.spells_mounting(sn, _spell_dataset()).is_empty():
+		out.append("spell")
+	if not FlowScriptStore.chapters_mounting(sn, _ch_rows).is_empty():
+		out.append("chapter")
+	if not FlowScriptStore.field_mounting_rows(sn, _fr_rows_get()).is_empty():
+		out.append("field")
+	if FlowScriptStore.level_mounting(sn):
+		out.append("level")
+	return out
+
+## 符卡数据集（编辑器工作集优先；未建工作集=内核注册表）
+func _spell_dataset() -> Array:
+	return GameGlobals.editor_spells if not GameGlobals.editor_spells.is_empty() else THXKit.spell_cards.values()
+
+## 场地规则编辑工作副本（首次取用=读盘；场地画布/表单页同源）
+func _fr_rows_get() -> Array:
+	if _fr_rows.is_empty():
+		_fr_rows = FieldRules.csv_rows()
+	return _fr_rows
+
+## 场地规则工作副本落盘并重注册（挂载引用同步后用——与规则表单页「保存」同口径）
+func _fr_rows_save() -> String:
+	var err: String = FieldRules.save_csv_rows(_fr_rows, THXKit.kpath("res://addons/thx_gamekit/data/field_rules.csv"))
+	if err == "":
+		FieldRules.clear()
+		FieldRules.load_csv(THXKit.kpath("res://addons/thx_gamekit/data/field_rules.csv"))
+	return err
 
 func _ng_create_script_apply(sname: String, use_current := false) -> String:
 	var clean := sname.strip_edges()
@@ -3617,16 +3823,24 @@ func _ng_rename_script_apply(old_name: String, new_name: String) -> String:
 			lv_changed = true
 	if lv_changed:
 		FlowScriptStore.set_level_scripts(lvs)
+	## 【流程 F2】角色/符卡（内核直接写回）+ 场地规则工作副本（落盘并重注册）
+	var n_ref: int = FlowScriptStore.rename_refs(on, nn, _spell_dataset())
+	var n_fr: int = FlowScriptStore.rename_refs_rows(_fr_rows_get(), on, nn)
+	if n_fr > 0:
+		_fr_rows_save()
 	_ng_script_name = nn
 	_refresh_ng_scripts(nn)
 	_ng_on_graph_changed()
 	_refresh_trigger_list()
 	if _asset_mode == "逻辑":
 		_asset_cat("逻辑")
+	var extra := ""
+	if n_ref > 0 or n_fr > 0:
+		extra = "；同步 角色/符卡 %d 处、场地规则 %d 处挂载" % [n_ref, n_fr]
 	if ch_touched > 0:
-		_set_status("已重命名「%s」→「%s」（同步 %d 个章节挂载，请章节页保存落盘）" % [on, nn, ch_touched])
+		_set_status("已重命名「%s」→「%s」（同步 %d 个章节挂载，请章节页保存落盘%s）" % [on, nn, ch_touched, extra])
 	else:
-		_set_status("已重命名脚本「%s」→「%s」" % [on, nn])
+		_set_status("已重命名脚本「%s」→「%s」%s" % [on, nn, extra])
 	return ""
 
 func _ng_rename_script_dialog() -> void:
@@ -3669,6 +3883,10 @@ func _ng_delete_script_apply(sname: String) -> bool:
 			if x2 != sn:
 				kept_lv.append(x2)
 		FlowScriptStore.set_level_scripts(kept_lv)
+	## 【流程 F2】角色/符卡（内核直接写回）+ 场地规则工作副本
+	FlowScriptStore.remove_refs(sn, _spell_dataset())
+	if FlowScriptStore.remove_refs_rows(_fr_rows_get(), sn) > 0:
+		_fr_rows_save()
 	if _ng_script_name == sn:
 		_ng_script_name = ""
 		var rem := FlowScriptStore.list_names()
@@ -3698,7 +3916,17 @@ func _ng_delete_script_dialog() -> void:
 	if lv_ref:
 		ref_txt += "关卡、"
 	if not refs.is_empty():
-		ref_txt += "章节(" + ",".join(refs) + ")"
+		ref_txt += "章节(" + ",".join(refs) + ")、"
+	## 【流程 F2】角色/符卡/场地挂载反查
+	var cs := FlowScriptStore.charas_mounting(sn)
+	if not cs.is_empty():
+		ref_txt += "角色(" + ",".join(cs) + ")、"
+	var ss := FlowScriptStore.spells_mounting(sn, _spell_dataset())
+	if not ss.is_empty():
+		ref_txt += "符卡(" + ",".join(ss) + ")、"
+	var fs := FlowScriptStore.field_mounting_rows(sn, _fr_rows_get())
+	if not fs.is_empty():
+		ref_txt += "场地(" + ",".join(fs) + ")、"
 	var dlg := ConfirmationDialog.new()
 	dlg.title = "删除流程脚本"
 	dlg.dialog_text = "确认删除脚本文件「%s」？%s" % [sn,
@@ -3730,27 +3958,47 @@ func _ng_flow_save() -> void:
 	_set_status("已保存脚本「%s」%s（%s）" % [_ng_script_name,
 		"（含 %d 条提醒）" % wc if wc > 0 else "", FlowScriptStore.path_of(_ng_script_name)])
 
-func _ng_func_op_selected() -> String:
-	if _ng_func_o != null and _ng_func_o.item_count > 0 and _ng_func_o.selected >= 0:
-		var m := str(_ng_func_o.get_item_metadata(_ng_func_o.selected))
-		if m != "":
-			return m
-	return "danmaku"
-
+## 【流程 F2】添加节点入口：「+操作」「+触发器」=节点菜单窗口（按作用范围分组+介绍）；
+## 命题/选择器/流程=单种节点直接加（介绍见按钮悬停提示）
 func _ng_add(type: String) -> void:
 	if _ng == null:
 		return
-	var base: Vector2 = _ng.size / 2.0 - Vector2(130, 40)
-	if base.x < 40.0 or base.y < 40.0:
-		base = Vector2(140, 100)
-	var pos := base + Vector2(randf_range(-40, 40), randf_range(-30, 30))
 	if type == "func":
-		var op: String = _ng_func_op_selected()
-		var nid: String = _ng.add_node("func", pos)
-		_ng.set_node_op(nid, op)
-		_set_status("已添加操作节点「%s」——把「接续」槽连到上游右侧出口；形参可双击填写或拉线外供" % op)
+		_ng_open_picker("func", _ng_scope, _ng_add_func_op)
 		return
+	if type == "trig":
+		_ng_open_picker("trig", _ng_scope, _ng_pick_trig_add)
+		return
+	var pos := _ng_node_base_pos() + Vector2(randf_range(-40, 40), randf_range(-30, 30))
 	_ng.add_node(type, pos)
+
+## 菜单窗口选定了操作：新节点自动接在接续链尾（无触发器=落在画布中央，待手动接线）
+func _ng_add_func_op(op: String) -> void:
+	if _ng == null or op == "":
+		return
+	var tail := _ng_chain_tail()
+	var pos := _ng_node_base_pos() + Vector2(randf_range(-30, 30), randf_range(-20, 20))
+	var linked := false
+	if not tail.is_empty():
+		pos = (tail["pos"] as Vector2) + Vector2(FlowGraph.STEP_X, 0)
+		linked = true
+	var nid: String = _ng.add_node("func", pos)
+	_ng.set_node_op(nid, op)
+	if linked:
+		_ng.try_connect(str(tail["id"]), nid, 0)
+	var doc := FlowSignature.doc_of(op)
+	_set_status("已添加操作节点「%s」%s——%s" % [op, "（已接在链尾）" if linked else "（未接线：把「接续」槽连到上游右侧出口）",
+		str(doc.get("zh", ""))])
+
+## 菜单窗口选定了触发器预设：已有触发器节点=改它的预设（一张图只能有一个），没有=新建
+func _ng_pick_trig_add(preset: String) -> void:
+	for n0 in _ng.nodes:
+		if str((n0 as Dictionary).get("type", "")) == "trig":
+			_ng.apply_preset_pick(str((n0 as Dictionary)["id"]), preset)
+			_set_status("已有触发器节点——已把它的预设改为「%s」" % preset)
+			return
+	var nid: String = _ng.add_node("trig", FlowGraph.START_POS)
+	_ng.apply_preset_pick(nid, preset)
 
 func _ng_del_sel() -> void:
 	if _ng != null:
@@ -3849,6 +4097,13 @@ func _ng_on_graph_changed() -> void:
 				rparts.append("关卡")
 			for cid in ref_chs:
 				rparts.append("章:" + cid)
+			## 【流程 F2】角色/符卡/场地挂载反查
+			for cn in FlowScriptStore.charas_mounting(_ng_script_name):
+				rparts.append("角色:" + cn)
+			for sn0 in FlowScriptStore.spells_mounting(_ng_script_name, _spell_dataset()):
+				rparts.append("符卡:" + sn0)
+			for fn in FlowScriptStore.field_mounting_rows(_ng_script_name, _fr_rows_get()):
+				rparts.append("场地:" + fn)
 			var ref_l: Label = _shell_cls_v2.make_label("已挂载：" + ("、".join(rparts) if not rparts.is_empty() else "（未挂载）"), true, 10)
 			ref_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			_ng_check_box.add_child(ref_l)
@@ -3899,31 +4154,40 @@ func _ng_sel_changed(n: Dictionary) -> void:
 	var nty: String = str(n.get("type", ""))
 	_ng_insp_title.text = str(n["title"])
 	_ng_insp_title.editable = (nty != "trig" and nty != "func")
+	## 【流程 F2】换预设/换操作=按钮弹节点菜单窗口（带介绍）——不再铺全量下拉
 	if nty == "trig":
-		_ng_insp_box.add_child(_shell_cls_v2.make_label("预设触发器（留空=false 不触发）", true, 10))
-		var pob := OptionButton.new()
-		pob.clip_text = true
-		pob.fit_to_longest_item = false
-		pob.add_theme_font_size_override("font_size", 11)
-		pob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_fill_preset_option(pob, FlowGraph.preset_of(n))
-		pob.item_selected.connect(func(i: int):
-			var pr := str(pob.get_item_metadata(i))
-			_ng.set_node_preset(nid, pr))
-		_ng_insp_box.add_child(pob)
+		_ng_insp_box.add_child(_shell_cls_v2.make_label("预设触发器", true, 10))
+		var pr := FlowGraph.preset_of(n)
+		var pb := Button.new()
+		pb.text = "预设：%s ▾" % (pr if pr != "" else "（留空·不触发）")
+		pb.clip_text = true
+		pb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		pb.focus_mode = Control.FOCUS_NONE
+		pb.tooltip_text = "点击打开节点菜单窗口（按作用范围分组+介绍这个触发器是干什么的）"
+		pb.pressed.connect(_ng_pick_for_node.bind(nid, "trig"))
+		_ng_insp_box.add_child(pb)
+		var pdesc: String = PresetTriggers.zh_of(pr) if pr != "" else "留空=false：不检测任何东西、永不触发（双击节点内「预设」槽或点上方按钮选择）"
+		var pl: Label = _shell_cls_v2.make_label(pdesc, true, 10)
+		pl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_ng_insp_box.add_child(pl)
 	elif nty == "func":
 		_ng_insp_box.add_child(_shell_cls_v2.make_label("执行操作", true, 10))
-		var oob := OptionButton.new()
+		var opn := str(n.get("func_op", ""))
+		var oob := Button.new()
+		oob.text = "操作：%s ▾" % (opn if opn != "" else "（未选操作）")
 		oob.clip_text = true
-		oob.fit_to_longest_item = false
-		oob.add_theme_font_size_override("font_size", 11)
-		oob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_fill_op_option(oob, str(n.get("func_op", "")))
-		oob.item_selected.connect(func(i: int):
-			var op := str(oob.get_item_metadata(i))
-			if op != "":
-				_ng.set_node_op(nid, op))
+		oob.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		oob.focus_mode = Control.FOCUS_NONE
+		oob.tooltip_text = "点击打开节点菜单窗口（按作用范围分组+介绍这个操作是干什么的）"
+		oob.pressed.connect(_ng_pick_for_node.bind(nid, "func"))
 		_ng_insp_box.add_child(oob)
+		var odoc := FlowSignature.doc_of(opn)
+		var odesc := str(odoc.get("zh", "")) if not odoc.is_empty() else "（未选操作——点上方按钮选择）"
+		if str(odoc.get("impl", "")) != "":
+			odesc += "\n⚠ " + str(odoc.get("impl", ""))
+		var ol: Label = _shell_cls_v2.make_label(odesc, true, 10)
+		ol.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_ng_insp_box.add_child(ol)
 	for pi in n["params"].size():
 		var p: Dictionary = n["params"][pi]
 		if nty == "trig" and str(p["name"]) == FlowGraph.SLOT_PRESET:
@@ -4149,12 +4413,133 @@ func _build_chara_inspector() -> Control:
 			break
 	pick.item_selected.connect(func(i: int): _select_chara(str(pick.get_item_metadata(i))))
 	v.add_child(pick)
-	v.add_child(_build_chara_ref_panel(_chara_current))
+	## 【流程 F2】流程脚本挂载区（characters.csv scripts 列——挂载即写回）
+	v.add_child(_build_mount_section("chara",
+		func():
+			var row := CharaDB.get_by_name(_chara_current)
+			return FlowScriptStore.parse_list(str(row.get("scripts", ""))) if not row.is_empty() else PackedStringArray(),
+		func(names):
+			var row2 := CharaDB.get_by_name(_chara_current)
+			if row2.is_empty():
+				return "读不到角色数据：%s" % _chara_current
+			row2["scripts"] = FlowScriptStore.join_list(names)
+			return "" if CharaDB.save_row(_chara_current, row2) else "写回 Characters.csv 失败：%s" % _chara_current))
+	## 【流程 F2·批复 9】旧格式 CHARFLOW（只读兼容·可迁移为脚本）
+	_charflow_box = VBoxContainer.new()
+	_charflow_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_charflow_box.add_theme_constant_override("separation", 1)
+	v.add_child(_charflow_box)
+	## 【F2 顺手修】引用面板随当前角色重建（此前右坞建好后切角色不刷新）
+	_chara_ref_holder = VBoxContainer.new()
+	_chara_ref_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(_chara_ref_holder)
+	_rebuild_chara_refs()
+	_refresh_charflow_box()
 	var gob := Button.new()
 	gob.text = "打开数据表单（全字段编辑）"
 	gob.pressed.connect(func(): _ws_pick("chara"))
 	v.add_child(gob)
 	return v
+
+var _charflow_box: VBoxContainer = null
+var _chara_ref_holder: VBoxContainer = null
+
+func _rebuild_chara_refs() -> void:
+	if _chara_ref_holder == null or not is_instance_valid(_chara_ref_holder):
+		return
+	for c in _chara_ref_holder.get_children():
+		_chara_ref_holder.remove_child(c)
+		c.queue_free()
+	_chara_ref_holder.add_child(_build_chara_ref_panel(_chara_current))
+
+## 本角色的旧格式 CHARFLOW 流程（本体 morerule.gd／部署 progess.gd——运行时照旧执行的只读兼容）
+func _charflow_legacy(chara_name: String) -> Array:
+	var out: Array = []
+	for fl0 in THXKit.char_flows.values():
+		var fl: CharFlowData = fl0
+		if fl != null and (fl.owner.strip_edges() == chara_name or fl.owner.strip_edges() == "*"):
+			out.append(fl)
+	return out
+
+func _refresh_charflow_box() -> void:
+	if _charflow_box == null or not is_instance_valid(_charflow_box):
+		return
+	for c in _charflow_box.get_children():
+		_charflow_box.remove_child(c)
+		c.queue_free()
+	var legacy := _charflow_legacy(_chara_current)
+	if legacy.is_empty():
+		_charflow_box.add_child(_shell_cls_v2.make_label("旧格式 CHARFLOW（morerule.gd／progess.gd）：本角色 0 条", true, 10))
+		return
+	_charflow_box.add_child(_shell_cls_v2.make_label("旧格式 CHARFLOW（只读兼容——运行时照旧执行）：%d 条" % legacy.size(), false, 11))
+	for fl in legacy:
+		var tg: String = fl.trigger if fl.trigger != "" else "（无触发器）"
+		var rl: Label = _shell_cls_v2.make_label("· %s｜%s｜%d 步" % [fl.flow_name, tg, fl.steps.size()], true, 10)
+		rl.clip_text = true
+		rl.tooltip_text = "流程 %s｜属主 %s｜触发器 %s" % [fl.flow_name, fl.owner, tg]
+		_charflow_box.add_child(rl)
+	var mig := Button.new()
+	mig.text = "迁移为脚本并挂载到本角色"
+	mig.focus_mode = Control.FOCUS_NONE
+	mig.tooltip_text = "每条旧流程 → 一个脚本文件（触发器节点=同名预设·参数=dist/cond/sel；操作节点=F 步骤），挂到本角色；\n已迁条目从旧文件移除（防新旧双执行），迁不掉的原样保留并报告"
+	var cname_cap: String = _chara_current
+	mig.pressed.connect(func():
+		_charflow_migrate(cname_cap)
+		_set_status(_charflow_migrate_msg))
+	_charflow_box.add_child(mig)
+
+var _charflow_migrate_msg := "" ## 最近一次 CHARFLOW 迁移结果（探针读取）
+
+## 旧格式 CHARFLOW 一键迁移（批复 9）：返回 {ok, created, skipped, msg}
+func _charflow_migrate(chara_name: String) -> Dictionary:
+	var created: PackedStringArray = PackedStringArray()
+	var skipped: PackedStringArray = PackedStringArray()
+	var notes_all: PackedStringArray = PackedStringArray()
+	var mounts := FlowScriptStore.parse_list(str(CharaDB.get_by_name(chara_name).get("scripts", "")))
+	for fl0 in _charflow_legacy(chara_name):
+		var fl: CharFlowData = fl0
+		var res := FlowScriptStore.from_char_flow(fl)
+		if res.get("script") == null:
+			for n0 in res.get("notes", []):
+				skipped.append("%s：%s" % [fl.flow_name, str(n0)])
+			continue
+		var sc: FlowScript = res["script"]
+		var vi := sc.level_violations("chara")
+		if not vi.is_empty():
+			skipped.append("%s：%s" % [fl.flow_name, "；".join(vi)])
+			continue
+		var sname := _unique_script_name(_sanitize_script_base(fl.flow_name))
+		var w := FlowScriptStore.write_graph(sname, FlowGraph.nodes_from_script(sc))
+		if not bool(w.get("ok", false)):
+			skipped.append("%s：%s" % [fl.flow_name, str(w.get("msg", "写入失败"))])
+			continue
+		for n1 in res.get("notes", []):
+			notes_all.append("%s：%s" % [fl.flow_name, str(n1)])
+		if not mounts.has(sname):
+			mounts.append(sname)
+		created.append(sname)
+		## 已迁条目移出注册表 + 重写来源文件（防新旧双执行）
+		var src_p := str(THXKit.char_flow_src.get(fl.flow_name, ""))
+		THXKit.char_flows.erase(fl.flow_name)
+		THXKit.char_flow_src.erase(fl.flow_name)
+		if src_p != "":
+			FlowScriptStore.rewrite_char_flow_file(src_p, THXKit.char_flows, THXKit.char_flow_src)
+	if not created.is_empty():
+		var row := CharaDB.get_by_name(chara_name)
+		row["scripts"] = FlowScriptStore.join_list(mounts)
+		if not CharaDB.save_row(chara_name, row):
+			_charflow_migrate_msg = "脚本已生成但写回 Characters.csv 失败（请手动挂载：%s）" % ";".join(created)
+			return {"ok": false, "created": created.size(), "skipped": skipped, "msg": _charflow_migrate_msg}
+	var msg := "已迁移 %d 条旧流程为脚本并挂载到「%s」：%s" % [created.size(), chara_name, "、".join(created)] if not created.is_empty() else "没有可迁移的旧流程"
+	if not notes_all.is_empty():
+		msg += "｜提示：%s" % "；".join(notes_all)
+	if not skipped.is_empty():
+		msg += "｜未迁移：%s" % "；".join(skipped)
+	_charflow_migrate_msg = msg
+	_refresh_ng_scripts()
+	_ms_refresh_all()
+	_refresh_charflow_box()
+	return {"ok": true, "created": created.size(), "skipped": skipped, "msg": msg}
 
 ## 【m190】引用面板：全章扫描该角色引用（弹幕事件/角色运动 note=m=/片段）——
 ## 引用=剪辑编排的事实记录（非表单）
@@ -4331,6 +4716,10 @@ func _select_chara(nm: String) -> void:
 				break
 	if _top_switch_chara != null:
 		_top_switch_chara.text = "角色: %s ▾" % nm
+	## 【流程 F2】挂载区/旧格式 CHARFLOW/引用面板随当前角色刷新
+	_ms_refresh_all()
+	_refresh_charflow_box()
+	_rebuild_chara_refs()
 
 ## —— 坞装载（workspace 切换时右坞/底坞换内容——惰性建一次缓存复用）——
 func _mount_ws_docks(page_key: String) -> void:
@@ -9313,139 +9702,6 @@ func _build_chara_page() -> Control:
 		render.call()
 	return box
 
-## =============================================================
-## 【m75 伪节点图元件】op→默认参数（添加流程=识别名称自动填写文本框）
-## 【m91 符卡页流程工具（作者令：像弹幕那个工具一样，范围=符卡侧）】
-const FLOW_OP_DESC := {
-	"danmaku": "在该角色上释放一个弹幕事件并对其目标发射。框1=事件名；框2=目标定位器（空=敌侧随机；closet=最近者/enemies=敌侧全部/random=随机/iterate(命题)=如 iterate(hp>>5)）",
-	"svgresign": "注册矢量图形（空=默认圆形），存活至符卡结束；作为消弹域/选择器。参数：序号=0",
-	"clean": "每事件帧消弹：svg 范围内敌方弹幕清除（10Hz）。参数：inspellrange（留空=注册图形范围）",
-	"reflex": "反射：弹幕原速反向（冻结兼容 C++）。选择器留空=全场敌对弹",
-	"inverse": "替换弹幕实体为指定事件（保持位置/归属侧不变）。必须给 ev:事件名",
-	"inversep": "替换为指定事件起点：原弹销毁+新事件以当前位置重生。必须给 ev:事件名",
-	"revolt": "策反：弹幕归属改为本方并冻结指向敌侧随机角色。选择器留空=全场敌对弹",
-	"inheritdamage": "伤害继承：所选弹幕继承指定事件的伤害。必须给 ev:事件名",
-	"playclips": "播放一次独立于章节的弹幕片段。参数（arg）=片段名",
-	"loopclips": "循环播放独立于章节的弹幕片段（至符卡结束）。参数（arg）=片段名",
-}
-
-const FLOW_OPS := {
-	"svgresign": {"arg": "", "params": "序号=0"},
-	"clean": {"arg": "", "params": "inspellrange"},
-	"reflex": {"arg": "", "params": "sel:shape=circle,r=120"},
-	"inverse": {"arg": "", "params": "ev:demo_aimed"},
-	"inversep": {"arg": "", "params": "ev:demo_aimed"},
-	"revolt": {"arg": "", "params": "sel:shape=circle,r=120"},
-	"inheritdamage": {"arg": "", "params": "ev:demo_aimed"},
-	## 【m87 scheme 1124-1126】片段播放（arg=片段名；loopclips=循环至符卡结束）
-	"playclips": {"arg": "clip_1", "params": ""},
-	"loopclips": {"arg": "clip_1", "params": ""},
-	## 【m93 角色对弹幕操作①】arg=事件名/params=目标定位器
-	"danmaku": {"arg": "demo_aimed", "params": ""},
-}
-
-## 伪节点图区块：步骤节点列表（每步=键名/名称/参数/排序/删除/复制）
-func _build_steps_editor(title: String, steps: Array, refresh_cb: Callable = Callable()) -> Control:
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 4)
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 8)
-	box.add_child(head)
-	var lt := Label.new()
-	lt.text = title
-	lt.add_theme_font_size_override("font_size", 14)
-	head.add_child(lt)
-	var add_pick := OptionButton.new()
-	for op in FLOW_OPS:
-		add_pick.add_item(op)
-	add_pick.select(0)
-	head.add_child(add_pick)
-	var add_b := Button.new()
-	add_b.text = "添加流程"
-	add_b.focus_mode = Control.FOCUS_NONE
-	add_b.pressed.connect(func():
-		var op := add_pick.get_item_text(add_pick.selected)
-		var d: Dictionary = {"op": op, "arg": str(FLOW_OPS[op]["arg"]), "params": str(FLOW_OPS[op]["params"])}
-		steps.append(d)
-		if refresh_cb.is_valid():
-			refresh_cb.call())
-	head.add_child(add_b)
-	var list_box := VBoxContainer.new()
-	box.add_child(list_box)
-	for i in steps.size():
-		var st: Dictionary = steps[i]
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 6)
-		list_box.add_child(row)
-		var kl := Label.new()
-		kl.text = String(st.get("op", "?"))
-		kl.custom_minimum_size = Vector2(110, 0)
-		row.add_child(kl)
-		## 【m94 流程=函数（作者裁定：形参自动读取→输入框自动生成——原生
-		## op 与开发者新增 op 同一机制；类型标注沿 C++/GDScript 类方法习惯；
-		## 选择器=函数调用式 closest()/enemies()/iterate(命题)/randomp(命题)/
-		## geniterate(命题,类型)——scheme 通用选择器调用节）】
-		var vals: Array = FlowSignature.split_args(st)
-		var sig: Array = FlowSignature.params_of(String(st.get("op", "")))
-		var join_back := func():
-			var j: Dictionary = FlowSignature.join_args(String(st.get("op", "")), vals)
-			st["arg"] = j["arg"]
-			st["params"] = j["params"]
-		for fi in sig.size():
-			var spec0: Dictionary = sig[fi]
-			var fe := LineEdit.new()
-			fe.text = String(vals[fi]) if fi < vals.size() else ""
-			fe.custom_minimum_size = Vector2(120 if fi == 0 else 110, 0)
-			if fi == sig.size() - 1:
-				fe.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			fe.placeholder_text = "%s:%s" % [spec0["name"], ("（%s）" % spec0["hint"]) if str(spec0["hint"]) != "" else spec0["type"]]
-			fe.tooltip_text = "%s（%s）%s" % [spec0["name"], spec0["type"], spec0["hint"]]
-			var fi_c := fi
-			fe.text_changed.connect(func(t: String):
-				while vals.size() <= fi_c:
-					vals.append("")
-				vals[fi_c] = t
-				join_back.call())
-			row.add_child(fe)
-		var up_b := Button.new()
-		up_b.text = "↑"
-		up_b.focus_mode = Control.FOCUS_NONE
-		up_b.pressed.connect(func():
-			if i > 0:
-				var tmp = steps[i - 1]
-				steps[i - 1] = steps[i]
-				steps[i] = tmp
-				if refresh_cb.is_valid():
-					refresh_cb.call())
-		row.add_child(up_b)
-		var dn_b := Button.new()
-		dn_b.text = "↓"
-		dn_b.focus_mode = Control.FOCUS_NONE
-		dn_b.pressed.connect(func():
-			if i < steps.size() - 1:
-				var tmp = steps[i + 1]
-				steps[i + 1] = steps[i]
-				steps[i] = tmp
-				if refresh_cb.is_valid():
-					refresh_cb.call())
-		row.add_child(dn_b)
-		var del_b := Button.new()
-		del_b.text = "✕"
-		del_b.focus_mode = Control.FOCUS_NONE
-		del_b.pressed.connect(func():
-			steps.remove_at(i)
-			if refresh_cb.is_valid():
-				refresh_cb.call())
-		row.add_child(del_b)
-		var cp_b := Button.new()
-		cp_b.text = "⧉"
-		cp_b.focus_mode = Control.FOCUS_NONE
-		cp_b.pressed.connect(func():
-			steps.insert(i + 1, {"op": st.get("op", ""), "arg": st.get("arg", ""), "params": st.get("params", "")})
-			refresh_cb.call())
-		row.add_child(cp_b)
-	return box
-
 
 ## —— 符卡页（m77：spell.csv 编辑——键名+三触发器伪节点图）——
 var _spell_list: ItemList
@@ -9464,9 +9720,10 @@ func _build_spell_page() -> Control:
 	left.add_child(_spell_list)
 	var btns := HBoxContainer.new()
 	left.add_child(btns)
-	for t in ["新建", "删除", "预览释放", "流程工具"]:
+	for t in ["新建", "删除", "预览释放", "编辑脚本"]:
 		var b := Button.new()
 		b.text = t
+		b.tooltip_text = "在逻辑工作区节点图编辑本符卡挂载的脚本" if t == "编辑脚本" else ""
 		b.pressed.connect(_on_spell_btn.bind(t))
 		btns.add_child(b)
 	_spell_detail = VBoxContainer.new()
@@ -9487,7 +9744,7 @@ func _refresh_spell_list() -> void:
 			GameGlobals.editor_spells.append(sp)
 	_spell_list.clear()
 	for sp in GameGlobals.editor_spells:
-		_spell_list.add_item("%s [%d/%d/%d]" % [sp.spell_name,
+		_spell_list.add_item("%s 脚本:%d 旧:%d/%d/%d" % [sp.spell_name, sp.scripts_list().size(),
 			sp.steps_start.size(), sp.steps_fin.size(), sp.steps_tick.size()])
 	if _spell_sel < 0 or _spell_sel >= GameGlobals.editor_spells.size():
 		_spell_sel = 0
@@ -9513,76 +9770,28 @@ func _on_spell_btn(t: String) -> void:
 				_set_status("符卡预览：请先在左侧选择一个符卡")
 				return
 			_open_preview_for_spell(GameGlobals.editor_spells[_spell_sel])
-		"流程工具":
-			## 【m91 流程工具（作者令：像弹幕那个工具一样，范围=符卡侧）】
-			## op 库+说明+参数模板+目标触发器选栏+插入
-			_show_flow_tool_popup()
-
-## 【m91 符卡页流程工具】op 库+说明+参数模板+目标触发器（spellstart/fin/tick）
-## 选栏+插入——与弹幕页运算/参数工具同范式，范围=符卡侧
-var _flow_tool_popup: PopupPanel = null
-
-func _show_flow_tool_popup() -> void:
-	if _spell_sel < 0 or _spell_sel >= GameGlobals.editor_spells.size():
-		_set_status("流程工具：请先在左侧选择一个符卡")
-		return
-	if _flow_tool_popup != null:
-		_flow_tool_popup.queue_free()
-	_flow_tool_popup = PopupPanel.new()
-	_dialog_reparent(_flow_tool_popup)
-	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(620, 440)
-	_flow_tool_popup.add_child(box)
-	var head := HBoxContainer.new()
-	box.add_child(head)
-	var tl := Label.new()
-	tl.text = "流程工具（符卡侧）——选中说明后插入到目标触发器"
-	tl.add_theme_font_size_override("font_size", 14)
-	head.add_child(tl)
-	var tgt_o := OptionButton.new()
-	for t in ["spellstart（符卡启动）", "spellfin（符卡结束）", "spelltick（每事件帧）"]:
-		tgt_o.add_item(t)
-	tgt_o.select(0)
-	head.add_child(tgt_o)
-	var list := ItemList.new()
-	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	list.custom_minimum_size = Vector2(0, 220)
-	box.add_child(list)
-	var desc := Label.new()
-	desc.text = "（选中一条流程查看说明）"
-	desc.add_theme_font_size_override("font_size", 12)
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	desc.custom_minimum_size = Vector2(0, 60)
-	box.add_child(desc)
-	var ops: Array = FLOW_OPS.keys()
-	for op in ops:
-		list.add_item(op)
-	var ins_b := Button.new()
-	ins_b.text = "插入到目标触发器"
-	ins_b.pressed.connect(func():
-		var sp: SpellData = GameGlobals.editor_spells[_spell_sel]
-		var opi := list.get_selected_items()
-		var op: String = ""
-		if opi.size() > 0:
-			op = ops[opi[0]]
-		if op == "":
-			return
-		var d: Dictionary = {"op": op, "arg": str(FLOW_OPS[op]["arg"]), "params": str(FLOW_OPS[op]["params"])}
-		match tgt_o.selected:
-			0:
-				sp.steps_start.append(d)
-			1:
-				sp.steps_fin.append(d)
-			_:
-				sp.steps_tick.append(d)
-		_set_status("已插入 %s → %s（参数模板已填，按需修改）" % [op, tgt_o.get_item_text(tgt_o.selected)])
-		_refresh_spell_detail())
-	box.add_child(ins_b)
-	list.item_selected.connect(func(i: int):
-		var op: String = ops[i]
-		desc.text = "%s
-参数模板：%s | %s" % [str(FLOW_OP_DESC.get(op, "")), op, str(FLOW_OPS[op]["params"])])
-	_flow_tool_popup.popup_centered()
+		"编辑脚本":
+			## 【流程 F2】符卡挂载的脚本在逻辑工作区节点图编辑（原 m91 流程工具=往旧格式三列
+			## 插步骤，已由节点菜单窗口（操作库+介绍）取代；旧列只读兼容+一键迁移）
+			if _spell_sel < 0 or _spell_sel >= GameGlobals.editor_spells.size():
+				_set_status("编辑脚本：请先在左侧选择一个符卡")
+				return
+			var sp3: SpellData = GameGlobals.editor_spells[_spell_sel]
+			var ms3 := sp3.scripts_list()
+			_on_ws_selected("logic")
+			if ms3.is_empty():
+				## 未挂载=备好符卡触发器草稿（保存命名后回符卡页「+挂载」）
+				var tnd := FlowGraph.make_node("trig", FlowGraph.START_POS, "trig")
+				FlowGraph.set_preset(tnd, "spellstart")
+				_ng_script_name = ""
+				_ng_loading = true
+				_ng.set_nodes([tnd])
+				_ng_loading = false
+				_refresh_ng_scripts("")
+				_ng_on_graph_changed()
+				_set_status("符卡「%s」尚未挂载脚本——已备好「spellstart」触发器草稿：添加操作节点后点「💾保存」命名，再回符卡页「+挂载」" % sp3.spell_name)
+			else:
+				_ng_load_script(ms3[0])
 
 func _refresh_spell_detail() -> void:
 	for c in _spell_detail.get_children():
@@ -9601,14 +9810,91 @@ func _refresh_spell_detail() -> void:
 	nm.text_changed.connect(func(t: String): sp.spell_name = t.strip_edges())
 	meta.add_child(nm)
 	var tip := Label.new()
-	tip.text = "触发器挂载流程（伪节点图）：spellstart=释放时刻 / spellfin=符卡结束 / spelltick=每事件帧。\n添加流程=识别 op 自动填参；弹幕表演走片段（playclips/loopclips）。随 spell.csv 保存。"
+	tip.text = "流程脚本（挂载）：在逻辑工作区节点图编辑，保存为 gameAssetBase/scripts/<脚本名>.script.json。\n符卡触发器预设：spellstart=释放时刻 / spellfin=符卡结束 / spelltick=每事件帧；弹幕表演走片段（playclips/loopclips）。随 spell.csv 保存。"
 	tip.add_theme_font_size_override("font_size", 12)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_spell_detail.add_child(tip)
-	## 【m119 修】steps 编辑器三按钮+⧉复制统一走 owner 回调（原 ⧉ 硬编码调时间轴页刷新——页退役后为遗留炸弹，一并归位）
-	_spell_detail.add_child(_build_steps_editor("spellstart（符卡启动）", sp.steps_start, _refresh_spell_detail))
-	_spell_detail.add_child(_build_steps_editor("spellfin（符卡结束）", sp.steps_fin, _refresh_spell_detail))
-	_spell_detail.add_child(_build_steps_editor("spelltick（每事件帧）", sp.steps_tick, _refresh_spell_detail))
+	## 【流程 F2·作者 20261216】挂载区（spell.csv 第五列——脚本=逻辑页节点图）
+	var sp_cap: SpellData = sp
+	_spell_detail.add_child(_build_mount_section("spell",
+		func(): return sp_cap.scripts_list(),
+		func(names):
+			sp_cap.scripts = FlowScriptStore.join_list(names)
+			return ""))
+	## 【流程 F2·批复 9】旧格式三列=只读兼容展示（运行时照旧执行）+一键迁移为脚本
+	var legacy_n: int = sp.steps_start.size() + sp.steps_fin.size() + sp.steps_tick.size()
+	var legacy_cap: Label = _shell_cls_v2.make_label("旧格式步骤（只读兼容——运行时照旧执行；建议迁移为脚本）", false, 12)
+	_spell_detail.add_child(legacy_cap)
+	for pair in [["spellstart（符卡启动）", sp.steps_start], ["spellfin（符卡结束）", sp.steps_fin], ["spelltick（每事件帧）", sp.steps_tick]]:
+		_spell_detail.add_child(_build_legacy_steps_view(str(pair[0]), pair[1]))
+	if legacy_n > 0:
+		var mig := Button.new()
+		mig.text = "迁移旧格式为脚本"
+		mig.focus_mode = Control.FOCUS_NONE
+		mig.tooltip_text = "spellstart/spellfin/spelltick 三列各成一个脚本（<符卡名>_start/_fin/_tick：触发器节点=同名预设·操作节点=各步骤），\n挂到本符卡并清空旧列（防新旧双执行）"
+		mig.pressed.connect(func():
+			var r: Dictionary = _spell_migrate_legacy(sp_cap)
+			_set_status(str(r.get("msg", ""))))
+		_spell_detail.add_child(mig)
+
+## 旧步骤数组只读展示（每步=操作节点文本 op(形参…)——FlowSignature.text_of）
+func _build_legacy_steps_view(title: String, steps: Array) -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 1)
+	box.add_child(_shell_cls_v2.make_label("%s — %d 步" % [title, steps.size()], true, 11))
+	if steps.is_empty():
+		return box
+	for st0 in steps:
+		var st: Dictionary = st0
+		var op := str(st.get("op", "?"))
+		var txt := FlowSignature.text_of(op, FlowSignature.split_args(st))
+		var l: Label = _shell_cls_v2.make_label("· " + txt, false, 11)
+		l.clip_text = true
+		l.tooltip_text = txt
+		box.add_child(l)
+	return box
+
+## 旧格式三列 → 脚本（批复 9）：spellstart/spellfin/spelltick 各成一个脚本（<符卡名>_start/_fin/_tick），
+## 挂到本符卡；已迁列清空（防新旧双执行）。返回 {ok, created, skipped, msg}
+func _spell_migrate_legacy(sp: SpellData) -> Dictionary:
+	var created: PackedStringArray = PackedStringArray()
+	var skipped: PackedStringArray = PackedStringArray()
+	var notes_all: PackedStringArray = PackedStringArray()
+	var mounts := sp.scripts_list()
+	var cols := [["spellstart", sp.steps_start, "_start"], ["spellfin", sp.steps_fin, "_fin"], ["spelltick", sp.steps_tick, "_tick"]]
+	for c0 in cols:
+		var steps: Array = c0[1]
+		if steps.is_empty():
+			continue
+		var res := FlowScriptStore.nodes_from_steps(steps, str(c0[0]))
+		var sname := _unique_script_name(_sanitize_script_base(sp.spell_name + str(c0[2])))
+		var w := FlowScriptStore.write_graph(sname, res.get("nodes", []))
+		if not bool(w.get("ok", false)):
+			skipped.append("%s：%s" % [str(c0[0]), str(w.get("msg", "写入失败"))])
+			continue
+		for n0 in res.get("notes", []):
+			notes_all.append(str(n0))
+		if not mounts.has(sname):
+			mounts.append(sname)
+		created.append(sname)
+		match str(c0[0]):
+			"spellstart":
+				sp.steps_start = []
+			"spellfin":
+				sp.steps_fin = []
+			"spelltick":
+				sp.steps_tick = []
+	sp.scripts = FlowScriptStore.join_list(mounts)
+	var msg := "已迁移 %d 列为脚本并挂载到符卡「%s」：%s" % [created.size(), sp.spell_name, "、".join(created)] if not created.is_empty() else "没有可迁移的旧格式步骤"
+	if not notes_all.is_empty():
+		msg += "｜提示：%s" % "；".join(notes_all)
+	if not skipped.is_empty():
+		msg += "｜未迁移：%s" % "；".join(skipped)
+	if _spell_list != null:
+		_refresh_spell_list()
+	_refresh_ng_scripts()
+	_ms_refresh_all()
+	return {"ok": skipped.is_empty(), "created": created.size(), "skipped": skipped, "msg": msg}
 
 ## —— 片段页（m86：danmaku_clip.csv 编辑——弹幕→片段→角色两步流的中段）——
 ## 片段=可安放数个弹幕事件的时间轴（scheme 新二 710/142）；长度=最低长度
