@@ -262,6 +262,8 @@ func _official_csvs() -> Dictionary:
 	}
 
 func sync_official_events(events: Array, exclude_names: PackedStringArray = PackedStringArray()) -> void:
+	if not ContentFS.official_write_allowed():
+		return ## 【m204 探针隔离】探针语境不写回（守卫见 ContentFS.probe_official_write_guard）
 	var existing: Array[DanmakuEventData] = []
 	for path in _official_csvs().values():
 		if FileAccess.file_exists(path):

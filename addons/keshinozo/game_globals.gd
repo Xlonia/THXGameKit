@@ -252,6 +252,8 @@ func _load_official() -> void:
 ## （此前只有手动"导出为官方数据"才落盘——角色列表写了名字、
 ## 事件本体却没写，重启后按名解析不到=不出弹，作者两次复现的根因）。
 func sync_official_events(events: Array, exclude_names: PackedStringArray = PackedStringArray()) -> void:
+	if not ContentFS.official_write_allowed():
+		return ## 【m204 探针隔离】探针语境不写回（守卫见 ContentFS.probe_official_write_guard）
 	## 【合并式 20261020】工作集优先（同名覆盖），但不清除分表既有事件——
 	## "新建"等会重建工作集的操作不得抹掉盘上其它弹幕（防数据损失）
 	var existing: Array = []

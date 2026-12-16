@@ -21,6 +21,26 @@ const MOD_DIRS := ["res://mods", "user://mods"] ## 与 game_globals.MOD_DIRS 对
 
 static var _content_root := ""       ## 惰性发现缓存（"" =未探测）
 
+## 【m204 探针隔离】官方数据写回守卫：探针语境（主场景在 res://Tests/ 下——th75 与
+## kit 两仓的探针都放这里）禁止编辑器工作集写回官方表。根因：editor_closure_probe
+## 自 m167 起每跑一次，经编辑器「变更即落盘／退出树兜底落盘」漏 2 条测试事件进作者
+## 真实的 danmaku_event_regular.csv（至 20261216 累积 231 条）；多个探针并行时还会
+## 互相读到半写状态的表（smoke_test 假失败）。非探针语境恒可写=作者正常使用不受
+## 影响；探针确需验证写回链路时置 false。
+static var probe_official_write_guard := true
+
+static func is_probe_context() -> bool:
+	var ml := Engine.get_main_loop()
+	if ml is SceneTree:
+		var cs := (ml as SceneTree).current_scene
+		if cs != null:
+			return cs.scene_file_path.begins_with("res://Tests/")
+	return false
+
+## 官方表写回是否放行（编辑器工作集→官方表的各写点入口先查）
+static func official_write_allowed() -> bool:
+	return not (probe_official_write_guard and is_probe_context())
+
 ## —— 外置根发现：导出环境=exe 同级 content/；开发环境=项目根 content/ ——
 ## —— 双环境语义（作者裁定 20261129"保存官方数据=保存项目原位"）——
 ## 开发环境：外置层=项目根本身（基线原位可写——编辑器写 gameAssetBase/
@@ -200,6 +220,11 @@ static func read_text(rel: String) -> String:
 ## —— 纹理装载：res://（pck 重映射/编辑器导入管线）先 load()；外置全局路径
 ## （content//thxe 缓存/user 目录的裸 png/bmp）导出模板无导入管线 load() 返回
 ## null → Image.load_from_file 兜底（rpath/thxe 缓存全局路径全兼容）【m129e】
+## 【m204 贴图幂等】全局路径落在工程 res:// 树内（开发环境 content_root=项目根
+## ——m129c 基线原位，内置文件全解析成磁盘绝对路径）且源文件已导入 → 还原成
+## res:// 路径 load()：与导出环境同一条路（ResourceLoader 缓存=同文件同实例）。
+## 旧实现在此逐次磁盘解码+新建 ImageTexture——每颗弹一张（DDM 纹理槽 254 个被
+## 同一材质灌满后回落圆盘兜底／渲染分组逐弹一组／MultiMesh 缓存只增不减）。
 static func load_texture(p: String) -> Texture2D:
 	if p == "":
 		return null
@@ -208,12 +233,31 @@ static func load_texture(p: String) -> Texture2D:
 		tex = load(p)
 	if tex != null:
 		return tex
+	var res_p := _abs_in_project_to_res(p)
+	if res_p != "" and ResourceLoader.exists(res_p, "Texture2D"):
+		tex = load(res_p)
+		if tex != null:
+			return tex
 	var abs := p if p.is_absolute_path() else ProjectSettings.globalize_path(p)
 	if abs != "" and FileAccess.file_exists(abs):
-		var img := Image.load_from_file(abs)
-		if img != null:
-			tex = ImageTexture.create_from_image(img)
+			var img := Image.load_from_file(abs)
+			if img != null:
+				tex = ImageTexture.create_from_image(img)
 	return tex
+
+## 全局路径 → 工程内对应的 res:// 路径（非绝对路径/不在 res:// 树内=空串）。
+## 【m204 贴图幂等】盘符与大小写不敏感比较；相对段保留磁盘实际大小写。
+static func _abs_in_project_to_res(p: String) -> String:
+	if not p.is_absolute_path():
+		return ""
+	var root := ProjectSettings.globalize_path("res://")
+	if root == "":
+		return ""
+	var a := p.replace("\\", "/")
+	var r := root.replace("\\", "/")
+	if not a.to_lower().begins_with(r.to_lower()):
+		return ""
+	return "res://" + a.substr(r.length())
 
 ## —— 写：只落 content/（可写目标唯一——玩家侧/编辑器侧同一出口）——
 static func write(rel: String, data: PackedByteArray) -> bool:

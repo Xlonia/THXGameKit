@@ -8679,6 +8679,9 @@ func _deploy_base_dir() -> String:
 	return String(GameGlobals.OFFICIAL_EVENT_CSVS.values()[0]).get_base_dir()
 
 func _on_export_official() -> void:
+	if not ContentFS.official_write_allowed():
+		_set_status("探针语境：不写回官方数据（ContentFS.probe_official_write_guard）")
+		return ## 【m204 探针隔离】探针实例化的编辑器不导出官方表（要验证写回链的探针自行关守卫+沙箱）
 	_draft_stash() ## 【draft 20261025d】导出前暂存修改前内容
 	_collect_form()
 	var written := 0
@@ -9982,8 +9985,9 @@ func _on_clip_btn(t: String) -> void:
 				_refresh_clip_list()
 		"保存片段(danmaku_clip.csv)":
 			## 【m155 A1】片段独立落盘（部署态=官方数据可写；编辑器态=项目内同路径语义）
-			var ok2: bool = ContentFS.write_text("gameAssetBase/danmaku_clip.csv",
-				ClipData.save_csv(GameGlobals.editor_clips))
+			## 【m204 探针隔离】探针语境不写（守卫见 ContentFS.probe_official_write_guard）
+			var clip_body: String = ClipData.save_csv(GameGlobals.editor_clips)
+			var ok2: bool = ContentFS.official_write_allowed() and ContentFS.write_text("gameAssetBase/danmaku_clip.csv", clip_body)
 			_set_status("片段已保存 danmaku_clip.csv：%s" % ("成功" if ok2 else "失败（只读？）"))
 		"预览(按住Z循环)":
 			## 【m87 片段预览】按住 Z 循环释放（作者原话）；复用既有浮窗

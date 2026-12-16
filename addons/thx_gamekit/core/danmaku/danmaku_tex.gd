@@ -20,13 +20,25 @@ static var _official_index: Dictionary = {} ## 材质名(小写) -> res:// 绝�
 static var _official_scanned := false
 static var DATA_BASE := "" ## 【内核化】材质根目录本身（danmaku16pxs）；由 THXKit 推送（宿主可覆盖）
 static var _warned_missing: Dictionary = {} ## 缺材质一次性告警（诊断"白圆弹幕"）
+## 【m204 贴图幂等】已解析材质记忆：材质名(小写) → Texture2D。同一扫描代内同材质
+## 恒返回同一实例——弹幕渲染分组/DDM 纹理槽/MultiMesh 缓存都以贴图对象为键
+## （battle_arena draw_bullet_mm/_ddm_tex_slot），逐弹独立实例=分组退化+槽表灌满。
+## runtime_cache（.thx 导入）仍最优先；invalidate_scan() 一并清。
+static var _resolved: Dictionary = {}
 
 static func resolve(name: String) -> Texture2D:
 	var key := name.strip_edges()
-	if key.is_empty():
-		return _fallback()
 	if runtime_cache.has(key):
 		return runtime_cache[key]
+	var k := key.to_lower()
+	if _resolved.has(k):
+		return _resolved[k]
+	var tex: Texture2D = _fallback() if key.is_empty() else _resolve_uncached(key)
+	_resolved[k] = tex
+	return tex
+
+## 不带记忆的解析（只由 resolve 调一次/材质/扫描代）
+static func _resolve_uncached(key: String) -> Texture2D:
 	_scan_official_once()
 	if _official_index.has(key.to_lower()):
 		## 【m129e】load_texture（content//thxe 全局路径导出环境可装载）
@@ -87,6 +99,7 @@ static func _scan_official_once() -> void:
 static func invalidate_scan() -> void:
 	_official_scanned = false
 	_official_index.clear()
+	_resolved.clear() ## 【m204】已解析材质记忆随扫描代一并作废（内容文件夹变更后重取）
 
 ## 【编辑器 opt_tex 20261112】全部可用材质名（扫描索引+运行时缓存 dedupe）——
 ## 旧实现硬编码 gameAssetBase 目录：裸本体目录不存在=下拉永远空（判定盒

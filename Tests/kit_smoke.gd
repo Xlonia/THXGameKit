@@ -26,7 +26,7 @@ func _ready() -> void:
 	## ④ .thx 往返：临时打包一条事件 → mod 加载
 	var src_ev := THXKit.get_event("demo_youshio1")
 	var zw := ZIPPacker.new()
-	var tmp_path := "user://kit_smoke.thx"
+	var tmp_path := _tmp_path("kit_smoke.thx") ## 【m204】user:// 不可写时回退工程内临时目录（见函数注释）
 	if zw.open(tmp_path) == OK:
 		var csv_text: String = ",".join(DanmakuEventData.CSV_HEADER) + "\n" + src_ev.to_csv_row() + "\n"
 		zw.start_file("danmaku_event.csv")
@@ -38,6 +38,19 @@ func _ready() -> void:
 	var ok4: bool = names.has("demo_youshio1") and THXKit.mod_events.size() > n_before
 	print("  %s .thx 往返（mod 覆盖层+%d）" % ["PASS" if ok4 else "FAIL", THXKit.mod_events.size() - n_before])
 	if not ok4: fails += 1
-	DirAccess.remove_absolute("user://kit_smoke.thx")
+	if FileAccess.file_exists(tmp_path):
+		DirAccess.remove_absolute(tmp_path)
 	print("KIT_OK" if fails == 0 else "KIT_FAIL %d" % fails)
 	get_tree().quit(0 if fails == 0 else 1)
+
+## 【m204】临时包路径：user:// 可写→用它；受限环境（工具启动的沙箱——user:// 写
+## err=12）回退工程内 Tests/_tmp/（原硬编码 user://=沙箱里 .thx 往返恒 FAIL 的环境假失败）
+func _tmp_path(fname: String) -> String:
+	var probe := FileAccess.open("user://_smoke_wtest.tmp", FileAccess.WRITE)
+	if probe != null:
+		probe.close()
+		DirAccess.remove_absolute("user://_smoke_wtest.tmp")
+		return "user://" + fname
+	var dir := ProjectSettings.globalize_path("res://Tests/_tmp")
+	DirAccess.make_dir_recursive_absolute(dir)
+	return dir.path_join(fname)
