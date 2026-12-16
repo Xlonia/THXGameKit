@@ -3482,13 +3482,17 @@ func _ws_pick(page_key: String) -> void:
 ## 一张节点图 = 一个脚本文件（gameAssetBase/scripts/<脚本名>.script.json，thx_flow_v2）；
 ## 节点语义与编译由内核 FlowGraph/FlowScriptStore 承担，编辑器不另开界面：
 ##   工具条行1=脚本文件管理（选择/新建/改名/删脚本/保存/示例）
-##   工具条行2=作用范围下拉 + 添加节点（操作/触发器=节点菜单窗口；命题/选择器/流程/删节点）
+##   工具条行2=作用范围下拉 + 添加节点（操作/触发器=节点菜单窗口；命题/选择器/代码块/删节点）
 ##   右坞=脚本实时检查（红错/琥珀提醒/等级/挂载反查）+ 选中节点检查器
 ##   底坞=编译产物预览（触发器 → 操作执行序列）
 ## 【流程 F2·作者 20261216】"下拉菜单的内容太多有些不方便"→ 工具条不再铺全量下拉：
 ##   作用范围下拉（角色/符卡/章节/场地/关卡）+「+操作/+触发器」弹节点菜单窗口
 ##   （ui_v2/flow_node_picker.gd：窗口内切范围·搜索·右栏介绍含义/形参/实装状态/出处）；
 ##   触发器节点内预设槽双击、右坞检查器换预设/换操作=同一个窗口。
+## 【流程 F3 20261217·代码块（if/for）】作者批复"有分支或代码块（if/for）→顶部开口"：
+##   「+代码块」/菜单窗口「代码块」组=加顶部开口的容器块（绘制与拖放安放见 node_graph.gd）；
+##   新节点接入位置=_ng_link_plan（选中节点之后／进选中块／链尾）；右坞代码块检查器=
+##   换类型（如果⇄循环）+块体成员；底坞编译预览显示 if(…){…}else{…} / for(…){…} 伪文本。
 ## =============================================================
 var _ng = null ## node_graph 实例
 var _ng_flow_pick: OptionButton = null
@@ -3566,6 +3570,8 @@ func _ng_pick_for_node(nid: String, kind: String) -> void:
 				_ng.set_node_op(nid, item))
 
 ## 接续链尾节点（触发器→操作→操作…的最后一个；无触发器=空）
+## 【流程 F3】只沿块后接续走（from_port 留空）——块体成员链首也从块 id 接续（from_port=
+## body/else），不算链尾的下游，否则新节点会被接进块体
 func _ng_chain_tail() -> Dictionary:
 	var cur := {}
 	for n0 in _ng.nodes:
@@ -3582,13 +3588,64 @@ func _ng_chain_tail() -> Dictionary:
 			if ps.is_empty():
 				continue
 			var p0: Dictionary = ps[0]
-			if str(p0.get("name", "")) == FlowGraph.SLOT_EXEC and str(p0.get("from", "")) == str(cur["id"]):
+			if str(p0.get("name", "")) == FlowGraph.SLOT_EXEC and str(p0.get("from", "")) == str(cur["id"]) \
+					and str(p0.get("from_port", "")) == "":
 				nxt = n1
 				break
 		if nxt.is_empty():
 			break
 		cur = nxt
 	return cur
+
+## 【流程 F3】新节点接入接续链的位置（加节点前先取当前选中——add_node 会把选中改成新节点）：
+##   选中节点在块里=接在该成员之后；选中的是代码块=进它的块体首位；选中的是触发器/
+##   操作=接在它之后（已有下游=插在中间）；其余（未选/命题/选择器）=接续链尾。
+##   返回 {"pos": 新节点落点, "after": 应接在其后的节点（空字典=链尾/不接线）}
+func _ng_link_plan(prev_sel: Dictionary) -> Dictionary:
+	var plan := {"pos": _ng_node_base_pos() + Vector2(randf_range(-30, 30), randf_range(-20, 20)), "after": {}}
+	if not prev_sel.is_empty():
+		var m: Dictionary = FlowGraph.membership(_ng.nodes, prev_sel)
+		if not m.is_empty() or FlowGraph.is_block_node(prev_sel):
+			var host: Dictionary = m["blk"] if not m.is_empty() else prev_sel
+			plan["after"] = {"blk": host, "port": str(m.get("port", FlowGraph.PORT_BODY)), "index": int(m.get("index", -1)) + 1}
+			plan["pos"] = (host["pos"] as Vector2) + Vector2(FlowGraph.BLK_PAD_OUT + FlowGraph.BLK_PAD_IN, 0.0)
+			return plan
+		var pt := str(prev_sel.get("type", ""))
+		if pt == "trig" or pt == "func" or pt == "flow":
+			plan["after"] = prev_sel
+			plan["pos"] = (prev_sel["pos"] as Vector2) + Vector2(FlowGraph.node_w(prev_sel, _ng.nodes) + (FlowGraph.STEP_X - FlowGraph.NODE_W), 0.0)
+			return plan
+	var tail := _ng_chain_tail()
+	if not tail.is_empty():
+		plan["after"] = tail
+		plan["pos"] = (tail["pos"] as Vector2) + Vector2(FlowGraph.node_w(tail, _ng.nodes) + (FlowGraph.STEP_X - FlowGraph.NODE_W), 0.0)
+	return plan
+
+## 按 _ng_link_plan 的方案把新节点 nid 接入（返回状态栏说明）
+func _ng_link_apply(nid: String, plan: Dictionary) -> String:
+	var nn: Dictionary = _ng.get_node_by_id(nid)
+	if nn.is_empty():
+		return "（未接线）"
+	var after: Variant = plan.get("after", {})
+	if after is Dictionary and (after as Dictionary).has("blk"):
+		## 进块体（块内成员之后／块体首位）——自动排进嵌套框
+		var ab: Dictionary = after
+		var blk: Dictionary = ab["blk"]
+		if FlowGraph.block_insert(_ng.nodes, blk, nn, str(ab["port"]), int(ab["index"])) >= 0:
+			FlowGraph.block_layout(_ng.nodes, blk)
+			return "（已放进代码块「%s」的「%s」）" % [FlowScript.block_zh(FlowGraph.block_kind_of(blk)), str(FlowGraph.PORT_ZH.get(str(ab["port"]), ""))]
+		return "（未接线：把「接续」槽连到上游右侧出口，或把节点拖进代码块的顶部开口）"
+	if after is Dictionary and not (after as Dictionary).is_empty():
+		var up: Dictionary = after
+		var succ := FlowGraph.successors(_ng.nodes, str(up["id"]), "")
+		if not succ.is_empty():
+			(succ[0] as Dictionary)["params"][0]["from"] = nid ## 已有下游=插在中间
+		if not _ng.try_connect(str(up["id"]), nid, 0):
+			if not succ.is_empty():
+				(succ[0] as Dictionary)["params"][0]["from"] = str(up["id"]) ## 形状不搭配=还原
+			return "（未接线：把「接续」槽连到上游右侧出口）"
+		return "（已接在链尾）" if succ.is_empty() else "（已接在所选节点之后）"
+	return "（未接线：把「接续」槽连到上游右侧出口）"
 
 func _ng_node_base_pos() -> Vector2:
 	var base: Vector2 = _ng.size / 2.0 - Vector2(130, 40)
@@ -3649,9 +3706,10 @@ func _build_logic_page() -> Control:
 		"trig": "触发器节点：选一个预设——弹出节点菜单窗口（按作用范围分组，右栏介绍这个触发器是干什么的）。\n一张图只有一个触发器节点：已有则改它的预设",
 		"prop": "命题嵌套：左式 比较 右式 → 输出一条命题（三角端口）。\n例：chaptertime >= 60——拉线接到触发器的「条件」槽或操作的命题形参",
 		"tsel": "目标选择器：输出一个角色选择器文本（日字=列表端口）。\n例：closest()/enemies()/boss()/player()/iterate(命题)——拉线接到「目标」「角色选择器」形参槽",
-		"flow": "流程块：接续直通（分支/循环 if/for 的顶部开口=随后批）",
+		"blk": "代码块（如果/循环）——顶部开口的容器：块内放操作节点（拖到块的顶部开口或区域=放进块体）。\n「如果」=条件成立执行「则」块体、否则执行「否则」块体；「循环」=「遍历」填数字重复 N 次（循环变量 i）或填角色选择器逐个执行。\n新块接在所选节点之后（选中块=进它的块体）；循环块=「+操作」菜单的「代码块」组选 for，或选中块后在右坞换成循环",
 	}
-	for tn in [["+操作", "func"], ["+触发器", "trig"], ["+命题", "prop"], ["+选择器", "tsel"], ["+流程", "flow"]]:
+	## 【流程 F3】「+流程」（旧直通块）→「+代码块」（如果/循环——顶部开口）
+	for tn in [["+操作", "func"], ["+触发器", "trig"], ["+命题", "prop"], ["+选择器", "tsel"], ["+代码块", "blk"]]:
 		var b2 := Button.new()
 		b2.text = str(tn[0])
 		b2.focus_mode = Control.FOCUS_NONE
@@ -3669,10 +3727,18 @@ func _build_logic_page() -> Control:
 	_ng = ng_cls.new()
 	_ng.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_ng.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	## 【流程 F3】画布包滚动容器：节点图内容随节点范围撑大（node_graph._update_content_size），
+	## 链/代码块超出可视区时出滚动条——默认窗 1152×648 下画布仅 659×439，第三个链节点起
+	## 原本被右缘裁掉且无法到达
+	var ng_scroll := ScrollContainer.new()
+	ng_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	ng_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	ng_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	ng_scroll.add_child(_ng)
 	_ng.selection_changed.connect(_ng_sel_changed)
 	_ng.graph_changed.connect(_ng_on_graph_changed)
 	_ng.preset_pick_requested.connect(func(nid: String): _ng_pick_for_node(nid, "trig"))
-	v.add_child(_ng)
+	v.add_child(ng_scroll)
 	_refresh_ng_scripts()
 	var existing := FlowScriptStore.list_names()
 	if not existing.is_empty():
@@ -3959,7 +4025,8 @@ func _ng_flow_save() -> void:
 		"（含 %d 条提醒）" % wc if wc > 0 else "", FlowScriptStore.path_of(_ng_script_name)])
 
 ## 【流程 F2】添加节点入口：「+操作」「+触发器」=节点菜单窗口（按作用范围分组+介绍）；
-## 命题/选择器/流程=单种节点直接加（介绍见按钮悬停提示）
+## 命题/选择器=单种节点直接加（介绍见按钮悬停提示）；【流程 F3】「+代码块」=加一个
+## 如果块（循环块=节点菜单窗口「+操作→代码块」选 for，或选中块后在右坞换成循环）
 func _ng_add(type: String) -> void:
 	if _ng == null:
 		return
@@ -3969,26 +4036,31 @@ func _ng_add(type: String) -> void:
 	if type == "trig":
 		_ng_open_picker("trig", _ng_scope, _ng_pick_trig_add)
 		return
+	if type == "blk":
+		_ng_add_func_op("if")
+		return
 	var pos := _ng_node_base_pos() + Vector2(randf_range(-40, 40), randf_range(-30, 30))
 	_ng.add_node(type, pos)
 
-## 菜单窗口选定了操作：新节点自动接在接续链尾（无触发器=落在画布中央，待手动接线）
+## 菜单窗口选定了操作/代码块：新节点自动接入接续链（接入位置见 _ng_link_plan——
+## 选中节点之后／进选中块／链尾；无触发器=落在画布中央，待手动接线）
 func _ng_add_func_op(op: String) -> void:
 	if _ng == null or op == "":
 		return
-	var tail := _ng_chain_tail()
-	var pos := _ng_node_base_pos() + Vector2(randf_range(-30, 30), randf_range(-20, 20))
-	var linked := false
-	if not tail.is_empty():
-		pos = (tail["pos"] as Vector2) + Vector2(FlowGraph.STEP_X, 0)
-		linked = true
-	var nid: String = _ng.add_node("func", pos)
+	var prev_sel: Dictionary = _ng.get_node_by_id(_ng.sel_id) ## 加节点前先取（add_node 会改选中）
+	var plan := _ng_link_plan(prev_sel)
+	if op in FlowSignature.BLOCK_OPS:
+		## 【流程 F3】代码块（如果/循环——顶部开口的容器）
+		var bid: String = _ng.add_node("blk", plan["pos"] as Vector2, op)
+		var how := _ng_link_apply(bid, plan)
+		var bdoc := FlowSignature.doc_of(op)
+		_set_status("已添加代码块「%s」%s——%s；把操作节点拖到它的顶部开口=放进块体" % [op, how, str(bdoc.get("zh", ""))])
+		return
+	var nid: String = _ng.add_node("func", plan["pos"] as Vector2)
 	_ng.set_node_op(nid, op)
-	if linked:
-		_ng.try_connect(str(tail["id"]), nid, 0)
+	var how2 := _ng_link_apply(nid, plan)
 	var doc := FlowSignature.doc_of(op)
-	_set_status("已添加操作节点「%s」%s——%s" % [op, "（已接在链尾）" if linked else "（未接线：把「接续」槽连到上游右侧出口）",
-		str(doc.get("zh", ""))])
+	_set_status("已添加操作节点「%s」%s——%s" % [op, how2, str(doc.get("zh", ""))])
 
 ## 菜单窗口选定了触发器预设：已有触发器节点=改它的预设（一张图只能有一个），没有=新建
 func _ng_pick_trig_add(preset: String) -> void:
@@ -4003,6 +4075,13 @@ func _ng_pick_trig_add(preset: String) -> void:
 func _ng_del_sel() -> void:
 	if _ng != null:
 		_ng.delete_selected()
+
+## 【流程 F3】右坞检查器：代码块换类型（如果⇄循环——写口在 node_graph.set_node_block_kind）
+func _ng_set_block_kind(nid: String, kind: String) -> void:
+	if _ng == null:
+		return
+	_ng.set_node_block_kind(nid, kind)
+	_set_status("代码块已换成「%s」（块前接续与块体链接保留）" % ("循环（for）" if kind == "for" else "如果（if）"))
 
 func _ng_demo() -> void:
 	if _ng == null:
@@ -4153,7 +4232,7 @@ func _ng_sel_changed(n: Dictionary) -> void:
 	var nid: String = str(n["id"])
 	var nty: String = str(n.get("type", ""))
 	_ng_insp_title.text = str(n["title"])
-	_ng_insp_title.editable = (nty != "trig" and nty != "func")
+	_ng_insp_title.editable = (nty != "trig" and nty != "func" and nty != "blk")
 	## 【流程 F2】换预设/换操作=按钮弹节点菜单窗口（带介绍）——不再铺全量下拉
 	if nty == "trig":
 		_ng_insp_box.add_child(_shell_cls_v2.make_label("预设触发器", true, 10))
@@ -4188,6 +4267,35 @@ func _ng_sel_changed(n: Dictionary) -> void:
 		var ol: Label = _shell_cls_v2.make_label(odesc, true, 10)
 		ol.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_ng_insp_box.add_child(ol)
+	elif nty == "blk":
+		## 【流程 F3】代码块检查器：换类型（如果⇄循环）+ 用法 + 块体成员
+		var kind := FlowGraph.block_kind_of(n)
+		_ng_insp_box.add_child(_shell_cls_v2.make_label("代码块（顶部开口）", true, 10))
+		var kb := Button.new()
+		kb.text = "换成循环（for）" if kind == "if" else "换成如果（if）"
+		kb.clip_text = true
+		kb.focus_mode = Control.FOCUS_NONE
+		kb.tooltip_text = "块前接续与块体链接保留；如果→循环时原「否则」链松开（成员留在画布上）"
+		kb.pressed.connect(_ng_set_block_kind.bind(nid, "for" if kind == "if" else "if"))
+		_ng_insp_box.add_child(kb)
+		var bdesc := "条件成立=执行「则」块体，否则执行「否则」块体。" if kind == "if" \
+			else "「遍历」填数字=重复 N 次（循环变量 i 可用在块内条件与形参文本里）；填角色选择器（closest()/enemies()/boss()/player()）=对每个选中角色执行一次（块内角色操作以该角色为主体）。"
+		bdesc += "\n条件可用：实体语境 hp/hpper/allhp/x/y/ap/pp；章节/关卡语境 chaptertime/graze/miss/life/extend/bonus；留空=成立。"
+		var bkl: Label = _shell_cls_v2.make_label(bdesc, true, 10)
+		bkl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_ng_insp_box.add_child(bkl)
+		for port0 in FlowGraph.block_regions(n):
+			var port := str(port0)
+			var names := PackedStringArray()
+			for m0 in FlowGraph.block_members(_ng.nodes, nid, port):
+				var m: Dictionary = m0
+				names.append("代码块「%s」" % FlowScript.block_zh(FlowGraph.block_kind_of(m)) if FlowGraph.is_block_node(m) else str(m.get("func_op", "")))
+			var ml: Label = _shell_cls_v2.make_label("块体「%s」：%s" % [FlowGraph.region_title(n, port), " → ".join(names) if not names.is_empty() else "（空）"], true, 10)
+			ml.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_ng_insp_box.add_child(ml)
+		var bhl: Label = _shell_cls_v2.make_label("把操作节点拖到块的顶部开口或区域＝放进块体；在块内拖动＝换序/换区域；拖出块外＝移出", false, 10)
+		bhl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_ng_insp_box.add_child(bhl)
 	for pi in n["params"].size():
 		var p: Dictionary = n["params"][pi]
 		if nty == "trig" and str(p["name"]) == FlowGraph.SLOT_PRESET:
@@ -4197,7 +4305,8 @@ func _ng_sel_changed(n: Dictionary) -> void:
 		lbl.tooltip_text = str(p.get("hint", ""))
 		_ng_insp_box.add_child(lbl)
 		if str(p["kind"]) == "conn":
-			var cl: Label = _shell_cls_v2.make_label("← " + (from_s if from_s != "" else "（未连接——从上游右侧出口拉线）"), true, 10)
+			var from_txt: String = str(_ng.src_text(n, pi)) if from_s != "" else ""
+			var cl: Label = _shell_cls_v2.make_label("← " + (from_txt if from_txt != "" else "（未连接——从上游右侧出口拉线）"), true, 10)
 			cl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			_ng_insp_box.add_child(cl)
 			if from_s != "":
@@ -4207,7 +4316,7 @@ func _ng_sel_changed(n: Dictionary) -> void:
 				unl.pressed.connect(_ng_param_unlink.bind(nid, pi))
 				_ng_insp_box.add_child(unl)
 		elif from_s != "":
-			_ng_insp_box.add_child(_shell_cls_v2.make_label("外供 ← " + from_s, false, 10))
+			_ng_insp_box.add_child(_shell_cls_v2.make_label("外供 ← " + _ng.src_text(n, pi), false, 10))
 			var unl2 := Button.new()
 			unl2.text = "断开外供"
 			unl2.focus_mode = Control.FOCUS_NONE

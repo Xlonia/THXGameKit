@@ -16,13 +16,21 @@ extends RefCounted
 ## 本类只管数据与规则，不含执行（执行=ChapterFlow/宿主执行器）：
 ##   触发器节点：trigger_preset=预设触发器名（PresetTriggers 表）+ trigger_params
 ##             =该预设的形参值；操作节点：{op, args}（形参表=FlowSignature）。
+## 【流程 F3 20261217·代码块】作者批复（20261126）"有分支或代码块（if/for）→顶部开口"
+## ——操作节点序列里可嵌代码块：
+##   {op:"if",  args:[条件], body:[操作节点…], else:[操作节点…]}  条件成立执行 body，否则执行 else
+##   {op:"for", args:[遍历], body:[操作节点…]}                    对遍历的每一项执行一次 body
+## 块可任意嵌套；块的等级=块内最高操作的等级（块自身=结构）；检查/序列化/文本预览均递归。
+## 实现注：递归用显式函数（GDScript lambda 按值捕获——不能靠 lambda 改外层局部变量）。
 ## =============================================================
 var script_name := "untitled_script"
 var trigger_preset := ""             ## 留空=false：不检测、永不触发
 var trigger_params: Dictionary = {}  ## 形参名 → 值
-var ops: Array = []                  ## [{op: String, args: Array}]——按执行序；args 按 FlowSignature 形参表顺序
+var ops: Array = []                  ## [{op, args}]——按执行序；args 按 FlowSignature 形参表顺序；代码块见头注
 
 const MOUNTS := ["chara", "spell", "chapter", "field", "level"]
+const BODY_THEN := "body"   ## if 的「则」/ for 的循环体
+const BODY_ELSE := "else"   ## if 的「否则」
 
 static func make(p_name: String, preset: String, t_params: Dictionary, op_list: Array) -> FlowScript:
 	var s := FlowScript.new()
@@ -31,6 +39,47 @@ static func make(p_name: String, preset: String, t_params: Dictionary, op_list: 
 	s.trigger_params = t_params.duplicate()
 	s.ops = op_list.duplicate(true)
 	return s
+
+## —— 代码块（操作节点序列里的嵌套结构）——
+static func is_block(st: Dictionary) -> bool:
+	return str(st.get("op", "")).strip_edges().to_lower() in FlowSignature.BLOCK_OPS
+
+static func block_kind(st: Dictionary) -> String:
+	return str(st.get("op", "")).strip_edges().to_lower() if is_block(st) else ""
+
+## 块的中文名（检查消息用）
+static func block_zh(kind: String) -> String:
+	return "循环" if kind == "for" else "如果"
+
+## 代码块节点（深拷贝块体）
+static func make_block(kind: String, args: Array, body: Array, else_body: Array = []) -> Dictionary:
+	return {"op": kind.strip_edges().to_lower(), "args": args.duplicate(),
+		"body": body.duplicate(true), "else": else_body.duplicate(true)}
+
+## 块体（port=BODY_THEN/BODY_ELSE；非块/for 的 else=空数组）
+static func block_body(st: Dictionary, port: String) -> Array:
+	if not is_block(st):
+		return []
+	if port == BODY_ELSE and block_kind(st) != "if":
+		return []
+	var b: Variant = st.get(port, [])
+	return b if b is Array else []
+
+## 操作节点总数（含嵌套；代码块自身也计 1）
+func op_count() -> int:
+	return _count_of(ops)
+
+static func _count_of(list: Array) -> int:
+	var n := 0
+	for st0 in list:
+		if not (st0 is Dictionary):
+			continue
+		var st: Dictionary = st0
+		if is_block(st):
+			n += 1 + _count_of(block_body(st, BODY_THEN)) + _count_of(block_body(st, BODY_ELSE))
+		else:
+			n += 1
+	return n
 
 ## 触发器节点是否留空（=false·永不触发）
 func is_blank() -> bool:
@@ -48,11 +97,20 @@ func trigger_fire() -> String:
 		return ""
 	return PresetTriggers.fire_of(trigger_preset)
 
-## 操作节点最高等级（无操作/未登记操作=角色级）
+## 操作节点最高等级（含代码块内的操作；无操作/未登记操作=角色级）
 func op_level_max() -> int:
+	return _max_level_of(ops)
+
+static func _max_level_of(list: Array) -> int:
 	var mx := PresetTriggers.LV_CHARA
-	for st in ops:
-		mx = maxi(mx, OpLevels.level_of(str((st as Dictionary).get("op", ""))))
+	for st0 in list:
+		if not (st0 is Dictionary):
+			continue
+		var st: Dictionary = st0
+		if is_block(st):
+			mx = maxi(mx, maxi(_max_level_of(block_body(st, BODY_THEN)), _max_level_of(block_body(st, BODY_ELSE))))
+		else:
+			mx = maxi(mx, OpLevels.level_of(str(st.get("op", ""))))
 	return mx
 
 ## 脚本等级=触发器节点与操作节点的最高等级（不含章节例外）
@@ -82,26 +140,36 @@ func mount_allowed(mount: String) -> bool:
 		return false
 	return rule_allows(trigger_level(), op_level_max(), ml)
 
-## 越界明细（空=可挂载；编辑器红字用）——每条点名是哪个节点、什么等级、挂在什么上
+## 越界明细（空=可挂载；编辑器红字用）——每条点名是哪个节点（含代码块内）、什么等级、挂在什么上
 func level_violations(mount: String) -> PackedStringArray:
-	var out: PackedStringArray = []
+	var out: Array = []
 	var ml := mount_level(mount)
 	if ml < 0:
 		out.append("未知挂载实体：%s（可选 %s）" % [mount, "/".join(MOUNTS)])
-		return out
+		return PackedStringArray(out)
 	var mzh := mount_zh(mount)
 	if trigger_level() > ml:
 		out.append("触发器节点「%s」（%s级）高于挂载实体「%s」——脚本的触发者不能僭越实体" % [
 			trigger_preset, PresetTriggers.LEVEL_NAMES[trigger_level()], mzh])
-	for i in ops.size():
-		var opn := str((ops[i] as Dictionary).get("op", ""))
+	_violations_of(ops, ml, mzh, "", out)
+	return PackedStringArray(out)
+
+static func _violations_of(list: Array, ml: int, mzh: String, prefix: String, out: Array) -> void:
+	for i in list.size():
+		var st: Dictionary = list[i]
+		if is_block(st):
+			## 代码块自身=结构——等级看块内操作
+			var word := block_zh(block_kind(st))
+			_violations_of(block_body(st, BODY_THEN), ml, mzh, "%s代码块 %d「%s」内 " % [prefix, i + 1, word], out)
+			_violations_of(block_body(st, BODY_ELSE), ml, mzh, "%s代码块 %d「%s」否则 " % [prefix, i + 1, word], out)
+			continue
+		var opn := str(st.get("op", ""))
 		var ol := OpLevels.level_of(opn)
 		if ol < 0 or ol <= ml:
 			continue
 		if ml == PresetTriggers.LV_CHAPTER and ol == PresetTriggers.LV_LEVEL:
 			continue ## 章节例外：可以执行关卡操作（策划案原文）
-		out.append("操作节点 %d「%s」（%s级）高于挂载实体「%s」" % [i + 1, opn, PresetTriggers.LEVEL_NAMES[ol], mzh])
-	return out
+		out.append("%s操作节点 %d「%s」（%s级）高于挂载实体「%s」" % [prefix, i + 1, opn, PresetTriggers.LEVEL_NAMES[ol], mzh])
 
 ## 可挂载的实体种类
 func allowed_mounts() -> Array:
@@ -111,9 +179,9 @@ func allowed_mounts() -> Array:
 			out.append(m)
 	return out
 
-## 错误（预设未登记/必填形参未填/操作节点无名）——红字点名；不阻断存盘，挂载处提示
+## 错误（预设未登记/必填形参未填/操作节点无名/代码块条件未填）——红字点名；不阻断存盘，挂载处提示
 func errors() -> PackedStringArray:
-	var out: PackedStringArray = []
+	var out: Array = []
 	if not is_blank():
 		if not PresetTriggers.has(trigger_preset):
 			out.append("触发器节点的预设未登记：%s（预设表见 PresetTriggers）" % trigger_preset)
@@ -124,34 +192,58 @@ func errors() -> PackedStringArray:
 				var pn := str((spec as Dictionary).get("name", ""))
 				if str(trigger_params.get(pn, "")).strip_edges() == "":
 					out.append("触发器节点「%s」的参数「%s」未填" % [trigger_preset, pn])
-	for i in ops.size():
-		var opn := str((ops[i] as Dictionary).get("op", ""))
-		if opn.strip_edges() == "":
-			out.append("操作节点 %d 没有操作名" % (i + 1))
-			continue
-		if not FlowSignature.has_signature(opn):
-			continue ## 未登记形参的操作（关卡操作/插件新增）=单「参数」框，不校验
-		var args: Array = (ops[i] as Dictionary).get("args", [])
-		for si in FlowSignature.params_of(opn).size():
-			var sp: Dictionary = FlowSignature.params_of(opn)[si]
-			if bool(sp.get("opt", false)):
-				continue
-			if str(args[si] if si < args.size() else "").strip_edges() == "":
-				out.append("操作节点 %d「%s」的参数「%s」未填" % [i + 1, opn, str(sp.get("name", ""))])
-	return out
+	_errors_of(ops, "", out)
+	return PackedStringArray(out)
 
-## 提醒（留空不触发/没有操作节点/操作未登记等级）——琥珀字；不阻断存盘
+static func _errors_of(list: Array, prefix: String, out: Array) -> void:
+	for i in list.size():
+		var st: Dictionary = list[i]
+		var word := "代码块" if is_block(st) else "操作节点"
+		var opn := str(st.get("op", ""))
+		if opn.strip_edges() == "":
+			out.append("%s%s %d 没有操作名" % [prefix, word, i + 1])
+			continue
+		if FlowSignature.has_signature(opn):
+			var args: Array = st.get("args", [])
+			for si in FlowSignature.params_of(opn).size():
+				var sp: Dictionary = FlowSignature.params_of(opn)[si]
+				if bool(sp.get("opt", false)):
+					continue
+				if str(args[si] if si < args.size() else "").strip_edges() == "":
+					out.append("%s%s %d「%s」的参数「%s」未填" % [prefix, word, i + 1, block_zh(block_kind(st)) if is_block(st) else opn, str(sp.get("name", ""))])
+		if is_block(st):
+			_errors_of(block_body(st, BODY_THEN), "%s代码块 %d「%s」内 " % [prefix, i + 1, block_zh(block_kind(st))], out)
+			_errors_of(block_body(st, BODY_ELSE), "%s代码块 %d「%s」否则 " % [prefix, i + 1, block_zh(block_kind(st))], out)
+
+## 提醒（留空不触发/没有操作节点/操作未登记等级/代码块内为空/代码块头部位留空）——琥珀字；不阻断存盘
 func warnings() -> PackedStringArray:
-	var out: PackedStringArray = []
+	var out: Array = []
 	if is_blank():
 		out.append("触发器节点留空——留空=false：脚本不会触发（挂载后也不执行）")
 	if ops.is_empty():
 		out.append("没有操作节点——触发后不执行任何操作")
-	for i in ops.size():
-		var opn := str((ops[i] as Dictionary).get("op", ""))
+	_warnings_of(ops, "", out)
+	return PackedStringArray(out)
+
+static func _warnings_of(list: Array, prefix: String, out: Array) -> void:
+	for i in list.size():
+		var st: Dictionary = list[i]
+		if is_block(st):
+			var word := block_zh(block_kind(st))
+			var bargs: Array = st.get("args", [])
+			if block_body(st, BODY_THEN).is_empty():
+				out.append("%s代码块 %d「%s」内没有操作节点——把操作节点拖进它的顶部开口" % [prefix, i + 1, word])
+			## 头部位留空不算错（执行口径：条件留空=恒成立；遍历留空=enemies()）——琥珀提醒
+			if str(bargs[0] if not bargs.is_empty() else "").strip_edges() == "":
+				out.append("%s代码块 %d「%s」的「%s」留空=%s" % [prefix, i + 1, word,
+						"条件" if block_kind(st) == "if" else "遍历",
+						"恒成立（「否则」内的操作节点不会执行）" if block_kind(st) == "if" else "按 enemies() 对每个敌方角色执行一次"])
+			_warnings_of(block_body(st, BODY_THEN), "%s代码块 %d「%s」内 " % [prefix, i + 1, word], out)
+			_warnings_of(block_body(st, BODY_ELSE), "%s代码块 %d「%s」否则 " % [prefix, i + 1, word], out)
+			continue
+		var opn := str(st.get("op", ""))
 		if opn.strip_edges() != "" and not OpLevels.is_registered(opn):
-			out.append("操作节点 %d「%s」未登记等级——按角色级放行（请在 OpLevels 登记）" % [i + 1, opn])
-	return out
+			out.append("%s操作节点 %d「%s」未登记等级——按角色级放行（请在 OpLevels 登记）" % [prefix, i + 1, opn])
 
 ## 全部检查消息（错误在前、提醒在后）
 func validate() -> PackedStringArray:
@@ -159,30 +251,65 @@ func validate() -> PackedStringArray:
 	out.append_array(warnings())
 	return out
 
-## 第 i 个操作节点 → 既有步骤形态 {op,arg,params}（FlowSignature.join_args：第 0 形参=arg）
+## 第 i 个操作节点 → 既有步骤形态 {op,arg,params}（FlowSignature.join_args：第 0 形参=arg）；代码块=空
 func op_step(i: int) -> Dictionary:
 	if i < 0 or i >= ops.size():
 		return {}
 	var st: Dictionary = ops[i]
+	if is_block(st):
+		return {}
 	return FlowSignature.join_args(str(st.get("op", "")), st.get("args", []) as Array)
 
-## 第 i 个操作节点 → 现有执行器消费的文本 op(形参…)（letenemy/letchara=op(选择器){操作}）
+## 第 i 个操作节点 → 现有执行器消费的文本 op(形参…)（letenemy/letchara=op(选择器){操作}）；
+## 代码块=可读伪文本 if(条件){…}else{…} / for(遍历){…}（仅供预览——执行走结构化形态）
 func op_text(i: int) -> String:
 	if i < 0 or i >= ops.size():
 		return ""
-	var st: Dictionary = ops[i]
+	return ops_text_at(ops, i)
+
+## 操作节点序列 → 可读伪文本（块体递归；用于编译预览/探针——不是执行形态）
+static func ops_text_at(list: Array, i: int) -> String:
+	var st: Dictionary = list[i]
+	if is_block(st):
+		return block_text(st)
 	return FlowSignature.text_of(str(st.get("op", "")), st.get("args", []) as Array)
 
-## 字典形态（thx_script_v1——内存工作集/探针/宿主装载）
+## 代码块 → 可读伪文本
+static func block_text(st: Dictionary) -> String:
+	var kind := block_kind(st)
+	var args: Array = st.get("args", [])
+	var head := "%s(%s)" % [kind, ",".join(PackedStringArray(args))]
+	var then_s := ops_text(block_body(st, BODY_THEN))
+	if kind == "if" and not block_body(st, BODY_ELSE).is_empty():
+		return "%s{%s}else{%s}" % [head, then_s, ops_text(block_body(st, BODY_ELSE))]
+	return "%s{%s}" % [head, then_s]
+
+static func ops_text(list: Array) -> String:
+	var parts := PackedStringArray()
+	for i in list.size():
+		parts.append(ops_text_at(list, i))
+	return ";".join(parts)
+
+## 字典形态（thx_script_v1——内存工作集/探针/宿主装载；代码块带 body/else）
 func to_dict() -> Dictionary:
-	var ops_out: Array = []
-	for st in ops:
-		var sd: Dictionary = st
-		var args: Array = sd.get("args", [])
-		ops_out.append({"op": str(sd.get("op", "")), "args": args.duplicate(true)})
 	return {"format": "thx_script_v1", "name": script_name,
 		"trigger": {"preset": trigger_preset, "params": trigger_params.duplicate(true)},
-		"ops": ops_out}
+		"ops": _ops_to_dict(ops)}
+
+static func _ops_to_dict(list: Array) -> Array:
+	var out: Array = []
+	for st0 in list:
+		if not (st0 is Dictionary):
+			continue
+		var sd: Dictionary = st0
+		var args: Array = sd.get("args", [])
+		if is_block(sd):
+			out.append({"op": str(sd.get("op", "")), "args": args.duplicate(true),
+				"body": _ops_to_dict(block_body(sd, BODY_THEN)),
+				"else": _ops_to_dict(block_body(sd, BODY_ELSE))})
+			continue
+		out.append({"op": str(sd.get("op", "")), "args": args.duplicate(true)})
+	return out
 
 static func from_dict(d: Dictionary) -> FlowScript:
 	var s := FlowScript.new()
@@ -193,9 +320,22 @@ static func from_dict(d: Dictionary) -> FlowScript:
 		var tp: Variant = (tg as Dictionary).get("params", {})
 		if tp is Dictionary:
 			s.trigger_params = (tp as Dictionary).duplicate(true)
-	for st in d.get("ops", []):
-		if st is Dictionary:
-			var args: Variant = (st as Dictionary).get("args", [])
-			s.ops.append({"op": str((st as Dictionary).get("op", "")),
-				"args": (args as Array).duplicate(true) if args is Array else []})
+	s.ops = _ops_from_dict(d.get("ops", []))
 	return s
+
+static func _ops_from_dict(arr: Variant) -> Array:
+	var out: Array = []
+	if not (arr is Array):
+		return out
+	for st in arr:
+		if not (st is Dictionary):
+			continue
+		var sd: Dictionary = st
+		var args: Variant = sd.get("args", [])
+		var node := {"op": str(sd.get("op", "")),
+			"args": (args as Array).duplicate(true) if args is Array else []}
+		if is_block(node):
+			node["body"] = _ops_from_dict(sd.get("body", []))
+			node["else"] = _ops_from_dict(sd.get("else", []))
+		out.append(node)
+	return out

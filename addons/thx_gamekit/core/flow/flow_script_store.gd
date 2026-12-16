@@ -16,9 +16,15 @@ const EXT := ".script.json"
 const FORMAT := "thx_flow_v2"
 const LEVEL_SCRIPTS_KEY := "level_scripts"
 const CFG_REL := "gameAssetBase/thx_kernel_cfg.json"
+## 【m205 探针隔离】脚本目录重定向：探针置 "Tests/_tmp/<名>"（ContentFS 相对路径）——
+## 探针写的临时脚本不进作者真实的 gameAssetBase/scripts；空=官方目录（作者正常使用）
+static var dir_override := ""
+
+static func dir() -> String:
+	return dir_override if dir_override != "" else DIR
 
 static func path_of(p_name: String) -> String:
-	return DIR + "/" + p_name.strip_edges() + EXT
+	return dir() + "/" + p_name.strip_edges() + EXT
 
 ## 脚本名合法性（=文件名：字母/数字/下划线/连字符/汉字；不含路径符与列表/流程标点）
 static func name_error(p_name: String) -> String:
@@ -37,7 +43,7 @@ static func name_error(p_name: String) -> String:
 
 static func list_names() -> PackedStringArray:
 	var out := PackedStringArray()
-	for f in ContentFS.list_dir(DIR):
+	for f in ContentFS.list_dir(dir()):
 		var fs := str(f)
 		if fs.to_lower().ends_with(EXT):
 			out.append(fs.substr(0, fs.length() - EXT.length()))
@@ -57,9 +63,12 @@ static func nodes_to_plain(nodes: Array) -> Array:
 			"pos": [(n["pos"] as Vector2).x, (n["pos"] as Vector2).y], "params": []}
 		if str(n.get("func_op", "")) != "":
 			c["func_op"] = str(n["func_op"])
+		if FlowGraph.is_block_node(n): ## 【流程 F3】代码块：块类型
+			c["blk_kind"] = FlowGraph.block_kind_of(n)
 		for p in n.get("params", []):
 			c["params"].append({"name": str((p as Dictionary).get("name", "")), "kind": str((p as Dictionary).get("kind", "value")),
 				"value": str((p as Dictionary).get("value", "")), "from": str((p as Dictionary).get("from", "")),
+				"from_port": str((p as Dictionary).get("from_port", "")),
 				"dtype": str((p as Dictionary).get("dtype", "flow")), "gen_used": bool((p as Dictionary).get("gen_used", false)),
 				"hint": str((p as Dictionary).get("hint", "")), "dflt": str((p as Dictionary).get("dflt", ""))})
 		out.append(c)
@@ -81,12 +90,16 @@ static func nodes_from_plain(arr: Variant) -> Array:
 			"params": []}
 		if ndd.has("func_op"):
 			n["func_op"] = str(ndd["func_op"])
+		if str(n["type"]) == "blk": ## 【流程 F3】代码块（旧文件无此类型——缺省 if）
+			n["blk_kind"] = "for" if str(ndd.get("blk_kind", "if")) == "for" else "if"
+			n["top_open"] = true
 		for p in ndd.get("params", []):
 			if not (p is Dictionary):
 				continue
 			var pd: Dictionary = p
 			n["params"].append({"name": str(pd.get("name", "")), "kind": str(pd.get("kind", "value")),
 				"value": str(pd.get("value", "")), "from": str(pd.get("from", "")),
+				"from_port": str(pd.get("from_port", "")),
 				"dtype": str(pd.get("dtype", "flow")), "gen_used": bool(pd.get("gen_used", false)),
 				"hint": str(pd.get("hint", "")), "dflt": str(pd.get("dflt", ""))})
 		out.append(n)

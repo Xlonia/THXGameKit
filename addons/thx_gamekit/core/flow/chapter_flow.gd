@@ -54,6 +54,10 @@ var level_scripts: Array = []          ## 关卡挂载的脚本名
 var level_scripts_auto := true         ## start_rows 时从 THXKit.scenario_cfg.level_scripts 取（探针可关自填）
 var _sc_chapter: Dictionary = {}       ## 章节id → PackedStringArray（本章节挂载）
 var _sc_warned: Dictionary = {}        ## 已提示过的脚本问题（缺文件/越界——只提示一次）
+## 【流程 F3】结构化执行接口：宿主提供 script_runner(sc, fire, where, mem)——操作节点
+## 序列含代码块（if/for）时须由宿主递归执行。未提供=沿用文本接口 op_requested（叶子
+## 操作逐个发 op(…) 文本；代码块无法用文本表达——提示一次、不执行）。
+var script_runner: Callable = Callable()
 
 ## —— 音乐（内核自有：AudioStreamPlayer 为引擎级，不涉宿主渲染）——
 var _music_a: AudioStreamPlayer = null
@@ -327,7 +331,8 @@ func trig_parsed(cell: String) -> Array:
 ## 条件语境变量全集（阈值引用检测用）
 func _cond_vars() -> PackedStringArray:
 	return PackedStringArray(["time_frames", "chaptertime", "chapterloop", "graze", "hit",
-		"miss", "spell", "danmaku", "shoot", "privatehit", "midboss", "dochuhit", "clear"])
+		"miss", "spell", "danmaku", "shoot", "privatehit", "midboss", "dochuhit", "clear",
+		"life", "extend", "bonus"]) ## 【流程 F3】life=当前残机（LevelState）；extend/bonus=行为检测累计
 
 ## 条件输入快照（threshold 真 setter 语义共用——scheme"检测每个脚本涉及的
 ## 数据变化"；goto/skip/select 共用同一语境）
@@ -351,6 +356,9 @@ func _cond_vals(mem: Dictionary) -> Dictionary:
 		"midboss": float(BehaviorScore.read("midboss")),
 		"dochuhit": 1.0 if BehaviorScore.level_flag("dochuhit") else 0.0, ## 关卡级认定标签（幂等——作者 20261123）
 		"clear": float(BehaviorScore.read("clear")),
+		"life": float(LevelState.lives),
+		"extend": float(BehaviorScore.read("extend")),
+		"bonus": float(BehaviorScore.read("bonus")),
 	}
 
 ## 条件求值（goto/skip/select 与 threshold 共用语境；>> → > 转义同 threshold；
@@ -482,28 +490,38 @@ func _sc_mount_ok(sc: FlowScript, mount: String, key: String) -> bool:
 		print("[脚本] 越界未执行（脚本的触发者不能僭越实体）：%s" % (v[0] if not v.is_empty() else sc.script_name))
 	return false
 
-func _sc_emit_ops(sc: FlowScript, fire: String) -> void:
+func _sc_emit_ops(sc: FlowScript, fire: String, mem: Dictionary = {}) -> void:
+	var where := "script:%s:%s" % [sc.script_name, fire]
+	if script_runner.is_valid():
+		script_runner.call(sc, fire, where, mem)
+		return
 	for i in sc.ops.size():
-		op_requested.emit(sc.op_text(i), "", "script:%s:%s" % [sc.script_name, fire])
+		if FlowScript.is_block(sc.ops[i]):
+			## 文本接口回退：代码块不执行——响亮提示一次（不静默）
+			if not _sc_warned.has("块:" + where):
+				_sc_warned["块:" + where] = true
+				print("[脚本] 脚本「%s」含代码块（if/for）——本宿主未接入结构化执行（ChapterFlow.script_runner），代码块未执行" % sc.script_name)
+			continue
+		op_requested.emit(sc.op_text(i), "", where)
 
 func _sc_fire_chapter(mem: Dictionary, fire: String) -> void:
 	var cid := str(mem.get("id", ""))
 	if not _sc_chapter.has(cid):
 		return
 	for nm in _sc_chapter[cid]:
-		_sc_fire_one(str(nm), "chapter", fire, cid + "|" + str(nm))
+		_sc_fire_one(str(nm), "chapter", fire, cid + "|" + str(nm), mem)
 
 func _sc_fire_level(fire: String, mem: Dictionary = {}) -> void:
 	for nm in level_scripts:
-		_sc_fire_one(str(nm), "level", fire, "level|" + str(nm))
+		_sc_fire_one(str(nm), "level", fire, "level|" + str(nm), mem)
 
-func _sc_fire_one(p_name: String, mount: String, fire: String, key: String) -> void:
+func _sc_fire_one(p_name: String, mount: String, fire: String, key: String, mem: Dictionary = {}) -> void:
 	var sc := _script_get(p_name)
 	if sc == null or sc.trigger_fire() != fire:
 		return
 	if not _sc_mount_ok(sc, mount, key):
 		return
-	_sc_emit_ops(sc, fire)
+	_sc_emit_ops(sc, fire, mem)
 
 func _sc_tick_chapter(mem: Dictionary) -> void:
 	var cid := str(mem.get("id", ""))
@@ -527,15 +545,15 @@ func _sc_tick_one(p_name: String, mount: String, mem: Dictionary, key: String) -
 		return
 	match fire:
 		"ticker":
-			_sc_emit_ops(sc, fire)
+			_sc_emit_ops(sc, fire, mem)
 		"threshold":
 			## 上升沿态按挂载实例分键（同脚本挂并列多章=各自到达各自触发）
 			if _threshold_edge("script|" + key, str(sc.trigger_params.get("条件", "")), mem):
-				_sc_emit_ops(sc, fire)
+				_sc_emit_ops(sc, fire, mem)
 		"feedback":
 			var ev := str(sc.trigger_params.get("事件", "")).strip_edges()
 			if ev != "" and _feedback_rose(ev):
-				_sc_emit_ops(sc, fire)
+				_sc_emit_ops(sc, fire, mem)
 
 ## =============================================================
 ## 角色条目（章节局部帧）+ 运动关键帧

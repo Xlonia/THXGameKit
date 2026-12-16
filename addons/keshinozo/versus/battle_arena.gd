@@ -1323,6 +1323,7 @@ func _chapters_start() -> void:
 		_ch_flow.name = "ChapterFlow"
 		add_child(_ch_flow)
 		_ch_flow.op_requested.connect(_chapter_op)
+		_ch_flow.script_runner = Callable(self, "_chapter_script_run") ## 【流程 F3】代码块=结构化执行
 		_ch_flow.entrance.connect(_chapter_entrance)
 		_ch_flow.char_entered.connect(_ch_char_enter)
 		_ch_flow.char_exited.connect(_ch_char_exit)
@@ -1406,21 +1407,31 @@ func _chapter_op(script: String, _arg: String, where: String) -> void:
 			"letenemy", "letchara":
 				_chapter_let(op, arg)
 				return
+		## 【流程 F3】关卡操作：按策划案形参登记后走 _level_op（已实装的执行；未实装的响亮提示）
+		if OpLevels.level_of(op) == PresetTriggers.LV_LEVEL:
+			_level_op(op, FlowSignature.parse_text(t).get("args", []), where)
+			return
 	## 【流程 F1】响亮提示（操作节点来自挂载脚本 where=script:<脚本名>:<时机>）——
-	## 按等级说明为什么没执行：关卡操作=宿主尚未实装；角色操作=缺角色主体（须由
-	## letenemy/letchara{…} 包住——角色操作有事件发出者）；其余=词表未收录
+	## 按等级说明为什么没执行（_flow_unimpl_why）
 	var lp2 := t.find("(")
 	var opn := (t.substr(0, lp2) if lp2 > 0 else t).strip_edges().to_lower()
+	_flow_unimpl(opn, t, _flow_unimpl_why(opn), where)
+
+## 未执行原因（按等级——F1 口径；关卡操作按操作说明表的实装状态）
+func _flow_unimpl_why(opn: String) -> String:
 	var lv := OpLevels.level_of(opn)
-	var why := "词表未收录"
 	if lv == PresetTriggers.LV_LEVEL:
-		why = "关卡操作——宿主执行分支尚未实装"
-	elif lv == PresetTriggers.LV_CHARA:
-		why = "角色操作需要角色主体——章节/关卡挂载的脚本请用 letenemy/letchara{…} 包住"
-	elif lv == PresetTriggers.LV_CHAPTER:
-		why = "章节操作——宿主执行分支尚未实装"
+		var ldoc := FlowSignature.doc_of(opn)
+		return str(ldoc.get("impl", "")) if str(ldoc.get("impl", "")) != "" else "关卡操作——宿主执行分支尚未实装"
+	if lv == PresetTriggers.LV_CHARA:
+		return "角色操作需要角色主体——章节/关卡挂载的脚本请用 letenemy/letchara{…} 或 for(角色选择器) 代码块包住"
+	if lv == PresetTriggers.LV_CHAPTER:
+		return "章节操作——宿主执行分支尚未实装"
+	return "词表未收录"
+
+## 未实装操作：控制台全量 print；字幕只提示一次（逐帧触发器挂未实装操作=每拍一条会刷屏）
+func _flow_unimpl(opn: String, t: String, why: String, where: String) -> void:
 	print("[章节脚本·未实装] %s（%s；来源 %s）" % [t, why, where])
-	## 字幕只提示一次（逐帧触发器挂未实装操作=每拍一条会刷屏；控制台 print 保留全量）
 	var uk := where + "|" + opn
 	if where.begins_with("script:") and not _script_unimpl_warned.has(uk):
 		_script_unimpl_warned[uk] = true
@@ -1716,6 +1727,11 @@ func _ct_cond_ok(e: BattleEntity, cond: String, extra: Dictionary = {}) -> bool:
 	var names := PackedStringArray(["hp", "hpper", "allhp", "x", "y", "damage"])
 	if not ex.compile(c.replace(">>", ">").replace("<<", "<"), names):
 		return false
+	return ex.execute_dict(_ct_ctx(e, {"damage": float(extra.get("damage", 0.0))}), 0.0) > 0.5
+
+## 实体命题语境（_ct_cond_ok 与代码块条件共用同一套数值）：hp=三段和／hpper=对初始
+## 血量比／allhp=初始血量／x／y（+extra 逐键并入）
+func _ct_ctx(e: BattleEntity, extra: Dictionary = {}) -> Dictionary:
 	var allhp := float(e.hp[0] + e.hp[1] + e.hp[2])
 	var hp0 := float(e.get_meta("_ct_hp0", 1.0))
 	if hp0 <= 0.0:
@@ -1726,9 +1742,10 @@ func _ct_cond_ok(e: BattleEntity, cond: String, extra: Dictionary = {}) -> bool:
 		"allhp": hp0,
 		"x": e.position.x,
 		"y": e.position.y,
-		"damage": float(extra.get("damage", 0.0)),
 	}
-	return ex.execute_dict(vals, 0.0) > 0.5
+	for k in extra:
+		vals[k] = extra[k]
+	return vals
 
 func _char_triggers_tick() -> void:
 	## 四宫格 tick+start 沿+smif（每物理帧驱动；tick/smif 事件帧节拍=10 帧）
@@ -2025,37 +2042,193 @@ func _ms_transient_run(e: BattleEntity) -> Dictionary:
 	_spell_runs.append(run)
 	return run
 
-## 执行一个脚本的全部操作节点（按序）——接到现有执行器：
-##   弹幕族→_exec_flow_step（inverse 族读 st.ev）；实体操作→_chapter_char_op（params=含选择器的完整形参串）；
-##   修饰操作→_chapter_mod（第 0 形参=角色选择器，角色挂载下即 self）；toast/print→字幕/控制台
-func _ms_run_ops(e: BattleEntity, sc: FlowScript, _fire: String, run: Dictionary = {}) -> void:
-	var run_ctx: Dictionary = run
-	var transient := false
-	for i in sc.ops.size():
-		var stn: Dictionary = sc.ops[i]
-		var op := str(stn.get("op", ""))
-		var args: Array = stn.get("args", [])
-		var a0 := str(args[0]) if args.size() > 0 else ""
-		var rest := ",".join(PackedStringArray(args.slice(1))) if args.size() > 1 else ""
-		match op:
-			"toast":
-				_toast(a0)
-			"print":
-				print("[脚本] %s：%s" % [sc.script_name, a0])
-			"stop", "setspeed", "banshoot", "itemget":
-				_chapter_mod(e, op, rest)
-			"inverse", "inversep", "inheritdamage":
-				_exec_flow_step(e, {"op": op, "ev": a0, "params": rest}, run_ctx)
-			"playclips", "loopclips":
-				if not transient:
-					run_ctx = _ms_transient_run(e)
-					transient = true
-				_exec_flow_step(e, {"op": op, "arg": a0, "params": ""}, run_ctx)
-			_:
-				if CT_DANMAKU_OPS.has(op):
-					_exec_flow_step(e, {"op": op, "arg": a0, "params": rest}, run_ctx)
-				else:
-					_chapter_char_op(e, {"op": op, "params": ",".join(PackedStringArray(args))}, run_ctx)
+## =============================================================
+## 【流程 F3·代码块】结构化执行（操作节点序列含嵌套 if/for——递归执行）
+## 两条入口共用：角色/符卡/场地挂载=_ms_run_ops（主体=挂载实体）；章节/关卡挂载=
+## ChapterFlow.script_runner→_chapter_script_run（无主体——角色操作须由 letenemy/
+## letchara{…} 或 for(角色选择器) 块提供主体，与 F1 口径一致）。
+## 代码块语义（策划案无——作者批复"有分支或代码块（if/for）→顶部开口"）：
+##   if：条件成立走「则」块体，否则走「否则」块体；
+##   for：「遍历」为数字=重复 N 次（循环变量 i——可用于块内条件与形参文本里的独立 i
+##        记号）；为角色选择器=对每个选中角色执行一次（块内角色操作以该角色为主体）。
+## 条件语境：循环变量 i ＞ 实体语境（hp/hpper/allhp/x/y/ap/pp）＞ 章节/关卡语境
+## （chaptertime/graze/miss/life…）。上限 FLOW_LOOP_CAP 次／嵌套 FLOW_DEPTH_CAP 层。
+## =============================================================
+const FLOW_LOOP_CAP := 256
+const FLOW_DEPTH_CAP := 16
+
+func _chapter_script_run(sc: FlowScript, _fire: String, where: String, mem: Dictionary) -> void:
+	_flow_run_ops(sc.ops, null, where, {}, mem, -1, 0)
+
+## 代码块条件求值（语境并集见上；表达式编译结果内核按键缓存）
+func _flow_cond(subj, cond: String, mem: Dictionary, loop_i: int) -> bool:
+	var vals: Dictionary = {}
+	if _ch_flow != null and is_instance_valid(_ch_flow):
+		vals.merge(_ch_flow._cond_vals(mem), true)
+	if subj != null and is_instance_valid(subj) and subj is BattleEntity:
+		var se: BattleEntity = subj
+		vals.merge(_ct_ctx(se, {}), true)
+		vals["ap"] = float(se.ap)
+		vals["pp"] = float(se.pp)
+	if loop_i >= 0:
+		vals[FlowGraph.LOOP_VAR] = float(loop_i)
+	return FlowGraph.eval_cond(cond, vals)
+
+## ctx={"run": 符卡 run，"transient": 是否已为 playclips/loopclips 建过临时 run}
+func _flow_run_ops(ops: Array, subj, where: String, ctx: Dictionary, mem: Dictionary, loop_i: int, depth: int) -> void:
+	if depth > FLOW_DEPTH_CAP:
+		print("[脚本] 代码块嵌套超过 %d 层——已截断（%s）" % [FLOW_DEPTH_CAP, where])
+		return
+	for st0 in ops:
+		var st: Dictionary = st0
+		if FlowScript.is_block(st):
+			var kind := FlowScript.block_kind(st)
+			var bargs: Array = st.get("args", [])
+			if kind == "if":
+				var port := FlowScript.BODY_THEN if _flow_cond(subj, str(bargs[0]) if not bargs.is_empty() else "", mem, loop_i) else FlowScript.BODY_ELSE
+				_flow_run_ops(FlowScript.block_body(st, port), subj, where, ctx, mem, loop_i, depth + 1)
+				continue
+			var spec := str(bargs[0]).strip_edges() if not bargs.is_empty() else ""
+			if spec.is_valid_int():
+				for li in clampi(spec.to_int(), 0, FLOW_LOOP_CAP):
+					_flow_run_ops(FlowScript.block_body(st, FlowScript.BODY_THEN), subj, where, ctx, mem, li, depth + 1)
+			else:
+				var base = subj
+				if base == null or not is_instance_valid(base):
+					base = enemy_leader if enemy_leader != null and not enemy_leader.dead else player_leader
+				for t in EntityOps.resolve(spec if spec != "" else "enemies()", base, self):
+					if t is BattleEntity:
+						_flow_run_ops(FlowScript.block_body(st, FlowScript.BODY_THEN), t, where, ctx, mem, loop_i, depth + 1)
+			continue
+		_flow_run_leaf(st, subj, where, ctx, mem, loop_i)
+
+## 叶子操作分发（与 F2 的 _ms_run_ops 同一套执行器）：
+##   toast/print→字幕/控制台；章节操作（letenemy/letchara/cancel…）→_chapter_op 文本执行器；
+##   关卡操作→_level_op；角色操作：无主体=交 _chapter_op 给出"需要角色主体"提示，
+##   有主体=弹幕族→_exec_flow_step／实体操作→_chapter_char_op／修饰操作→_chapter_mod
+func _flow_run_leaf(st: Dictionary, subj, where: String, ctx: Dictionary, _mem: Dictionary, loop_i: int) -> void:
+	var op := str(st.get("op", ""))
+	var args: Array = FlowGraph.subst_loop_var(st.get("args", []), loop_i)
+	var a0 := str(args[0]) if args.size() > 0 else ""
+	var rest := ",".join(PackedStringArray(args.slice(1))) if args.size() > 1 else ""
+	match op:
+		"toast":
+			_toast(a0)
+		"print":
+			print("[脚本] %s：%s" % [where, a0])
+		"letenemy", "letchara", "cancel", "setdanmakurate", "behaviorreset":
+			_chapter_op(FlowSignature.text_of(op, args), "", where)
+		_:
+			if OpLevels.level_of(op) == PresetTriggers.LV_LEVEL:
+				_level_op(op, args, where)
+			elif subj == null or not is_instance_valid(subj):
+				_chapter_op(FlowSignature.text_of(op, args), "", where)
+			else:
+				var e: BattleEntity = subj
+				match op:
+					"stop", "setspeed", "banshoot", "itemget":
+						_chapter_mod(e, op, rest)
+					"inverse", "inversep", "inheritdamage":
+						_exec_flow_step(e, {"op": op, "ev": a0, "params": rest}, ctx.get("run", {}))
+					"playclips", "loopclips":
+						if not bool(ctx.get("transient", false)):
+							ctx["run"] = _ms_transient_run(e)
+							ctx["transient"] = true
+						_exec_flow_step(e, {"op": op, "arg": a0, "params": ""}, ctx.get("run", {}))
+					_:
+						if CT_DANMAKU_OPS.has(op):
+							_exec_flow_step(e, {"op": op, "arg": a0, "params": rest}, ctx.get("run", {}))
+						else:
+							_chapter_char_op(e, {"op": op, "params": ",".join(PackedStringArray(args))}, ctx.get("run", {}))
+
+## 执行一个脚本的全部操作节点（按序）——F3 起经结构化执行器（代码块递归）；
+## 叶子操作分发见 _flow_run_leaf（与 F2 同一套执行器）
+func _ms_run_ops(e: BattleEntity, sc: FlowScript, fire: String, run: Dictionary = {}) -> void:
+	_flow_run_ops(sc.ops, e, "script:%s:%s" % [sc.script_name, fire], {"run": run, "transient": false}, {}, -1, 0)
+
+## =============================================================
+## 【流程 F3·关卡操作实装（scheme 新二 L1129–1155）】宿主执行分支
+## 已实装：graze（记一次擦弹：宿主计数+行为检测）/bomb（自机符卡 +N）/display（HUD 文字——
+##   同位置键覆盖、空串=清除）/miss·extend·bonus（内核 LevelState：残机 −1／残机 +N／
+##   分数 +N，各记行为检测）。
+## 未实装（依赖尚未建成的系统——与 FlowSignature.OP_DOC.impl 同步）：spell（符卡释放
+##   系统）/ruleget·ruleset·rulereset（场地规则变量模型）/effect·image（矢量动画·贝塞尔
+##   文件资产）/dialog（场内对话系统·m168）/setpause·settempo（弹幕热路径的全局暂停/变速）
+##   ——响亮提示一次。返回 true=已执行。
+## =============================================================
+var _level_labels: Dictionary = {} ## display：位置键 → Label（同键覆盖）
+
+func _level_op(op: String, args: Array, where: String) -> bool:
+	match op:
+		"graze":
+			graze_count += 1
+			BehaviorScore.add("graze", 1)
+			return true
+		"bomb":
+			var pl = _ctrl_ent()
+			if pl != null and is_instance_valid(pl) and not pl.dead:
+				pl.spell_cards = maxi(0, int(pl.spell_cards) + maxi(0, LevelState.arg_int(args, 0, 1)))
+			return true
+		"display":
+			_level_display(str(args[0]) if args.size() > 0 else "中央", str(args[1]) if args.size() > 1 else "")
+			return true
+	if LevelState.apply(op, args):
+		return true
+	_flow_unimpl(op, "%s(%s)" % [op, ",".join(PackedStringArray(args))], _flow_unimpl_why(op), where)
+	return false
+
+## display(位置, 字符串)：HUD 上的常驻文字——同一「位置」再次 display=覆盖；字符串留空=清除
+func _level_display(pos_spec: String, text: String) -> void:
+	var key := pos_spec.strip_edges()
+	if text.strip_edges() == "":
+		if _level_labels.has(key):
+			var old: Label = _level_labels[key]
+			if old != null and is_instance_valid(old):
+				old.queue_free()
+			_level_labels.erase(key)
+		return
+	var l: Label = _level_labels.get(key)
+	if l == null or not is_instance_valid(l):
+		l = Label.new()
+		l.add_theme_font_size_override("font_size", 16)
+		l.add_theme_color_override("font_color", Color(1, 1, 1))
+		l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+		l.add_theme_constant_override("outline_size", 4)
+		hud.add_child(l)
+		_level_labels[key] = l
+	l.text = text.strip_edges()
+	l.reset_size()
+	l.position = _level_pos(key, l.get_minimum_size())
+
+## display 的「位置」：x,y 画布坐标；或九宫名（左上/中上/右上/左中/中央/右中/左下/中下/右下）
+func _level_pos(spec: String, sz: Vector2) -> Vector2:
+	var s := spec.strip_edges()
+	var xy := s.split(",")
+	if xy.size() >= 2 and xy[0].strip_edges().is_valid_float() and xy[1].strip_edges().is_valid_float():
+		return Vector2(float(xy[0].strip_edges()), float(xy[1].strip_edges()))
+	var vs := Vector2(640, 480)
+	if get_viewport() != null:
+		vs = get_viewport().get_visible_rect().size
+	var pad := 16.0
+	var bottom := 72.0 ## 底部 HUD 让位
+	match s:
+		"左上", "top-left":
+			return Vector2(pad, pad)
+		"中上", "top":
+			return Vector2((vs.x - sz.x) / 2.0, pad)
+		"右上", "top-right":
+			return Vector2(vs.x - sz.x - pad, pad)
+		"左中", "left":
+			return Vector2(pad, (vs.y - sz.y) / 2.0)
+		"右中", "right":
+			return Vector2(vs.x - sz.x - pad, (vs.y - sz.y) / 2.0)
+		"左下", "bottom-left":
+			return Vector2(pad, vs.y - sz.y - bottom)
+		"中下", "bottom":
+			return Vector2((vs.x - sz.x) / 2.0, vs.y - sz.y - bottom)
+		"右下", "bottom-right":
+			return Vector2(vs.x - sz.x - pad, vs.y - sz.y - bottom)
+	return Vector2((vs.x - sz.x) / 2.0, (vs.y - sz.y) / 2.0) ## 中央/未识别
 
 ## —— 符卡钩位（_mount_tier_spell/_spell_timeline_run/_spell_runs_tick/_exec_spellfin 调用）——
 ## as_spell=该 run 算不算"符卡"（能力档 n 不算——spell*c 不响应）

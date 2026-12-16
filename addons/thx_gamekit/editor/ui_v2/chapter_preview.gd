@@ -183,6 +183,7 @@ func _flow_start() -> void:
 	add_child(flow)
 	## 全量宿主信号接线（专案三.3）
 	flow.op_requested.connect(_on_flow_op)
+	flow.script_runner = Callable(self, "_on_flow_script") ## 【流程 F3】代码块=结构化执行
 	flow.entrance.connect(_on_flow_entrance)
 	flow.char_entered.connect(_on_char_enter)
 	flow.char_exited.connect(_on_char_exit)
@@ -507,7 +508,8 @@ func _on_flow_op(script_or_op: String, arg_extra: String, where: String) -> void
 				var lv := OpLevels.level_of(op)
 				var why := "词表未收录"
 				if lv == PresetTriggers.LV_LEVEL:
-					why = "关卡操作——执行分支尚未实装"
+					var ldoc := FlowSignature.doc_of(op) ## 【流程 F3】按操作说明表的实装状态提示
+					why = str(ldoc.get("impl", "")) if str(ldoc.get("impl", "")) != "" else "关卡操作——执行分支尚未实装"
 				elif lv == PresetTriggers.LV_CHARA:
 					why = "角色操作需要角色主体——请用 letenemy/letchara{…} 包住"
 				elif lv == PresetTriggers.LV_CHAPTER:
@@ -515,6 +517,59 @@ func _on_flow_op(script_or_op: String, arg_extra: String, where: String) -> void
 				_show_toast("⚠ %s 未执行：%s" % [op, why])
 
 var _unimpl_seen: Dictionary = {} ## 未实装操作字幕去重（where|op）
+
+## =============================================================
+## 【流程 F3·代码块】结构化执行（ChapterFlow.script_runner）。预览没有角色实体：
+## if=按章节/关卡语境求值；for(数字)=重复 N 次（循环变量 i）；for(角色选择器)=执行 1 次
+## 并提示。叶子操作：内核承载的关卡操作（LevelState）直接执行；其余走 _on_flow_op。
+## =============================================================
+func _on_flow_script(sc: FlowScript, _fire: String, where: String, mem: Dictionary) -> void:
+	_pv_run_ops(sc.ops, flow._cond_vals(mem), -1, 0, where)
+
+func _pv_run_ops(ops: Array, vals: Dictionary, loop_i: int, depth: int, where: String) -> void:
+	if depth > 16:
+		return
+	for st0 in ops:
+		var st: Dictionary = st0
+		if FlowScript.is_block(st):
+			var kind := FlowScript.block_kind(st)
+			var bargs: Array = st.get("args", [])
+			var spec := str(bargs[0]).strip_edges() if not bargs.is_empty() else ""
+			if kind == "if":
+				var v2 := vals.duplicate()
+				if loop_i >= 0:
+					v2[FlowGraph.LOOP_VAR] = float(loop_i)
+				var port := FlowScript.BODY_THEN if FlowGraph.eval_cond(spec, v2) else FlowScript.BODY_ELSE
+				_pv_run_ops(FlowScript.block_body(st, port), vals, loop_i, depth + 1, where)
+				continue
+			if spec.is_valid_int():
+				for li in clampi(spec.to_int(), 0, FlowGraph.LOOP_CAP):
+					_pv_run_ops(FlowScript.block_body(st, FlowScript.BODY_THEN), vals, li, depth + 1, where)
+			else:
+				var uk := where + "|for|" + spec
+				if not _unimpl_seen.has(uk):
+					_unimpl_seen[uk] = true
+					_show_toast("for(%s)：预览没有角色实体——循环体按 1 次执行（实机=对每个选中角色各执行一次）" % spec)
+				_pv_run_ops(FlowScript.block_body(st, FlowScript.BODY_THEN), vals, loop_i, depth + 1, where)
+			continue
+		_pv_leaf(st, loop_i, where)
+
+func _pv_leaf(st: Dictionary, loop_i: int, where: String) -> void:
+	var op := str(st.get("op", ""))
+	var args: Array = FlowGraph.subst_loop_var(st.get("args", []), loop_i)
+	if LevelState.apply(op, args):
+		if op == "graze":
+			_show_toast("graze：记一次擦弹（行为检测 %d）" % BehaviorScore.read("graze"))
+		else:
+			_show_toast("%s（残机 %d／分数 %d）" % [FlowSignature.text_of(op, args), LevelState.lives, LevelState.score])
+		return
+	match op:
+		"display":
+			_show_toast("display[%s]：%s" % [str(args[0]) if args.size() > 0 else "", str(args[1]) if args.size() > 1 else "（清除）"])
+		"bomb":
+			_show_toast("bomb(%s)：预览没有自机实体（实机=自机符卡 +%s）" % [str(args[0]) if not args.is_empty() else "", str(args[0]) if not args.is_empty() else "1"])
+		_:
+			_on_flow_op(FlowSignature.text_of(op, args), "", where)
 
 func _exec_preview_let(arg: String, where: String) -> void:
 	var bi := arg.find("{")
