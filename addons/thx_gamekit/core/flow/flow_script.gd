@@ -20,7 +20,11 @@ extends RefCounted
 ## ——操作节点序列里可嵌代码块：
 ##   {op:"if",  args:[条件], body:[操作节点…], else:[操作节点…]}  条件成立执行 body，否则执行 else
 ##   {op:"for", args:[遍历], body:[操作节点…]}                    对遍历的每一项执行一次 body
+##   {op:"while", args:[条件], body:[操作节点…]}                  【m206】条件成立反复执行 body（上限 256 次）
 ## 块可任意嵌套；块的等级=块内最高操作的等级（块自身=结构）；检查/序列化/文本预览均递归。
+## 【m206 20261219·术语对齐】节点=一行代码/句式/数据；语块（代码块）=花括号括注的若干行——
+## 所以 if/for/while 是**语句节点**（括号+语块起点/终点槽位），body/else 是它的语块。
+## 检查消息里的"语句节点 N「如果」"与 FlowGraph.label 同一措辞（编辑器按 label 包含关系点红/琥珀框）。
 ## 实现注：递归用显式函数（GDScript lambda 按值捕获——不能靠 lambda 改外层局部变量）。
 ## =============================================================
 var script_name := "untitled_script"
@@ -29,8 +33,9 @@ var trigger_params: Dictionary = {}  ## 形参名 → 值
 var ops: Array = []                  ## [{op, args}]——按执行序；args 按 FlowSignature 形参表顺序；代码块见头注
 
 const MOUNTS := ["chara", "spell", "chapter", "field", "level"]
-const BODY_THEN := "body"   ## if 的「则」/ for 的循环体
+const BODY_THEN := "body"   ## if 的「则」/ for·while 的循环体
 const BODY_ELSE := "else"   ## if 的「否则」
+const WHILE_CAP := 256      ## while 单次触发内的执行上限（防死循环——性能红线；宿主执行器同用）
 
 static func make(p_name: String, preset: String, t_params: Dictionary, op_list: Array) -> FlowScript:
 	var s := FlowScript.new()
@@ -47,9 +52,18 @@ static func is_block(st: Dictionary) -> bool:
 static func block_kind(st: Dictionary) -> String:
 	return str(st.get("op", "")).strip_edges().to_lower() if is_block(st) else ""
 
-## 块的中文名（检查消息用）
+## 语句节点的中文名（检查消息用）
 static func block_zh(kind: String) -> String:
-	return "循环" if kind == "for" else "如果"
+	match kind:
+		"for":
+			return "循环"
+		"while":
+			return "当…时"
+	return "如果"
+
+## 手动警告节点（通用流程·新二 L1455）的检查面板文案——"调试窗口将会留有内容为
+## '您在此处标注了一项值得注意的事情：（警告内容）'黄色警告"
+const WARNING_TEXT := "您在此处标注了一项值得注意的事情："
 
 ## 代码块节点（深拷贝块体）
 static func make_block(kind: String, args: Array, body: Array, else_body: Array = []) -> Dictionary:
@@ -160,8 +174,8 @@ static func _violations_of(list: Array, ml: int, mzh: String, prefix: String, ou
 		if is_block(st):
 			## 代码块自身=结构——等级看块内操作
 			var word := block_zh(block_kind(st))
-			_violations_of(block_body(st, BODY_THEN), ml, mzh, "%s代码块 %d「%s」内 " % [prefix, i + 1, word], out)
-			_violations_of(block_body(st, BODY_ELSE), ml, mzh, "%s代码块 %d「%s」否则 " % [prefix, i + 1, word], out)
+			_violations_of(block_body(st, BODY_THEN), ml, mzh, "%s语句节点 %d「%s」内 " % [prefix, i + 1, word], out)
+			_violations_of(block_body(st, BODY_ELSE), ml, mzh, "%s语句节点 %d「%s」否则 " % [prefix, i + 1, word], out)
 			continue
 		var opn := str(st.get("op", ""))
 		var ol := OpLevels.level_of(opn)
@@ -198,7 +212,7 @@ func errors() -> PackedStringArray:
 static func _errors_of(list: Array, prefix: String, out: Array) -> void:
 	for i in list.size():
 		var st: Dictionary = list[i]
-		var word := "代码块" if is_block(st) else "操作节点"
+		var word := "语句节点" if is_block(st) else "操作节点"
 		var opn := str(st.get("op", ""))
 		if opn.strip_edges() == "":
 			out.append("%s%s %d 没有操作名" % [prefix, word, i + 1])
@@ -212,10 +226,10 @@ static func _errors_of(list: Array, prefix: String, out: Array) -> void:
 				if str(args[si] if si < args.size() else "").strip_edges() == "":
 					out.append("%s%s %d「%s」的参数「%s」未填" % [prefix, word, i + 1, block_zh(block_kind(st)) if is_block(st) else opn, str(sp.get("name", ""))])
 		if is_block(st):
-			_errors_of(block_body(st, BODY_THEN), "%s代码块 %d「%s」内 " % [prefix, i + 1, block_zh(block_kind(st))], out)
-			_errors_of(block_body(st, BODY_ELSE), "%s代码块 %d「%s」否则 " % [prefix, i + 1, block_zh(block_kind(st))], out)
+			_errors_of(block_body(st, BODY_THEN), "%s语句节点 %d「%s」内 " % [prefix, i + 1, block_zh(block_kind(st))], out)
+			_errors_of(block_body(st, BODY_ELSE), "%s语句节点 %d「%s」否则 " % [prefix, i + 1, block_zh(block_kind(st))], out)
 
-## 提醒（留空不触发/没有操作节点/操作未登记等级/代码块内为空/代码块头部位留空）——琥珀字；不阻断存盘
+## 提醒（留空不触发/没有操作节点/操作未登记等级/语块内为空/括号留空/手动警告节点）——琥珀字；不阻断存盘
 func warnings() -> PackedStringArray:
 	var out: Array = []
 	if is_blank():
@@ -229,20 +243,32 @@ static func _warnings_of(list: Array, prefix: String, out: Array) -> void:
 	for i in list.size():
 		var st: Dictionary = list[i]
 		if is_block(st):
-			var word := block_zh(block_kind(st))
+			var kind := block_kind(st)
+			var word := block_zh(kind)
 			var bargs: Array = st.get("args", [])
 			if block_body(st, BODY_THEN).is_empty():
-				out.append("%s代码块 %d「%s」内没有操作节点——把操作节点拖进它的顶部开口" % [prefix, i + 1, word])
-			## 头部位留空不算错（执行口径：条件留空=恒成立；遍历留空=enemies()）——琥珀提醒
+				out.append("%s语句节点 %d「%s」的语块里没有操作节点——把节点接到它的「语块起点」圆环（或拖到顶部开口）" % [prefix, i + 1, word])
+			## 括号（头部位）留空不算错——作者 20261219："留空视为 true 并标识代码警告(Warning)"
 			if str(bargs[0] if not bargs.is_empty() else "").strip_edges() == "":
-				out.append("%s代码块 %d「%s」的「%s」留空=%s" % [prefix, i + 1, word,
-						"条件" if block_kind(st) == "if" else "遍历",
-						"恒成立（「否则」内的操作节点不会执行）" if block_kind(st) == "if" else "按 enemies() 对每个敌方角色执行一次"])
-			_warnings_of(block_body(st, BODY_THEN), "%s代码块 %d「%s」内 " % [prefix, i + 1, word], out)
-			_warnings_of(block_body(st, BODY_ELSE), "%s代码块 %d「%s」否则 " % [prefix, i + 1, word], out)
+				var head_mean := ""
+				match kind:
+					"if":
+						head_mean = "恒成立（「否则」语块里的操作节点不会执行）"
+					"for":
+						head_mean = "按 enemies() 对每个敌方角色执行一次"
+					_:
+						head_mean = "恒成立——每次触发都会执行满 %d 次后强制停止" % WHILE_CAP
+				out.append("%s语句节点 %d「%s」的括号「%s」留空=%s" % [prefix, i + 1, word, "遍历" if kind == "for" else "条件", head_mean])
+			_warnings_of(block_body(st, BODY_THEN), "%s语句节点 %d「%s」内 " % [prefix, i + 1, word], out)
+			_warnings_of(block_body(st, BODY_ELSE), "%s语句节点 %d「%s」否则 " % [prefix, i + 1, word], out)
 			continue
 		var opn := str(st.get("op", ""))
-		if opn.strip_edges() != "" and not OpLevels.is_registered(opn):
+		if opn.strip_edges() == "warning":
+			## 通用流程·手动警告节点（#warning 式，新二 L1455）：节点存在=检查面板留一条黄色警告
+			var wargs: Array = st.get("args", [])
+			var wtxt := str(wargs[0]).strip_edges() if not wargs.is_empty() else ""
+			out.append("%s操作节点 %d「warning」：%s%s" % [prefix, i + 1, WARNING_TEXT, wtxt if wtxt != "" else "（未填写内容）"])
+		elif opn.strip_edges() != "" and not OpLevels.is_registered(opn):
 			out.append("%s操作节点 %d「%s」未登记等级——按角色级放行（请在 OpLevels 登记）" % [prefix, i + 1, opn])
 
 ## 全部检查消息（错误在前、提醒在后）

@@ -524,7 +524,10 @@ var _unimpl_seen: Dictionary = {} ## 未实装操作字幕去重（where|op）
 ## 并提示。叶子操作：内核承载的关卡操作（LevelState）直接执行；其余走 _on_flow_op。
 ## =============================================================
 func _on_flow_script(sc: FlowScript, _fire: String, where: String, mem: Dictionary) -> void:
+	_pv_mem = mem
 	_pv_run_ops(sc.ops, flow._cond_vals(mem), -1, 0, where)
+
+var _pv_mem: Dictionary = {} ## 当前脚本的内存语境（while 每圈重新取值用——执行是同步的）
 
 func _pv_run_ops(ops: Array, vals: Dictionary, loop_i: int, depth: int, where: String) -> void:
 	if depth > 16:
@@ -542,6 +545,21 @@ func _pv_run_ops(ops: Array, vals: Dictionary, loop_i: int, depth: int, where: S
 				var port := FlowScript.BODY_THEN if FlowGraph.eval_cond(spec, v2) else FlowScript.BODY_ELSE
 				_pv_run_ops(FlowScript.block_body(st, port), vals, loop_i, depth + 1, where)
 				continue
+			if kind == "while":
+				## 【m206】while：条件成立反复执行（每次重新判断；上限 FlowScript.WHILE_CAP）
+				var wc := str(bargs[0]).strip_edges() if not bargs.is_empty() else ""
+				var wn := 0
+				var wv: Dictionary = _pv_live_vals(vals, loop_i)
+				while wn < FlowScript.WHILE_CAP and FlowGraph.eval_cond(wc, wv):
+					wn += 1
+					_pv_run_ops(FlowScript.block_body(st, FlowScript.BODY_THEN), vals, loop_i, depth + 1, where)
+					wv = _pv_live_vals(vals, loop_i) ## 每圈重新取值（语块里的关卡操作改了残机/行为检测）
+				if wn >= FlowScript.WHILE_CAP:
+					var wcap := where + "|while_cap|" + wc
+					if not _unimpl_seen.has(wcap):
+						_unimpl_seen[wcap] = true
+						_show_toast("⚠ while(%s) 跑满 %d 次仍未结束——已强制停止（条件恒成立？）" % [wc, FlowScript.WHILE_CAP])
+				continue
 			if spec.is_valid_int():
 				for li in clampi(spec.to_int(), 0, FlowGraph.LOOP_CAP):
 					_pv_run_ops(FlowScript.block_body(st, FlowScript.BODY_THEN), vals, li, depth + 1, where)
@@ -553,6 +571,20 @@ func _pv_run_ops(ops: Array, vals: Dictionary, loop_i: int, depth: int, where: S
 				_pv_run_ops(FlowScript.block_body(st, FlowScript.BODY_THEN), vals, loop_i, depth + 1, where)
 			continue
 		_pv_leaf(st, loop_i, where)
+
+## while 每圈的条件输入：章节/关卡语境现取（宿主 _flow_cond 同口径——语块里的关卡操作会改它）＋循环变量 i
+func _pv_live_vals(vals: Dictionary, loop_i: int) -> Dictionary:
+	var v2: Dictionary = flow._cond_vals(_pv_mem) if flow != null and is_instance_valid(flow) else vals.duplicate()
+	v2.merge(vals, false) ## 快照里有、语境表里没有的键保留
+	if loop_i >= 0:
+		v2[FlowGraph.LOOP_VAR] = float(loop_i)
+	return v2
+
+## 语境变量表 + 计次循环变量 i
+func _pv_with_i(vals: Dictionary, loop_i: int) -> Dictionary:
+	var v2 := vals.duplicate()
+	v2[FlowGraph.LOOP_VAR] = float(loop_i)
+	return v2
 
 func _pv_leaf(st: Dictionary, loop_i: int, where: String) -> void:
 	var op := str(st.get("op", ""))
@@ -568,6 +600,8 @@ func _pv_leaf(st: Dictionary, loop_i: int, where: String) -> void:
 			_show_toast("display[%s]：%s" % [str(args[0]) if args.size() > 0 else "", str(args[1]) if args.size() > 1 else "（清除）"])
 		"bomb":
 			_show_toast("bomb(%s)：预览没有自机实体（实机=自机符卡 +%s）" % [str(args[0]) if not args.is_empty() else "", str(args[0]) if not args.is_empty() else "1"])
+		"warning":
+			pass ## 通用流程·手动警告节点：执行时不做任何事（检查面板的黄色警告才是它的产出）
 		_:
 			_on_flow_op(FlowSignature.text_of(op, args), "", where)
 

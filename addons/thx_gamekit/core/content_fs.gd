@@ -259,6 +259,67 @@ static func _abs_in_project_to_res(p: String) -> String:
 		return ""
 	return "res://" + a.substr(r.length())
 
+## —— 字体装载（【m206】display 的「字体」形参——新二 L1159："字体是你的 thxp/thxe 绑定或
+## 包含的字体，系统字体带前缀 os-，例如 os-simsun，注意版权问题"）——
+##   "os-<字体族名>"=系统字体（OS.get_system_font_path——4.7.2 实测的 API 名；find_system_font 不存在）；其余=内容根下的字体：带扩展名按路径/名找
+##   （无目录时再试 fonts/），不带扩展名依次试 <名>.ttf/.otf/.fnt（含 fonts/ 前缀）；
+##   res:// 树内走 load()（导入资源=同文件同实例）；thxe/外置=读字节装进 FontFile。
+##   结果按名缓存；找不到返回 null（调用方回退默认字体并提示）。
+const FONT_EXTS := ["ttf", "otf", "ttc", "woff", "woff2", "fnt"]
+static var _font_cache: Dictionary = {} ## 名 → Font（false=已找过、没有）
+
+static func load_font(spec: String) -> Font:
+	var key := spec.strip_edges()
+	if key == "":
+		return null
+	if _font_cache.has(key):
+		var got: Variant = _font_cache[key]
+		return got if got is Font else null
+	var f: Font = null
+	if key.to_lower().begins_with("os-"):
+		var fam := key.substr(3).strip_edges()
+		var path := OS.get_system_font_path(fam) if fam != "" else ""
+		if path != "":
+			var ff := FontFile.new()
+			if ff.load_dynamic_font(path) == OK:
+				f = ff
+	else:
+		f = _load_pack_font(key)
+	_font_cache[key] = f if f != null else false
+	return f
+
+static func _load_pack_font(name_or_path: String) -> Font:
+	var cands: PackedStringArray = PackedStringArray()
+	if name_or_path.to_lower().get_extension() in FONT_EXTS:
+		cands.append(name_or_path)
+		if not name_or_path.contains("/"):
+			for d in ["fonts/", "font/"]:
+				cands.append(d + name_or_path)
+	for ext in ["ttf", "otf", "fnt"]:
+		for pre in ["", "fonts/", "font/"]:
+			cands.append(pre + name_or_path + "." + ext)
+	for c in cands:
+		if c == "" or not exists(c):
+			continue
+		var p := resolve(c)
+		var res_p := _abs_in_project_to_res(p) if p.is_absolute_path() else (p if p.begins_with("res://") or p.begins_with("user://") else "")
+		if res_p != "" and ResourceLoader.exists(res_p, "Font"):
+			var rf: Variant = load(res_p)
+			if rf is Font:
+				return rf
+		var bytes := read_bytes(c)
+		if bytes.is_empty():
+			continue
+		var ff := FontFile.new()
+		if c.get_extension().to_lower() == "fnt":
+			var abs := rpath(c)
+			if FileAccess.file_exists(abs) and ff.load_bitmap_font(abs) == OK:
+				return ff
+			continue
+		ff.data = bytes
+		return ff
+	return null
+
 ## —— 写：只落 content/（可写目标唯一——玩家侧/编辑器侧同一出口）——
 static func write(rel: String, data: PackedByteArray) -> bool:
 	var p := content_root().path_join(rel.trim_prefix("res://").trim_prefix("/"))

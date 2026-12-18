@@ -19,24 +19,29 @@ extends Control
 ##   · 值槽也可作落线端（"需外部提供→向左拉曲线"：命题嵌套→条件、目标选择器→选择器形参）
 ##   · 节点语义/编译=内核 FlowGraph（本文件只管绘制与交互）；任何改动发 graph_changed
 ## =============================================================
-## 【流程 F3 20261217·代码块（if/for）】作者批复"有分支或代码块（if/for）→顶部开口"
-##   外观对照 Penpot「新UI构思 v2 批复版」页·板 v2·05（流程节点=红系：底 #2e1218·标题
-##   #ff6b81；顶部开口=顶边正中 24×8 的口，底 #3a1420——m205 实测读数）。
-##   blk 节点=顶部开口的容器：标题行+「接续」槽+头部位（条件/遍历）+嵌套框内的区域
-##   （则/否则/循环体；块宽随嵌套递增；边距为实现取值；几何全在内核 FlowGraph）。
-##   安放：把节点拖到块的**顶部开口**或区域=收进块体（block_drop_target→block_insert→
-##   block_layout 自动排进嵌套框）；块内拖动=换序/换区域（祖先块=合法落点）；拖出所有
-##   块外=移出（链不断）；拖动块本身=整块平移（成员随动）。
-##   区口（区域标题行左端小圆环）可拉线到某节点的「接续」槽=它成为该区域成员链的首节点；
-##   块右侧出口=块后接续。命中：普通节点优先、块最内层优先。
-##   绘制：块（外→内）→连线→普通节点；块内成员链走回形线（出右口→下行到节点间
-##   的间隙→横穿→沿左侧通道下行→进左口）。删除=拼链（下游接上游；块体成员留在画布上）。
+## 【流程 F3 20261217·代码块】作者批复"有分支或代码块（if/for）→顶部开口"
+##   外观对照 Penpot「新UI构思 v2 批复版」页·板 v2·05（m205/m206 两次实读：流程节点=红系：
+##   底 #2e1218·标题 #ff6b81·说明文字 #ffb3c0·边 #b50321；顶部开口=顶边正中 24×8 的口，
+##   底 #3a1420；节点左侧输入圆环；**设计稿没有画起点/终点槽位**——那两个圆环是实现取值）。
+## 【m206 20261219·作者批复】
+##   术语对齐：节点=一行代码/句式/数据；语块（代码块）=花括号括注的若干行。if/for/while 是
+##   **语句节点**：括号（条件/遍历槽，显示成「( 条件 )」）＋每个语块一对「语块起点」「语块终点」圆环。
+##   语块范围只由连线决定：起点圆环→首成员→…→末成员→终点圆环（末成员的出口线，由链推导）。
+##   手动摆位（"建议手动摆"）：成员画在哪儿由用户定；语句外框/语块框=包住成员的视觉框（不推不挤）。
+##   不自动接线（自动分配连接"更糟糕且危险"）：删节点/切线/移出只断不接；插入类动作只建
+##   这一次动作要求的线。交互总表见专案 20261219_m206：
+##     · 从「语块起点」圆环拉线到某节点的「接续」槽＝它成为该语块首位（原首位接在它后面）
+##     · 从某节点右侧出口拉线到「语块终点」圆环＝它成为该语块末位（它之后的成员断开）
+##     · 拖着节点放下：顶部开口/起点圆环＝接最前；终点圆环＝接最后；接续连线上＝插进那条线；
+##       其它任何位置＝只是移动（不改任何线）
+##     · 抓线重连/右键切断/删除：只断不接（终点线被切＝末位成员离开语块）
 ## =============================================================
 const C_PANEL := Color("22222a")
-const C_BLOCK_BG := Color("2e1218") ## 代码块底色（Penpot 板05 流程节点：红系底）
-const C_BLOCK_TITLE := Color("ff6b81") ## 代码块标题色（板05「流程○○○○」标题）
+const C_BLOCK_BG := Color("2e1218") ## 语句节点底色（Penpot 板05 流程节点：红系底）
+const C_BLOCK_TITLE := Color("ff6b81") ## 语句节点标题/圆环色（板05「流程○○○○」标题）
+const C_BLOCK_TEXT := Color("ffb3c0") ## 语句节点正文色（板05 说明文字）
 const C_OPEN_BG := Color("3a1420")  ## 顶部开口（板05：24×8 的口，底 #3a1420）
-const C_REGION_BORDER := Color("5a2430") ## 块区域（嵌套框）边线（红系暗线——实现取值）
+const C_REGION_BORDER := Color("5a2430") ## 语块框边线（红系暗线——实现取值）
 const C_CANVAS := Color("141419")
 const C_BORDER := Color("33333d")
 const C_TRIG := Color("c887ff")
@@ -46,8 +51,6 @@ const C_ACCENT2 := Color("eeb30b")
 const C_TEXT := Color("e8e8e8")
 const C_TEXT_DIM := Color("9a9aa5")
 const C_BAD := Color("ff4d4d")
-const CHAN_R := 11.5 ## 块内成员右侧回线通道（成员右缘→块框 23px 的中线）
-const CHAN_L := 4.5  ## 块内左侧进线通道（区域框左缘内 4.5px）
 
 signal selection_changed(node: Dictionary)
 signal graph_changed  ## 【流程 F1】结构/参数改动（连接/断开/换预设/改值/增删节点）——编辑器层重编译+检查
@@ -55,27 +58,28 @@ signal graph_changed  ## 【流程 F1】结构/参数改动（连接/断开/换�
 ## 无接手方（独立使用）时回退到本文件自带的扁平选框。
 signal preset_pick_requested(node_id: String)
 
-var nodes: Array = [] ## [{id,type,title,top_open,pos:Vector2,params:[{name,kind,value,from}]}]
+var nodes: Array = [] ## [{id,type,title,top_open,pos:Vector2,params[{name,kind,value,from}]}]
 var sel_id := ""
 var error_ids: Dictionary = {} ## 【流程 F1】编译结构错涉及的节点 id（红框）
 var warn_ids: Dictionary = {}  ## 提醒涉及的节点 id（琥珀框）
 var _id_seq := 0
 var _drag_node := "" ## 拖动中的节点 id
 var _drag_off := Vector2.ZERO
-var _drag_moved := false        ## 【流程 F3】本次按下后是否真的拖动过（未动=点选，不当作落放）
-var _drag_from_blk: Dictionary = {} ## 【流程 F3】按下时节点的块归属（membership；空=不在块里）
-var _drop_target: Dictionary = {}   ## 【流程 F3】拖动中悬停的落点 {"blk","port","index"}（高亮）
-var _drop_at := Vector2.ZERO         ## 最近一次鼠标位置（落定时的落点判定用）
+var _drag_moved := false        ## 本次按下后是否真的拖动过（未动=点选，不当作落放）
+var _drop_target: Dictionary = {}   ## 【m206】拖动中悬停的落点 {"kind": open|start|end|wire, …}（高亮）
+var _drop_at := Vector2.ZERO         ## 最近一次鼠标位置（落点高亮用）
 var _link_from := "" ## 拉线中的源节点 id（右端口）
-var _link_port := "" ## 【流程 F3】从块的区口拉线时的出口名（body/else；右端口=""）
+var _link_port := "" ## 从语句节点的「语块起点」圆环拉线时的语块名（body/else；右端口=""）
 var _link_pos := Vector2.ZERO
-var _rewire := {} ## 【m150】抓线重连：{"to_id","pi","old_from","port"}（目标端固定拖源端）
+var _rewire := {} ## 【m150】抓线重连：{"to_id","pi","old_from","port"}（目标端固定拖源端）；【m206】pi=-1=语块终点线（port=语块）
 var _rewire_pos := Vector2.ZERO
 var _cut_active := false ## 【m150】右键切断手势进行中
 var _cut_moved := false
 var _cut_from := Vector2.ZERO
 var _cut_last := Vector2.ZERO
 var _param_edit: Dictionary = {} ## 【m165 A12 v2】节点内形参输入框 {"le", "id", "pi"}（空=未开）
+var _geo_excl := ""   ## 【m206】拖动中的几何缓存键（=被拖节点 id；见 _gn）
+var _geo_cache: Array = []
 var _preset_menu: PopupMenu = null ## 【流程 F1】触发器节点「预设」选框
 var _preset_target := "" ## 选框目标节点 id
 
@@ -83,7 +87,7 @@ const TYPE_COLOR := {
 	"trig": Color("c887ff"), "prop": Color("3bc5ff"),
 	"tsel": Color("3bff40"), "flow": Color("eeb30b"),
 	"func": Color("f05565"),
-	"blk": Color("f05565"), ## 【流程 F3】代码块=流程容器（作者理想示例"流程"=红）
+	"blk": Color("f05565"), ## 【流程 F3】语句节点=流程容器（作者理想示例"流程"=红）
 }
 ## —— 端口形状（作者 1130 规范）：流程=圆/命题=三角/数字=方/列表=日/
 ## 字典=田/字符=C/字符串=W/泛型=X；不匹配不能连；X 连接后被目标形状
@@ -114,48 +118,61 @@ func _ready() -> void:
 	_preset_menu.id_pressed.connect(_on_preset_picked)
 	add_child(_preset_menu)
 
-## 节点宽高：【流程 F3】委托内核 FlowGraph（代码块=按块内成员自适应——嵌套块更宽）
+## 【m206】几何用的节点表：拖动中不含被拖节点——语块成员自己的位置不能改变它所在语块的
+## 外框/圆环（否则成员一靠近，圆环就跟着跑、躲开鼠标）；不拖=全表
+func _gn() -> Array:
+	if _drag_node == "":
+		return nodes
+	if _geo_excl != _drag_node:
+		_geo_cache = nodes.filter(func(x): return str((x as Dictionary).get("id", "")) != _drag_node)
+		_geo_excl = _drag_node
+	return _geo_cache
+
+## 节点宽高/矩形：委托内核 FlowGraph（语句节点=外框——包住语块成员的视觉框，随成员延展）
 func _node_w(n: Dictionary) -> float:
-	return FlowGraph.node_w(n, nodes)
+	return FlowGraph.node_w(n, _gn())
 
 func _node_h(n: Dictionary) -> float:
-	return FlowGraph.node_h(n, nodes)
+	return FlowGraph.node_h(n, _gn())
 
 func _node_rect(n: Dictionary) -> Rect2:
-	return Rect2(n["pos"], Vector2(_node_w(n), _node_h(n)))
+	return FlowGraph.node_rect(n, _gn())
 
 ## 端口几何：【流程 F1】出入口对齐各自槽位行——出口=首个槽行中线（有槽节点），
 ## 入口=第 pi 个槽行中线（此前入口=22+20pi 恒比槽框高 16px，多槽节点的端口会压在
 ## 上一行框里；单槽时代无人察觉）。接续槽都在 pi=0 → 接续线为水平直线。
+## 语句节点的右侧出口固定在头部右缘（不随外框右延跑远）。
 func _port_out(n: Dictionary) -> Vector2:
-	return Vector2(n["pos"].x + _node_w(n), _port_y(n, 0))
+	var w := FlowGraph.BLK_W if FlowGraph.is_block_node(n) else _node_w(n)
+	return Vector2((n["pos"] as Vector2).x + w, _port_y(n, 0))
 
 func _port_in(n: Dictionary, pi: int) -> Vector2:
-	return Vector2(n["pos"].x, _port_y(n, pi))
+	return Vector2((n["pos"] as Vector2).x, _port_y(n, pi))
 
 func _port_y(n: Dictionary, pi: int) -> float:
 	if (n.get("params", []) as Array).is_empty():
-		return n["pos"].y + 22.0
-	return n["pos"].y + 38.0 + pi * 20.0
+		return (n["pos"] as Vector2).y + 22.0
+	return (n["pos"] as Vector2).y + 38.0 + pi * 20.0
 
-## 【流程 F3】块的区口（区域标题行左端小圆环——该区域成员链首的接续来源）
-func _port_body_out(n: Dictionary, port: String) -> Vector2:
-	if not FlowGraph.block_regions(n).has(port):
-		return _port_out(n)
-	var r: Rect2 = FlowGraph.block_rects(nodes, n)[port]
-	return Vector2(r.position.x + CHAN_L, r.position.y + 10.0)
+## 【m206】语块起点/语块终点圆心（语句节点某语块）——几何在内核 FlowGraph.block_rects
+func _start_ring(n: Dictionary, port: String) -> Vector2:
+	return (FlowGraph.block_rects(_gn(), n)[port] as Dictionary)["start"] as Vector2
 
-## 【流程 F3】顶部开口（设计稿板05：顶边正中 24×8 的口）的矩形
+func _end_ring(n: Dictionary, port: String) -> Vector2:
+	return (FlowGraph.block_rects(_gn(), n)[port] as Dictionary)["end"] as Vector2
+
+## 顶部开口（设计稿板05：顶边正中 24×8 的口）的矩形
 func _open_rect(n: Dictionary) -> Rect2:
-	var w := _node_w(n)
-	return Rect2((n["pos"] as Vector2).x + w / 2.0 - FlowGraph.BLK_OPEN_W / 2.0, (n["pos"] as Vector2).y, FlowGraph.BLK_OPEN_W, FlowGraph.BLK_OPEN_H)
+	var pos: Vector2 = n["pos"]
+	var w := FlowGraph.BLK_W if FlowGraph.is_block_node(n) else _node_w(n)
+	return Rect2(pos.x + w / 2.0 - FlowGraph.BLK_OPEN_W / 2.0, pos.y, FlowGraph.BLK_OPEN_W, FlowGraph.BLK_OPEN_H)
 
 func _new_id(type: String) -> String:
 	_id_seq += 1
 	return "%s_%d_%d" % [type, Time.get_ticks_msec() % 100000, _id_seq]
 
 ## 加节点（缺省槽=FlowGraph.make_node：trig=预设+形参；func=接续+形参；prop/tsel/flow/blk
-## 见内核；type=blk 时 kind=if/for）
+## 见内核；type=blk 时 kind=if/for/while）
 func add_node(type: String, pos: Vector2, kind := "if") -> String:
 	var id := _new_id(type)
 	var n := FlowGraph.make_node(type, pos, id, kind)
@@ -191,18 +208,18 @@ func set_node_op(id: String, op: String) -> void:
 	selection_changed.emit(n)
 	graph_changed.emit()
 
-## 【流程 F3】换代码块类型（如果⇄循环；块体链接保留——if→for 时「否则」链松开留在画布上）
+## 【流程 F3/m206】换语句种类（如果⇄循环⇄当…时；语句前接续与语块链接保留——if→for/while 时
+## 「否则」语块的首成员接续清空，成员留在原处）。不排版：成员坐标只由用户改。
 func set_node_block_kind(id: String, kind: String) -> void:
 	var n := get_node_by_id(id)
 	if n.is_empty() or not FlowGraph.is_block_node(n):
 		return
 	FlowGraph.set_block_kind(nodes, n, kind)
-	FlowGraph.block_layout(nodes, n)
 	queue_redraw()
 	selection_changed.emit(n)
 	graph_changed.emit()
 
-## 接续/外供来源的人读名（槽内文字与检查器共用）：块区口=「如果·则」；其余=来源节点标题
+## 接续/外供来源的人读名（槽内文字与检查器共用）：语块起点=「如果·则」；其余=来源节点标题
 func src_text(n: Dictionary, pi: int) -> String:
 	var ps: Array = n.get("params", [])
 	if pi >= ps.size():
@@ -219,74 +236,125 @@ func src_text(n: Dictionary, pi: int) -> String:
 		return "%s·%s" % [FlowScript.block_zh(FlowGraph.block_kind_of(src)), str(FlowGraph.PORT_ZH.get(port, port))]
 	return str(src.get("title", f))
 
-## —— 【m150】连线三操作辅助（切断手势/抓线重连）——
+## —— 连线表与折线几何 ——
 func _link_pts(a: Vector2, b: Vector2) -> PackedVector2Array:
 	var midx := (a.x + b.x) / 2.0
 	return PackedVector2Array([a, Vector2(midx, a.y), Vector2(midx, b.y), b])
 
-## 连线折点（源=src 的 port 出口〔""=右端口〕→ 目标第 pi 槽）：
-##   块区口→成员链首：沿区域框左侧通道下行再横向进入；
-##   成员（在块里）且来源不在它右侧：回形走线（出右口→右侧通道下行到两节点之间的
-##   间隙→横穿→左侧通道下行→进左口）；其余=既有八字折线。
-func _link_geo(src: Dictionary, port: String, dst: Dictionary, pi: int) -> PackedVector2Array:
-	var a := _port_body_out(src, port) if port != "" else _port_out(src)
-	var b := _port_in(dst, pi)
+## 【m206】全部连线：接续线/数据线={src, port, dst, pi, region:""}；
+## 语块终点线={src=末位成员, port:"", dst=语句节点, pi:-1, region=语块}
+func _wires() -> Array:
+	var out: Array = []
+	var gn := _gn()
+	for n0 in gn:
+		var n: Dictionary = n0
+		var ps: Array = n.get("params", [])
+		for pi in ps.size():
+			var p: Dictionary = ps[pi]
+			var f := str(p.get("from", ""))
+			if f == "":
+				continue
+			var src := get_node_by_id(f)
+			if not src.is_empty():
+				out.append({"src": src, "port": str(p.get("from_port", "")), "dst": n, "pi": pi, "region": ""})
+		if FlowGraph.is_block_node(n):
+			for port0 in FlowGraph.block_regions(n):
+				var tail := FlowGraph.block_end(gn, str(n["id"]), str(port0))
+				if not tail.is_empty():
+					out.append({"src": tail, "port": "", "dst": n, "pi": -1, "region": str(port0)})
+	return out
+
+## 连线折点：终点线=末成员右出口→横向到终点圆环正下/上方→进圆环；语块起点→首成员=沿起点
+## 纵坐标下行/上行再横向进入；其余=既有八字折线（成员位置由用户摆，不再有回形专用走线）
+func _link_geo(w: Dictionary) -> PackedVector2Array:
+	var src: Dictionary = w["src"]
+	var dst: Dictionary = w["dst"]
+	var pi := int(w.get("pi", 0))
+	var port := str(w.get("port", ""))
+	if pi < 0:
+		var e := _end_ring(dst, str(w.get("region", "")))
+		var a := _port_out(src)
+		return PackedVector2Array([a, Vector2(e.x, a.y), e])
 	if port != "":
-		return PackedVector2Array([a, Vector2(a.x, b.y), b])
-	if not FlowGraph.membership(nodes, dst).is_empty() and b.x <= a.x:
-		var xr := a.x + CHAN_R
-		var xl := b.x - (FlowGraph.BLK_PAD_IN - CHAN_L)
-		var yg := ((src["pos"] as Vector2).y + _node_h(src) + (dst["pos"] as Vector2).y) / 2.0
-		yg = maxf(yg, a.y + 4.0)
-		return PackedVector2Array([a, Vector2(xr, a.y), Vector2(xr, yg), Vector2(xl, yg), Vector2(xl, b.y), b])
-	return _link_pts(a, b)
+		var a0 := _start_ring(src, port)
+		var b0 := _port_in(dst, pi)
+		return PackedVector2Array([a0, Vector2(a0.x, b0.y), b0])
+	return _link_pts(_port_out(src), _port_in(dst, pi))
 
 func _seg_dist(p: Vector2, s0: Vector2, s1: Vector2) -> float:
 	return p.distance_to(Geometry2D.get_closest_point_to_segment(p, s0, s1))
 
-func _line_at(p: Vector2) -> Dictionary:
-	## p ±5px 内的连线（作者令：防点不到）——线=有 from 的槽的来源→本槽折线
-	for n in nodes:
-		for pi in n["params"].size():
-			var prm: Dictionary = n["params"][pi]
-			if str(prm.get("from", "")) == "":
-				continue
-			var src := get_node_by_id(str(prm["from"]))
-			if src.is_empty():
-				continue
-			var pts := _link_geo(src, str(prm.get("from_port", "")), n, pi)
-			for si in pts.size() - 1:
-				if _seg_dist(p, pts[si], pts[si + 1]) <= 5.0:
-					return {"to_id": str(n["id"]), "pi": pi, "old_from": str(prm["from"]), "port": str(prm.get("from_port", ""))}
-	return {}
+## p ±5px 内最近的连线（作者令：防点不到）；exclude_id=不算与它相连的线（拖动落点判定用）
+func _wire_at(p: Vector2, exclude_id := "") -> Dictionary:
+	var best := {}
+	var best_d := 5.0
+	for w0 in _wires():
+		var w: Dictionary = w0
+		if exclude_id != "" and (str((w["src"] as Dictionary).get("id", "")) == exclude_id or str((w["dst"] as Dictionary).get("id", "")) == exclude_id):
+			continue
+		var pts := _link_geo(w)
+		for si in pts.size() - 1:
+			var d := _seg_dist(p, pts[si], pts[si + 1])
+			if d <= best_d:
+				best_d = d
+				best = w
+	return best
 
-func unlink(to_id: String, pi: int) -> void:
+## 【m150 兼容形态】p ±5px 内的连线 → {"to_id", "pi", "old_from", "port"}（目标端/来源端 id）
+func _line_at(p: Vector2) -> Dictionary:
+	var w := _wire_at(p)
+	if w.is_empty():
+		return {}
+	return {"to_id": str((w["dst"] as Dictionary)["id"]), "pi": int(w["pi"]),
+		"old_from": str((w["src"] as Dictionary)["id"]), "port": str(w.get("port", ""))}
+
+## 【m206】p 命中的「语块终点」圆环 → {"blk", "port"}（空=没命中）
+func _end_ring_at(p: Vector2) -> Dictionary:
+	var best := {}
+	var best_d := FlowGraph.RING_HIT
+	for n0 in nodes:
+		var blk: Dictionary = n0
+		if not FlowGraph.is_block_node(blk):
+			continue
+		for port0 in FlowGraph.block_regions(blk):
+			var d := p.distance_to(_end_ring(blk, str(port0)))
+			if d <= best_d:
+				best_d = d
+				best = {"blk": blk, "port": str(port0)}
+	return best
+
+## 断开 to_id 第 pi 槽的来线；【m206】pi<0=断开语句节点 region 语块的终点线（末位成员离开语块）
+func unlink(to_id: String, pi: int, region := "") -> void:
 	var n := get_node_by_id(to_id)
-	if n.is_empty() or pi >= n["params"].size():
+	if n.is_empty():
 		return
-	n["params"][pi]["from"] = ""
-	n["params"][pi]["from_port"] = ""
+	if pi < 0:
+		var tail := FlowGraph.block_end(nodes, to_id, region)
+		if not tail.is_empty():
+			FlowGraph.detach_node(nodes, tail)
+	elif pi < (n["params"] as Array).size():
+		n["params"][pi]["from"] = ""
+		n["params"][pi]["from_port"] = ""
 	queue_redraw()
 	graph_changed.emit()
 
+## 右键切断手势的一个手势段：与之相交的连线全部断开（只断不接——终点线被切=末位成员离开语块）
 func _cut_segment(p0: Vector2, p1: Vector2) -> void:
-	## 右键手势：与手势段 [p0,p1] 相交的连线全部切断
 	var cut := false
-	for n in nodes:
-		for pi in n["params"].size():
-			var prm: Dictionary = n["params"][pi]
-			if str(prm.get("from", "")) == "":
-				continue
-			var src := get_node_by_id(str(prm["from"]))
-			if src.is_empty():
-				continue
-			var pts := _link_geo(src, str(prm.get("from_port", "")), n, pi)
-			for si in pts.size() - 1:
-				if Geometry2D.segment_intersects_segment(p0, p1, pts[si], pts[si + 1]) != null:
+	for w0 in _wires():
+		var w: Dictionary = w0
+		var pts := _link_geo(w)
+		for si in pts.size() - 1:
+			if Geometry2D.segment_intersects_segment(p0, p1, pts[si], pts[si + 1]) != null:
+				var dst: Dictionary = w["dst"]
+				if int(w["pi"]) < 0:
+					FlowGraph.detach_node(nodes, w["src"])
+				else:
+					var prm: Dictionary = dst["params"][int(w["pi"])]
 					prm["from"] = ""
 					prm["from_port"] = ""
-					cut = true
-					break
+				cut = true
+				break
 	if cut:
 		graph_changed.emit()
 	queue_redraw()
@@ -295,8 +363,8 @@ func _cut_segment(p0: Vector2, p1: Vector2) -> void:
 func _shape_ok(a: String, b: String) -> bool:
 	return a == b or a == SHAPE_ANY or b == SHAPE_ANY
 
-## 连接：from_id 的出口 → to_id 第 pi 槽。【流程 F3】port=块区口（body/else）时写入
-## from_port（仅「接续」槽接自代码块有效）；其余来源=清掉旧标记（块右侧出口=块后接续）
+## 连接：from_id 的出口 → to_id 第 pi 槽。port=语块起点（body/else）时=该节点成为这个语块的首位
+## （原首位接在它后面——插入类动作，见头注）；其余来源=清掉旧标记（语句右侧出口=语句后接续）
 func try_connect(from_id: String, to_id: String, pi: int, port := "") -> bool:
 	var src := get_node_by_id(from_id)
 	var dst := get_node_by_id(to_id)
@@ -321,8 +389,7 @@ func try_connect(from_id: String, to_id: String, pi: int, port := "") -> bool:
 		src["out_dtype"] = dd
 		src["gen_used"] = true
 	if fp != "":
-		## 【流程 F3】接自块区口=成为该区域成员链的首节点（原链首接到它后面；它原先在
-		## 别处=先抽出——block_insert 内含）；块是自己的后代=拒绝
+		## 接自语块起点=成为该语块的首位（它原先在别处=先摘下，原位只断不接）；放进自己的语块=拒绝
 		if FlowGraph.block_insert(nodes, src, dst, port, 0) < 0:
 			queue_redraw()
 			return false
@@ -333,25 +400,41 @@ func try_connect(from_id: String, to_id: String, pi: int, port := "") -> bool:
 	graph_changed.emit()
 	return true
 
-## 删除选中节点。【流程 F3】拼链：下游接到它的上游（链不断）；删代码块=块体成员
-## 留在画布上（成员之间保持相连）；仍引用它的数据线断开
+## 【m206】把 src_id 的右侧出口接到语句节点的「语块终点」圆环＝它成为该语块末位
+func connect_end(src_id: String, blk_id: String, port: String) -> bool:
+	var src := get_node_by_id(src_id)
+	var blk := get_node_by_id(blk_id)
+	if src.is_empty() or blk.is_empty() or not FlowGraph.set_end(nodes, blk, src, port):
+		queue_redraw()
+		return false
+	queue_redraw()
+	graph_changed.emit()
+	return true
+
+## 【m206】把节点插到一条接续连线上（上游→它→原下游）；w={src, port}（_wire_at/ring 之外的落点）
+func insert_on_wire(node_id: String, w: Dictionary) -> bool:
+	var n := get_node_by_id(node_id)
+	if n.is_empty() or w.is_empty() or not w.has("src"):
+		return false
+	if not FlowGraph.insert_after(nodes, w["src"], str(w.get("port", "")), n):
+		queue_redraw()
+		return false
+	queue_redraw()
+	graph_changed.emit()
+	return true
+
+## 删除选中节点——【m206】只断不接：指向它的接续线/数据线全部清空，下游保持断开（作者：
+## 删去之后自动分配连接"更糟糕且危险"）；删的是语句节点=各语块首成员与语句后接续一并断开，
+## 成员留在画布上原处
 func delete_selected() -> void:
 	if sel_id == "":
 		return
 	var n := get_node_by_id(sel_id)
-	if not n.is_empty() and FlowGraph.is_block_node(n):
-		FlowGraph.block_release(nodes, n)
 	if not n.is_empty():
-		FlowGraph.extract_node(nodes, n)
-	for m in nodes:
-		for p in m["params"]:
-			if str(p.get("from", "")) == sel_id:
-				p["from"] = ""
-				p["from_port"] = ""
+		FlowGraph.disconnect_all(nodes, n)
 	nodes = nodes.filter(func(x): return x["id"] != sel_id)
 	sel_id = ""
 	_drag_node = ""
-	_drag_from_blk = {}
 	_drop_target = {}
 	queue_redraw()
 	selection_changed.emit({})
@@ -368,7 +451,6 @@ func deserialize(txt: String) -> bool:
 	nodes = FlowScriptStore.nodes_from_plain(d["nodes"])
 	sel_id = ""
 	_drag_node = ""
-	_drag_from_blk = {}
 	_drop_target = {}
 	queue_redraw()
 	graph_changed.emit()
@@ -378,14 +460,13 @@ func set_nodes(new_nodes: Array) -> void:
 	nodes = new_nodes.duplicate(false)
 	sel_id = ""
 	_drag_node = ""
-	_drag_from_blk = {}
 	_drop_target = {}
 	queue_redraw()
 	graph_changed.emit()
 
 ## —— 绘制 ——
-## 【流程 F3】内容范围 → 最小尺寸（外层 ScrollContainer 据此出滚动条——链/代码块超出可视区
-## 仍可到达；未超出=保持可视区大小，不出无意义的滚动条）
+## 内容范围 → 最小尺寸（外层 ScrollContainer 据此出滚动条——链/语句节点超出可视区仍可到达；
+## 未超出=保持可视区大小，不出无意义的滚动条）
 func _update_content_size() -> void:
 	var mx := 380.0
 	var my := 280.0
@@ -409,8 +490,8 @@ func _draw() -> void:
 	while gy < size.y:
 		draw_line(Vector2(0, gy), Vector2(size.x, gy), grid, 1.0)
 		gy += 32.0
-	## 【流程 F3】节点绘制序：代码块先画（外层块先于内层块——按面积降序）→ 连线在其上
-	## （块内成员链的回形线要压在块面板上、又被成员节点压住）→ 普通节点最后
+	## 【流程 F3】节点绘制序：语句节点先画（外层先于内层——按外框面积降序）→ 连线在其上
+	## → 普通节点最后
 	var blks: Array = []
 	for n0 in nodes:
 		if FlowGraph.is_block_node(n0):
@@ -421,24 +502,28 @@ func _draw() -> void:
 		return ra.size.x * ra.size.y > rb.size.x * rb.size.y)
 	for nb in blks:
 		_draw_block(nb)
-	## 连线——接续线（流程形）与数据线都画
-	for n in nodes:
-		for pi in n["params"].size():
-			var p: Dictionary = n["params"][pi]
-			if str(p.get("from", "")) != "":
-				var src := get_node_by_id(str(p["from"]))
-				if src.is_empty():
-					continue
-				_draw_poly(_link_geo(src, str(p.get("from_port", "")), n, pi))
+	## 连线——接续线（流程形）与数据线都画；语块终点线=红系（读成右花括号的封口）
+	for w0 in _wires():
+		var w: Dictionary = w0
+		if int(w["pi"]) < 0:
+			var epts := _link_geo(w)
+			draw_polyline(epts, C_BLOCK_TITLE, 1.6, true)
+			draw_circle(epts[2], 4.0, C_BLOCK_TITLE)
+		else:
+			_draw_poly(_link_geo(w))
 	if _link_from != "":
 		var src2 := get_node_by_id(_link_from)
 		if not src2.is_empty():
-			var a0 := _port_body_out(src2, _link_port) if _link_port != "" else _port_out(src2)
+			var a0 := _start_ring(src2, _link_port) if _link_port != "" else _port_out(src2)
 			_draw_poly(_link_pts(a0, _link_pos), true)
 	if _rewire.size() > 0:
 		var tgt := get_node_by_id(str(_rewire["to_id"]))
 		if not tgt.is_empty():
-			_draw_poly(_link_pts(_rewire_pos, _port_in(tgt, int(_rewire["pi"]))), true) ## 抓线重连预览
+			if int(_rewire["pi"]) < 0:
+				var e0 := _end_ring(tgt, str(_rewire.get("port", "")))
+				_draw_poly(PackedVector2Array([_rewire_pos, Vector2(e0.x, _rewire_pos.y), e0]), true)
+			else:
+				_draw_poly(_link_pts(_rewire_pos, _port_in(tgt, int(_rewire["pi"]))), true) ## 抓线重连预览
 	for n2 in nodes:
 		if not FlowGraph.is_block_node(n2):
 			_draw_node(n2)
@@ -481,9 +566,8 @@ func _draw_poly(pts: PackedVector2Array, preview := false) -> void:
 	draw_polyline(pts, col, 1.6, true)
 	draw_circle(pts[pts.size() - 1], 4.0, col)
 
-## 【流程 F3】顶部开口：设计稿板05=顶边正中 24×8 的「口」（底 #3a1420·红边，压在节点
-## 顶边上——作者批复"有分支或代码块（if/for）→顶部开口"）；hot=拖动中的节点正悬在它
-## 上方（安放口高亮=琥珀）
+## 顶部开口：设计稿板05=顶边正中 24×8 的「口」（底 #3a1420·红边，压在节点顶边上——作者批复
+## "有分支或代码块（if/for）→顶部开口"）；hot=拖动中的节点正悬在它上（安放口高亮=琥珀）
 func _draw_open(rc: Rect2, hot: bool) -> void:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = C_ACCENT2 if hot else C_OPEN_BG
@@ -491,6 +575,12 @@ func _draw_open(rc: Rect2, hot: bool) -> void:
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(2)
 	draw_style_box(sb, rc.grow(1.0)) ## 外扩 1px=盖住节点自身的顶边线，读成开在边上的口
+
+## 【m206】语块起点/终点圆环（流程形圆环·红系；hot=拖动落点=琥珀）
+func _draw_ring(c: Vector2, hot: bool) -> void:
+	if hot:
+		draw_circle(c, 7.0, Color(C_ACCENT2, 0.35))
+	draw_arc(c, 5.0, 0, TAU, 16, C_ACCENT2 if hot else C_BLOCK_TITLE, 2.0, true)
 
 func _draw_node(n: Dictionary) -> void:
 	var pos: Vector2 = n["pos"]
@@ -512,7 +602,7 @@ func _draw_node(n: Dictionary) -> void:
 	body.set_border_width_all(2 if sel else 1)
 	body.set_corner_radius_all(6)
 	draw_style_box(body, rect)
-	## 顶部开口（旧 flow 块——分支/循环请用代码块）
+	## 顶部开口（旧 flow 块——分支/循环请用语句节点）
 	if n.get("top_open", false):
 		_draw_open(_open_rect(n), false)
 	## 标题行（右侧=节点等级小标）
@@ -527,12 +617,13 @@ func _draw_node(n: Dictionary) -> void:
 	_draw_shape(_port_out(n), str(n.get("out_dtype", "flow")), gen)
 	_draw_slots(n, w)
 
-## 【流程 F3】代码块：面板+顶部开口+标题行+接续/头部位+嵌套框内的区域（则/否则/循环体）
+## 【流程 F3/m206】语句节点：外框（包住语块成员的视觉框）+顶部开口+标题行+接续/括号槽+
+## 每个语块一个框（标题行左端=「语块起点」圆环，右端=「语块终点」圆环）。成员由用户自己摆。
 func _draw_block(n: Dictionary) -> void:
-	var rs: Dictionary = FlowGraph.block_rects(nodes, n)
+	var rs: Dictionary = FlowGraph.block_rects(_gn(), n)
 	var frame: Rect2 = rs["frame"]
-	var pos := frame.position
-	var w := frame.size.x
+	var pos: Vector2 = n["pos"]
+	var w := FlowGraph.BLK_W
 	var nid := str(n["id"])
 	var sel: bool = nid == sel_id
 	var body := StyleBoxFlat.new()
@@ -548,40 +639,47 @@ func _draw_block(n: Dictionary) -> void:
 	body.set_border_width_all(2 if sel else 1)
 	body.set_corner_radius_all(6)
 	draw_style_box(body, frame)
-	var hot_blk := not _drop_target.is_empty() and str((_drop_target["blk"] as Dictionary).get("id", "")) == nid
-	_draw_open(_open_rect(n), hot_blk) ## 安放口：拖动中的节点悬在本块上=高亮
-	## 标题行（右侧=块内最高操作等级小标）
+	var hot: Dictionary = {}
+	if _drag_node != "" and _drop_target.has("blk") and str((_drop_target["blk"] as Dictionary).get("id", "")) == nid:
+		hot = _drop_target
+	_draw_open(_open_rect(n), str(hot.get("kind", "")) == "open") ## 安放口：拖动中的节点悬在它上=高亮
+	## 标题行（右侧=语块内最高操作等级小标）
 	draw_string(ThemeDB.fallback_font, pos + Vector2(10, 18), str(n["title"]),
 		HORIZONTAL_ALIGNMENT_LEFT, w - 96.0, 12, C_BLOCK_TITLE)
 	var tag := _level_tag(n)
 	if tag != "":
 		draw_string(ThemeDB.fallback_font, pos + Vector2(w - 92.0, 18), tag,
 			HORIZONTAL_ALIGNMENT_RIGHT, 84.0, 10, C_TEXT_DIM)
-	## 右端口=块后接续
+	## 右端口=语句后接续（头部右缘）
 	_draw_shape(_port_out(n), str(n.get("out_dtype", "flow")), bool(n.get("gen_used", false)))
-	## 区域（嵌套框）：标题行+区口；空区域=安放提示；悬停落点=琥珀高亮
-	for port in FlowGraph.block_regions(n):
-		var r: Rect2 = rs[port]
-		var inner := Rect2(r.position.x, r.position.y + FlowGraph.BLK_ROW, r.size.x, r.size.y - FlowGraph.BLK_ROW)
-		var hot: bool = hot_blk and str(_drop_target.get("port", "")) == str(port)
+	for port0 in FlowGraph.block_regions(n):
+		var port := str(port0)
+		var r: Rect2 = (rs[port] as Dictionary)["frame"]
+		var hk := str(hot.get("kind", "")) if str(hot.get("port", "")) == port else ""
 		var rb := StyleBoxFlat.new()
-		rb.bg_color = Color(0, 0, 0, 0.22) ## 区域=块底色上压暗一层
-		rb.border_color = C_ACCENT2 if hot else C_REGION_BORDER
-		rb.set_border_width_all(2 if hot else 1)
+		rb.bg_color = Color(0, 0, 0, 0.22) ## 语块=语句底色上压暗一层
+		rb.border_color = C_ACCENT2 if hk != "" else C_REGION_BORDER
+		rb.set_border_width_all(2 if hk != "" else 1)
 		rb.set_corner_radius_all(4)
-		draw_style_box(rb, inner)
-		_draw_shape(_port_body_out(n, port), "flow")
-		draw_string(ThemeDB.fallback_font, Vector2(r.position.x + 14.0, r.position.y + 14.0),
-			"◂ " + FlowGraph.region_title(n, port), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_ACCENT2 if hot else C_TEXT_DIM)
+		draw_style_box(rb, r)
+		draw_string(ThemeDB.fallback_font, Vector2(r.position.x + 20.0, r.position.y + 14.0),
+			"语块·" + FlowGraph.region_title(n, port), HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 70.0, 10, C_BLOCK_TEXT)
+		_draw_ring(_start_ring(n, port), hk == "start")
+		_draw_ring(_end_ring(n, port), hk == "end")
+		draw_string(ThemeDB.fallback_font, Vector2(r.end.x - 42.0, r.position.y + 14.0),
+			"终点", HORIZONTAL_ALIGNMENT_RIGHT, 28.0, 10, C_BLOCK_TEXT)
 		if FlowGraph.block_members(nodes, nid, port).is_empty():
-			draw_string(ThemeDB.fallback_font, Vector2(inner.position.x + 10.0, inner.position.y + 19.0),
-				"（空）把操作节点拖到块的顶部开口或这里＝放进块体", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(C_TEXT_DIM, 0.8))
+			draw_string(ThemeDB.fallback_font, Vector2(r.position.x + 12.0, r.position.y + FlowGraph.BLK_ROW + 20.0),
+				"（空语块）节点拖到「起点」/顶部开口＝接最前，拖到「终点」＝接最后，拖到连线上＝插进那条线",
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(C_TEXT_DIM, 0.8))
 	_draw_slots(n, w)
 
-## 参数槽（空缺安放参数元件——conn=左端口圆环+接续来源；value=形状字形+名称+内嵌框）
+## 参数槽（空缺安放参数元件——conn=左端口圆环+接续来源；value=形状字形+名称+内嵌框）。
+## 【m206】语句节点的头部位=括号：槽名画成「( 条件 )」
 func _draw_slots(n: Dictionary, w: float) -> void:
 	var pos: Vector2 = n["pos"]
 	var ps: Array = n.get("params", [])
+	var is_blk := FlowGraph.is_block_node(n)
 	for pi in ps.size():
 		var p: Dictionary = ps[pi]
 		var py := pos.y + 30.0 + pi * 20.0
@@ -609,7 +707,7 @@ func _draw_slots(n: Dictionary, w: float) -> void:
 					"%s ← %s" % [p["name"], src2],
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TRIG)
 			else:
-				var label := str(p["name"])
+				var label := ("(" + str(p["name"]) + ")") if (is_blk and pi > 0) else str(p["name"])
 				draw_string(ThemeDB.fallback_font, inner.position + Vector2(4, 12), label,
 					HORIZONTAL_ALIGNMENT_LEFT, 78.0, 10, C_TEXT_DIM)
 				var box := Rect2(inner.position.x + 82.0, py + 1.0, inner.size.x - 92.0, 14.0)
@@ -629,29 +727,15 @@ func _draw_slots(n: Dictionary, w: float) -> void:
 				draw_string(ThemeDB.fallback_font, Vector2(inner.end.x - 16.0, inner.end.y - 4.0),
 					"▾" if is_preset else "…", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TEXT_DIM)
 
-## 【流程 F3】拖动落点提示：目标区域琥珀框+插入位横线
+## 【m206】拖动落点提示：落在连线上=那条线加粗琥珀（圆环/顶部开口的高亮在 _draw_block 里）
 func _draw_drop_hint() -> void:
 	if _drag_node == "" or _drop_target.is_empty():
 		return
-	var tblk: Dictionary = _drop_target.get("blk", {})
-	var port := str(_drop_target.get("port", ""))
-	if tblk.is_empty() or not FlowGraph.block_regions(tblk).has(port):
-		return
-	var r: Rect2 = FlowGraph.block_rects(nodes, tblk)[port]
-	var inner := Rect2(r.position.x + 1.0, r.position.y + FlowGraph.BLK_ROW + 1.0, r.size.x - 2.0, r.size.y - FlowGraph.BLK_ROW - 2.0)
-	var chain := FlowGraph.block_members(nodes, str(tblk.get("id", "")), port)
-	var idx := int(_drop_target.get("index", 0))
-	var iy := inner.position.y + 2.0
-	if idx < chain.size():
-		iy = ((chain[idx].get("pos", Vector2.ZERO)) as Vector2).y - FlowGraph.BLK_GAP / 2.0
-	elif not chain.is_empty():
-		var last: Dictionary = chain[chain.size() - 1]
-		iy = ((last.get("pos", Vector2.ZERO)) as Vector2).y + _node_h(last) + FlowGraph.BLK_GAP / 2.0
-	iy = clampf(iy, inner.position.y, inner.end.y)
-	draw_line(Vector2(inner.position.x + 8.0, iy), Vector2(inner.end.x - 8.0, iy), C_ACCENT2, 2.0)
-	draw_circle(Vector2(inner.position.x + 8.0, iy), 3.0, C_ACCENT2)
+	if str(_drop_target.get("kind", "")) == "wire":
+		draw_polyline(_link_geo(_drop_target), C_ACCENT2, 3.5, true)
+		draw_circle(_drop_at, 5.0, C_ACCENT2)
 
-## 节点等级小标（触发器=预设等级；操作=操作等级；代码块=块内最高操作等级；其余空）
+## 节点等级小标（触发器=预设等级；操作=操作等级；语句节点=语块内最高操作等级；其余空）
 func _level_tag(n: Dictionary) -> String:
 	var lv := -1
 	match str(n["type"]):
@@ -676,37 +760,242 @@ func _block_max_level(blk: Dictionary) -> int:
 
 ## —— 交互 ——
 func _hit_node(p: Vector2) -> Dictionary:
-	## 普通节点优先（后加的先命中）；代码块=最内层优先（点到块体内=选成员或内层块）
-	var best := {}
-	var best_area := INF
+	## 普通节点优先（后加的先命中）；语句节点=最内层优先（点到框内=选成员或内层语句）
 	for i in nodes.size():
 		var n: Dictionary = nodes[nodes.size() - 1 - i]
-		if not _node_rect(n).has_point(p):
-			continue
-		if not FlowGraph.is_block_node(n):
+		if not FlowGraph.is_block_node(n) and _node_rect(n).has_point(p):
 			return n
+	var best := {}
+	var best_area := INF
+	for n0 in nodes:
+		var n: Dictionary = n0
+		if not FlowGraph.is_block_node(n):
+			continue
 		var rc := _node_rect(n)
-		var a := rc.size.x * rc.size.y
-		if a < best_area:
-			best_area = a
-			best = n
+		if rc.has_point(p):
+			var a := rc.size.x * rc.size.y
+			if a < best_area:
+				best_area = a
+				best = n
 	return best
 
-## 【流程 F3】p ±8px 内的块区口 → {"blk", "port"}
-func _hit_body_port(p: Vector2) -> Dictionary:
-	for n in nodes:
-		if not FlowGraph.is_block_node(n):
-			continue
-		for port in FlowGraph.block_regions(n):
-			if p.distance_to(_port_body_out(n, port)) <= 8.0:
-				return {"blk": n, "port": port}
-	return {}
+## 【m206】拖动落点（按下点 p、被拖节点 _drag_node）：圆环（顶部开口/起点/终点）优先，其次接续
+## 连线 ±5px（数据线不算——只有接续线能插节点）；与被拖节点相连的线不算
+func _drop_target_at(p: Vector2) -> Dictionary:
+	var ring := FlowGraph.ring_drop_target(_gn(), p, _drag_node)
+	if not ring.is_empty():
+		return ring
+	var w := _wire_at(p, _drag_node)
+	if w.is_empty():
+		return {}
+	var pi := int(w["pi"])
+	if pi >= 0 and str(((w["dst"] as Dictionary)["params"] as Array)[pi].get("name", "")) != FlowGraph.SLOT_EXEC:
+		return {}
+	w["kind"] = "wire"
+	return w
+
+func _start_drag(hitn: Dictionary, p: Vector2) -> void:
+	sel_id = str(hitn["id"])
+	_drag_node = sel_id
+	_geo_excl = ""
+	_drag_off = p - (hitn["pos"] as Vector2)
+	_drag_moved = false
+	_drop_at = p
+	_drop_target = {}
+	queue_redraw()
+	selection_changed.emit(get_node_by_id(sel_id))
+
+## 【流程 F3/m206】拖动落定：落点在顶部开口/起点圆环=接到该语块最前；终点圆环=接到最后；
+## 接续连线上=插进那条线；其它位置=只是移动（不改任何线）。只点未拖=不当作落放
+func _drop_node(p: Vector2) -> void:
+	if _drag_node == "" or not _drag_moved:
+		return
+	var n := get_node_by_id(_drag_node)
+	if n.is_empty():
+		return
+	var tgt := _drop_target_at(p)
+	if tgt.is_empty():
+		return
+	var kind := str(tgt.get("kind", ""))
+	if kind == "open" or kind == "start":
+		FlowGraph.block_insert(nodes, tgt["blk"], n, str(tgt.get("port", "")), 0)
+	elif kind == "end":
+		FlowGraph.set_end(nodes, tgt["blk"], n, str(tgt.get("port", "")))
+	elif kind == "wire":
+		FlowGraph.insert_after(nodes, tgt["src"], str(tgt.get("port", "")), n)
+	else:
+		return
+	graph_changed.emit()
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		var mb := event as InputEventMouseButton
+		if mb.pressed:
+			## 【m206】圆环优先：语块起点=从它拉线；语块终点（语块已有成员）=抓住终点线重连
+			var ring: Dictionary = FlowGraph.ring_drop_target(nodes, mb.position, "")
+			if not ring.is_empty():
+				var rb: Dictionary = ring["blk"]
+				sel_id = str(rb["id"])
+				if str(ring["kind"]) == "start":
+					_link_from = sel_id
+					_link_port = str(ring["port"])
+					_link_pos = mb.position
+					_drag_node = ""
+					queue_redraw()
+					selection_changed.emit(get_node_by_id(sel_id))
+					return
+				if str(ring["kind"]) == "end":
+					var tail := FlowGraph.block_end(nodes, sel_id, str(ring["port"]))
+					if not tail.is_empty():
+						_rewire = {"to_id": sel_id, "pi": -1, "old_from": str(tail["id"]), "port": str(ring["port"])}
+						_rewire_pos = mb.position
+						_drag_node = ""
+						queue_redraw()
+						selection_changed.emit(get_node_by_id(sel_id))
+						return
+				if str(ring["kind"]) == "open":
+					_start_drag(rb, mb.position)
+					return
+			var hitn := _hit_node(mb.position)
+			## 右端口按下=开始拉线（优先）
+			if not hitn.is_empty() and mb.position.distance_to(_port_out(hitn)) <= 8.0:
+				sel_id = str(hitn["id"])
+				_link_from = sel_id
+				_link_port = ""
+				_link_pos = mb.position
+				_drag_node = ""
+				queue_redraw()
+				selection_changed.emit(get_node_by_id(sel_id))
+				return
+			## 【m150】已有线 ±5px 命中=抓线重连（目标端固定拖源端）
+			var lw := _wire_at(mb.position)
+			if not lw.is_empty():
+				_rewire = {"to_id": str((lw["dst"] as Dictionary)["id"]), "pi": int(lw["pi"]),
+					"old_from": str((lw["src"] as Dictionary)["id"]), "port": str(lw.get("port", ""))}
+				_rewire_pos = mb.position
+				queue_redraw()
+				return
+			## 【m165 A12 v2】双击 value 形参槽=节点内输入框（【流程 F1】预设槽=选框）
+			if mb.double_click and not hitn.is_empty():
+				var ps0: Array = hitn.get("params", [])
+				for pi0 in ps0.size():
+					var p0: Dictionary = ps0[pi0]
+					if p0["kind"] != "conn" and _param_slot_rect(hitn, pi0).has_point(mb.position):
+						_open_param_editor(hitn, pi0)
+						return
+			if hitn.is_empty():
+				sel_id = ""
+				queue_redraw()
+				selection_changed.emit({})
+				return
+			_start_drag(hitn, mb.position)
+		else:
+			if _link_from != "":
+				## 松开：命中某节点左端口范围=连接（形状校验内含于 try_connect）
+				## 【流程 F1】conn 槽（接续）与 value 槽（外供）都可作落点
+				var done := false
+				for n in nodes:
+					if n["id"] == _link_from or done:
+						continue
+					for pi in n["params"].size():
+						var p: Dictionary = n["params"][pi]
+						if (p["kind"] == "conn" or p["kind"] == "value") and mb.position.distance_to(_port_in(n, pi)) <= 10.0:
+							done = try_connect(_link_from, str(n["id"]), pi, _link_port)
+							break
+				if not done and _link_port == "":
+					## 【m206】落在「语块终点」圆环上=它成为该语块末位
+					var er := _end_ring_at(mb.position)
+					if not er.is_empty():
+						connect_end(_link_from, str((er["blk"] as Dictionary)["id"]), str(er["port"]))
+				_link_from = ""
+				_link_port = ""
+			elif _rewire.size() > 0:
+				if int(_rewire["pi"]) < 0:
+					## 【m206】终点线重连：落到某节点右侧出口=它成为末位；落在空白=末位成员离开语块
+					var done3 := false
+					for n3 in nodes:
+						if str(n3["id"]) == str(_rewire["to_id"]):
+							continue
+						if mb.position.distance_to(_port_out(n3)) <= 8.0:
+							var blk3 := get_node_by_id(str(_rewire["to_id"]))
+							var src3: Dictionary = n3
+							if not blk3.is_empty() and FlowGraph.set_end(nodes, blk3, src3, str(_rewire["port"])):
+								done3 = true
+							break
+					if not done3:
+						var tail3 := get_node_by_id(str(_rewire["old_from"]))
+						if not tail3.is_empty():
+							FlowGraph.detach_node(nodes, tail3)
+					graph_changed.emit()
+				else:
+					## 【m150】重连落定：命中右端口=新源（try_connect 形状校验）；命中空白=断开
+					## （作者令：重连/断开两种落定）——只改这一条线，别处不接
+					var done2 := false
+					for n2 in nodes:
+						if str(n2["id"]) == str(_rewire["to_id"]):
+							continue
+						if mb.position.distance_to(_port_out(n2)) <= 8.0:
+							if try_connect(str(n2["id"]), str(_rewire["to_id"]), int(_rewire["pi"]), str(_rewire.get("port", ""))):
+								done2 = true
+							break
+					if not done2:
+						unlink(str(_rewire["to_id"]), int(_rewire["pi"]))
+				_rewire = {}
+			else:
+				_drop_node(mb.position)
+			_drag_node = ""
+			_drop_target = {}
+			queue_redraw()
+	elif event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
+		## 【m150 作者令】右键绘制切断连线手势；直接点击线 ±5px 也断
+		var rb := event as InputEventMouseButton
+		if rb.pressed:
+			_cut_active = true
+			_cut_moved = false
+			_cut_from = rb.position
+			_cut_last = rb.position
+			var lw2 := _wire_at(rb.position)
+			if not lw2.is_empty():
+				unlink(str((lw2["dst"] as Dictionary)["id"]), int(lw2["pi"]), str(lw2.get("region", "")))
+		else:
+			_cut_active = false
+	elif event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if _link_from != "":
+			_link_pos = mm.position
+			queue_redraw()
+		elif _rewire.size() > 0:
+			_rewire_pos = mm.position
+			queue_redraw()
+		elif _drag_node != "":
+			var n := get_node_by_id(_drag_node)
+			if not n.is_empty():
+				_drop_at = mm.position
+				_drag_moved = true
+				if FlowGraph.is_block_node(n):
+					FlowGraph.block_shift(nodes, n, (mm.position - _drag_off) - (n["pos"] as Vector2)) ## 整块平移
+				else:
+					n["pos"] = mm.position - _drag_off
+				_drop_target = _drop_target_at(_drop_at)
+				queue_redraw()
+		elif _cut_active:
+			_cut_segment(_cut_last, mm.position) ## 手势段段相交检测
+			_cut_last = mm.position
+			if _cut_last.distance_to(_cut_from) > 6.0:
+				_cut_moved = true
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_MOUSE_EXIT and _drag_node != "":
+		_drop_node(_drop_at) ## 拖出画布=按最后位置落定（不留半路）
+		_drag_node = ""
+		_drop_target = {}
+		queue_redraw()
 
 ## 【m165 A12 v2】节点内形参输入框：双击 value 槽=LineEdit 覆盖槽位，
 ## 提交（回车/失焦）写回参数值并清除外供线（输入框优先）；Esc=取消。
 func _param_slot_rect(n: Dictionary, pi: int) -> Rect2:
 	var w := _node_w(n)
-	return Rect2(n["pos"].x + 12.0, n["pos"].y + 30.0 + pi * 20.0, w - 24.0, 16.0)
+	return Rect2((n["pos"] as Vector2).x + 12.0, (n["pos"] as Vector2).y + 30.0 + pi * 20.0, w - 24.0, 16.0)
 
 func _open_param_editor(n: Dictionary, pi: int) -> void:
 	if pi >= (n["params"] as Array).size():
@@ -804,158 +1093,4 @@ func _close_param_editor(apply: bool) -> void:
 		_commit_param_editor()
 	else:
 		le.queue_free()
-		queue_redraw()
-
-## 【流程 F3】拖动落定：落点在某块区域/顶部开口=收进该块（含块内换序、换区域、嵌套）；
-## 落在所有块外且原本在块里=移出（链不断——下游接到它的上游）；只点未拖=不当作落放
-func _drop_node() -> void:
-	if _drag_node == "" or not _drag_moved:
-		return
-	var n := get_node_by_id(_drag_node)
-	if n.is_empty():
-		return
-	var tgt := FlowGraph.block_drop_target(nodes, _drop_at, _drag_node)
-	if not tgt.is_empty():
-		var tblk: Dictionary = tgt.get("blk", {})
-		if not tblk.is_empty() and FlowGraph.block_insert(nodes, tblk, n, str(tgt.get("port", "")), int(tgt.get("index", 0))) >= 0:
-			FlowGraph.block_layout(nodes, tblk)
-			graph_changed.emit()
-			return
-	if not _drag_from_blk.is_empty():
-		FlowGraph.extract_node(nodes, n)
-		graph_changed.emit()
-
-func _gui_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-		var mb := event as InputEventMouseButton
-		if mb.pressed:
-			var hitn := _hit_node(mb.position)
-			## 【流程 F3】块区口按下=从该区域拉线（接到某节点的「接续」槽=它成为该区域成员链首）
-			var mk := _hit_body_port(mb.position)
-			if not mk.is_empty():
-				sel_id = str((mk["blk"] as Dictionary)["id"])
-				_link_from = sel_id
-				_link_port = str(mk["port"])
-				_link_pos = mb.position
-				_drag_node = ""
-				queue_redraw()
-				selection_changed.emit(get_node_by_id(sel_id))
-				return
-			## 右端口按下=开始拉线（优先）
-			if not hitn.is_empty() and mb.position.distance_to(_port_out(hitn)) <= 8.0:
-				sel_id = str(hitn["id"])
-				_link_from = sel_id
-				_link_port = ""
-				_link_pos = mb.position
-				_drag_node = ""
-				queue_redraw()
-				selection_changed.emit(get_node_by_id(sel_id))
-				return
-			## 【m150】已有线 ±5px 命中=抓线重连（目标端固定拖源端）
-			var lw := _line_at(mb.position)
-			if not lw.is_empty():
-				_rewire = lw
-				_rewire_pos = mb.position
-				queue_redraw()
-				return
-			## 【m165 A12 v2】双击 value 形参槽=节点内输入框（【流程 F1】预设槽=选框）
-			if mb.double_click and not hitn.is_empty():
-				var ps0: Array = hitn.get("params", [])
-				for pi0 in ps0.size():
-					var p0: Dictionary = ps0[pi0]
-					if p0["kind"] != "conn" and _param_slot_rect(hitn, pi0).has_point(mb.position):
-						_open_param_editor(hitn, pi0)
-						return
-			if hitn.is_empty():
-				sel_id = ""
-				queue_redraw()
-				selection_changed.emit({})
-				return
-			sel_id = str(hitn["id"])
-			_drag_node = sel_id
-			_drag_off = mb.position - hitn["pos"]
-			_drag_moved = false
-			_drag_from_blk = FlowGraph.membership(nodes, hitn)
-			_drop_target = {}
-			queue_redraw()
-			selection_changed.emit(get_node_by_id(sel_id))
-		else:
-			if _link_from != "":
-				## 松开：命中某节点左端口范围=连接（形状校验内含于 try_connect）
-				## 【流程 F1】conn 槽（接续）与 value 槽（外供）都可作落点
-				var done := false
-				for n in nodes:
-					if n["id"] == _link_from or done:
-						continue
-					for pi in n["params"].size():
-						var p: Dictionary = n["params"][pi]
-						if (p["kind"] == "conn" or p["kind"] == "value") and mb.position.distance_to(_port_in(n, pi)) <= 10.0:
-							done = try_connect(_link_from, str(n["id"]), pi, _link_port)
-							break
-				_link_from = ""
-				_link_port = ""
-			elif _rewire.size() > 0:
-				## 【m150】重连落定：命中右端口=新源（try_connect 形状校验——失败自动
-				## 保留原线）；命中空白=断开（作者令：重连/断开两种落定）
-				var done2 := false
-				for n2 in nodes:
-					if str(n2["id"]) == str(_rewire["to_id"]):
-						continue
-					if mb.position.distance_to(_port_out(n2)) <= 8.0:
-						if try_connect(str(n2["id"]), str(_rewire["to_id"]), int(_rewire["pi"]), str(_rewire.get("port", ""))):
-							done2 = true
-						break
-				if not done2:
-					unlink(str(_rewire["to_id"]), int(_rewire["pi"]))
-				_rewire = {}
-			else:
-				_drop_node()
-			_drag_node = ""
-			_drag_from_blk = {}
-			_drop_target = {}
-			queue_redraw()
-	elif event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
-		## 【m150 作者令】右键绘制切断连线手势；直接点击线 ±5px 也断
-		var rb := event as InputEventMouseButton
-		if rb.pressed:
-			_cut_active = true
-			_cut_moved = false
-			_cut_from = rb.position
-			_cut_last = rb.position
-			var lw2 := _line_at(rb.position)
-			if not lw2.is_empty():
-				unlink(str(lw2["to_id"]), int(lw2["pi"]))
-		else:
-			_cut_active = false
-	elif event is InputEventMouseMotion:
-		var mm := event as InputEventMouseMotion
-		if _link_from != "":
-			_link_pos = mm.position
-			queue_redraw()
-		elif _rewire.size() > 0:
-			_rewire_pos = mm.position
-			queue_redraw()
-		elif _drag_node != "":
-			var n := get_node_by_id(_drag_node)
-			if not n.is_empty():
-				_drop_at = mm.position
-				_drag_moved = true
-				if FlowGraph.is_block_node(n):
-					FlowGraph.block_shift(nodes, n, (mm.position - _drag_off) - (n["pos"] as Vector2)) ## 整块平移
-				else:
-					n["pos"] = mm.position - _drag_off
-				_drop_target = FlowGraph.block_drop_target(nodes, _drop_at, _drag_node)
-				queue_redraw()
-		elif _cut_active:
-			_cut_segment(_cut_last, mm.position) ## 手势段段相交检测
-			_cut_last = mm.position
-			if _cut_last.distance_to(_cut_from) > 6.0:
-				_cut_moved = true
-
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_MOUSE_EXIT and _drag_node != "":
-		_drop_node() ## 【流程 F3】拖出画布=按最后位置落定（块内成员回位/移出，不留半路）
-		_drag_node = ""
-		_drag_from_blk = {}
-		_drop_target = {}
 		queue_redraw()

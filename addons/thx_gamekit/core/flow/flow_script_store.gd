@@ -90,8 +90,8 @@ static func nodes_from_plain(arr: Variant) -> Array:
 			"params": []}
 		if ndd.has("func_op"):
 			n["func_op"] = str(ndd["func_op"])
-		if str(n["type"]) == "blk": ## 【流程 F3】代码块（旧文件无此类型——缺省 if）
-			n["blk_kind"] = "for" if str(ndd.get("blk_kind", "if")) == "for" else "if"
+		if str(n["type"]) == "blk": ## 【流程 F3】语句节点（旧文件无此类型——缺省 if；m206 起含 while）
+			n["blk_kind"] = FlowGraph.norm_kind(str(ndd.get("blk_kind", "if")))
 			n["top_open"] = true
 		for p in ndd.get("params", []):
 			if not (p is Dictionary):

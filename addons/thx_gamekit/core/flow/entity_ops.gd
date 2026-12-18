@@ -120,6 +120,42 @@ static func resolve(spec: String, caster, arena) -> Array:
 			return _enemy_ents(arena, caster) ## 无条件形=全部章节敌机（条件形走带参分支）
 	return []
 
+## 【m206·流程】脚本语境的遍历对象解析（语句节点 for 的括号；作者 20261219："for 还可以支持
+## 任何可使用选择器的对象，此时它的语义就会变成'使得每个……，执行接下来的语句'"）。
+## 与 resolve 同一张选择器表（全部 12 种），只有参照不同——scheme 新二 L1297："指向挂载者
+## 本身的角色选择器是 self，玩家自机是 player，敌方角色是 enemy，复数敌方角色是 enemies"
+## （敌方=按阵营的绝对概念）；而 resolve 把 enemies()/iterate() 系定义成"施法者的对手一方"
+## （自机符卡流程的口径：施法者=自机）。脚本可以挂在敌方角色/章节/关卡上，直接套 resolve
+## 会把"敌方角色"解成自机一方 → 这里按选择器类别选参照：
+##   self()=挂载者本身；敌方系（enemies/enemy/iterate/getenemy/getallenemy/geniterate/randomp）
+##   以自机一侧为参照（enemies()=敌方角色，与挂载者是谁无关）；其余相对选择器（closest() 等）
+##   与 player() 以挂载者为参照（章节/关卡脚本没有挂载者=以自机为参照）。
+const SIDE_WORDS := ["enemies", "enemy", "iterate", "getenemy", "getallenemy", "geniterate", "randomp"]
+
+static func resolve_for_script(spec: String, caster, arena) -> Array:
+	var s := spec.strip_edges()
+	if s == "":
+		s = "enemies()"
+	var lp := s.find("(")
+	var head := (s.substr(0, lp) if lp >= 0 else s).strip_edges().to_lower()
+	if head == "self":
+		return [caster] if caster != null and is_instance_valid(caster) else [] ## self()=挂载者本身（不经参照）
+	var ref = caster
+	if head in SIDE_WORDS or ref == null or not is_instance_valid(ref):
+		ref = player_ref(arena, caster)
+	return resolve(s, ref, arena)
+
+## 脚本语境的"自机参照"：挂载者在自机一侧（side==0）=用它；否则取首个存活的自机一侧实体
+static func player_ref(arena, caster):
+	if caster != null and is_instance_valid(caster) and "side" in caster and int(caster.get("side")) == 0:
+		return caster
+	if arena == null or not ("entities" in arena):
+		return null
+	for e in arena.entities:
+		if e != null and is_instance_valid(e) and not e.get("dead") and int(e.get("side")) == 0:
+			return e
+	return null
+
 ## —— 内部：实体池（角色=成员+杂兵；不含已死）——
 static func _all_ents(arena, caster) -> Array:
 	var out: Array = []

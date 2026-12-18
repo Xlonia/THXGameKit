@@ -433,6 +433,7 @@ func _update_scale() -> void:
 		var cx := SIDE_PANEL_W + (win.x - 2.0 * SIDE_PANEL_W - arena_px) * 0.5
 		var cy := float(HUD_RESERVE) + (usable - arena_px) * 0.5
 		world.position = Vector2(maxf(SIDE_PANEL_W, cx), maxf(0.0, cy))
+	_level_labels_relayout() ## 【m206】display 字幕框绑定场地坐标——窗口缩放后重新定位
 
 func _make_painter(node_name: String, kind: String) -> Node2D:
 	var n := Node2D.new()
@@ -2088,19 +2089,35 @@ func _flow_run_ops(ops: Array, subj, where: String, ctx: Dictionary, mem: Dictio
 				var port := FlowScript.BODY_THEN if _flow_cond(subj, str(bargs[0]) if not bargs.is_empty() else "", mem, loop_i) else FlowScript.BODY_ELSE
 				_flow_run_ops(FlowScript.block_body(st, port), subj, where, ctx, mem, loop_i, depth + 1)
 				continue
+			if kind == "while":
+				_flow_run_while(st, subj, where, ctx, mem, loop_i, depth)
+				continue
 			var spec := str(bargs[0]).strip_edges() if not bargs.is_empty() else ""
 			if spec.is_valid_int():
 				for li in clampi(spec.to_int(), 0, FLOW_LOOP_CAP):
 					_flow_run_ops(FlowScript.block_body(st, FlowScript.BODY_THEN), subj, where, ctx, mem, li, depth + 1)
 			else:
-				var base = subj
-				if base == null or not is_instance_valid(base):
-					base = enemy_leader if enemy_leader != null and not enemy_leader.dead else player_leader
-				for t in EntityOps.resolve(spec if spec != "" else "enemies()", base, self):
+				## 【m206】括号里可以填任何角色选择器（作者 20261219："for 还可以支持任何可使用
+				## 选择器的对象"）——12 种全走 EntityOps.resolve_for_script（敌方系以自机为参照：
+				## 策划案 L1297 的 enemy/enemies 是按阵营的绝对概念，不随挂载者变）
+				for t in EntityOps.resolve_for_script(spec, subj, self):
 					if t is BattleEntity:
 						_flow_run_ops(FlowScript.block_body(st, FlowScript.BODY_THEN), t, where, ctx, mem, loop_i, depth + 1)
 			continue
 		_flow_run_leaf(st, subj, where, ctx, mem, loop_i)
+
+## while（m206·作者："别忘了括号和 while"）：条件成立就反复执行语块——每次重新判断；
+## 单次触发内最多 FlowScript.WHILE_CAP 次（性能红线；到上限=条件恒成立或语块内没有改变条件
+## 的状态——响亮提示一次）
+func _flow_run_while(st: Dictionary, subj, where: String, ctx: Dictionary, mem: Dictionary, loop_i: int, depth: int) -> void:
+	var wargs: Array = st.get("args", [])
+	var cond := str(wargs[0]).strip_edges() if not wargs.is_empty() else ""
+	var n := 0
+	while n < FlowScript.WHILE_CAP and _flow_cond(subj, cond, mem, loop_i):
+		n += 1
+		_flow_run_ops(FlowScript.block_body(st, FlowScript.BODY_THEN), subj, where, ctx, mem, loop_i, depth + 1)
+	if n >= FlowScript.WHILE_CAP:
+		_ms_warn_once("while_cap:" + where, "%s：while 单次触发跑满 %d 次——已强制停止（条件恒成立？）" % [where, FlowScript.WHILE_CAP])
 
 ## 叶子操作分发（与 F2 的 _ms_run_ops 同一套执行器）：
 ##   toast/print→字幕/控制台；章节操作（letenemy/letchara/cancel…）→_chapter_op 文本执行器；
@@ -2116,6 +2133,9 @@ func _flow_run_leaf(st: Dictionary, subj, where: String, ctx: Dictionary, _mem: 
 			_toast(a0)
 		"print":
 			print("[脚本] %s：%s" % [where, a0])
+		"warning":
+			## 通用流程·手动警告节点（#warning 式，新二 L1455）：执行时不做任何事——只在控制台留一次记录
+			_ms_warn_once("warn_node:" + where + ":" + a0, "%s：%s%s" % [where, FlowScript.WARNING_TEXT, a0])
 		"letenemy", "letchara", "cancel", "setdanmakurate", "behaviorreset":
 			_chapter_op(FlowSignature.text_of(op, args), "", where)
 		_:
@@ -2148,15 +2168,15 @@ func _ms_run_ops(e: BattleEntity, sc: FlowScript, fire: String, run: Dictionary 
 
 ## =============================================================
 ## 【流程 F3·关卡操作实装（scheme 新二 L1129–1155）】宿主执行分支
-## 已实装：graze（记一次擦弹：宿主计数+行为检测）/bomb（自机符卡 +N）/display（HUD 文字——
-##   同位置键覆盖、空串=清除）/miss·extend·bonus（内核 LevelState：残机 −1／残机 +N／
-##   分数 +N，各记行为检测）。
+## 已实装：graze（记一次擦弹：宿主计数+行为检测）/bomb（自机符卡 +N）/display（场地绝对点+
+##   锚点 0~8 的字幕框，同位置键覆盖、空串=清除，字体=包内或 os-系统字体——m206 按新二 L1149–1159）/
+##   miss·extend·bonus（内核 LevelState：残机 −1／残机 +N／分数 +N，各记行为检测）。
 ## 未实装（依赖尚未建成的系统——与 FlowSignature.OP_DOC.impl 同步）：spell（符卡释放
 ##   系统）/ruleget·ruleset·rulereset（场地规则变量模型）/effect·image（矢量动画·贝塞尔
 ##   文件资产）/dialog（场内对话系统·m168）/setpause·settempo（弹幕热路径的全局暂停/变速）
 ##   ——响亮提示一次。返回 true=已执行。
 ## =============================================================
-var _level_labels: Dictionary = {} ## display：位置键 → Label（同键覆盖）
+var _level_labels: Dictionary = {} ## display：位置键（x,y,锚点）→ Label（同键覆盖）
 
 func _level_op(op: String, args: Array, where: String) -> bool:
 	match op:
@@ -2170,16 +2190,25 @@ func _level_op(op: String, args: Array, where: String) -> bool:
 				pl.spell_cards = maxi(0, int(pl.spell_cards) + maxi(0, LevelState.arg_int(args, 0, 1)))
 			return true
 		"display":
-			_level_display(str(args[0]) if args.size() > 0 else "中央", str(args[1]) if args.size() > 1 else "")
+			_level_display(str(args[0]) if args.size() > 0 else "", str(args[1]) if args.size() > 1 else "",
+				str(args[2]) if args.size() > 2 else "")
 			return true
 	if LevelState.apply(op, args):
 		return true
 	_flow_unimpl(op, "%s(%s)" % [op, ",".join(PackedStringArray(args))], _flow_unimpl_why(op), where)
 	return false
 
-## display(位置, 字符串)：HUD 上的常驻文字——同一「位置」再次 display=覆盖；字符串留空=清除
-func _level_display(pos_spec: String, text: String) -> void:
-	var key := pos_spec.strip_edges()
+## display(位置, 字符串, 字体)——scheme 新二 L1149–1159（作者 20261219 更新）：位置="(位置x,位置y,锚点)"
+## =场地上的一个绝对的点+锚点 0~8，字幕框以它为起点和对齐点（LevelState.parse_display_pos/ANCHOR_FRAC）；
+## 字体=包内字体或 os-系统字体（ContentFS.load_font），留空=默认字体。
+## 同一位置再次 display=覆盖；字符串留空=清除该位置的文字。字幕框挂 HUD（不随战场缩放变糊），
+## 位置由场地点经 world 变换得到，窗口缩放后 _level_labels_relayout 重定位。
+func _level_display(pos_spec: String, text: String, font_spec := "") -> void:
+	var ps := LevelState.parse_display_pos(pos_spec)
+	if not bool(ps["ok"]):
+		_ms_warn_once("display_pos:" + pos_spec, "display 的「位置」应为 (位置x,位置y,锚点)，收到「%s」——按场地中央、锚点 0 处理" % pos_spec)
+	var key := str(ps["key"])
+	var an := int(ps["anchor"])
 	if text.strip_edges() == "":
 		if _level_labels.has(key):
 			var old: Label = _level_labels[key]
@@ -2194,41 +2223,42 @@ func _level_display(pos_spec: String, text: String) -> void:
 		l.add_theme_color_override("font_color", Color(1, 1, 1))
 		l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 		l.add_theme_constant_override("outline_size", 4)
+		l.set_meta("font_spec", "")
 		hud.add_child(l)
 		_level_labels[key] = l
+	if font_spec.strip_edges() != "" and str(l.get_meta("font_spec", "")) != font_spec:
+		_level_label_font(l, font_spec)
+	l.set_meta("anchor", an)
+	l.set_meta("field", Vector2(float(ps["x"]), float(ps["y"])))
+	## 对齐=锚点在字幕框的哪一侧：锚点贴左缘→文字向右展开（靠左）／贴右缘→靠右；贴上缘→靠上／贴下缘→靠下
+	l.horizontal_alignment = [HORIZONTAL_ALIGNMENT_LEFT, HORIZONTAL_ALIGNMENT_CENTER, HORIZONTAL_ALIGNMENT_RIGHT][LevelState.anchor_align_h(an) + 1]
+	l.vertical_alignment = [VERTICAL_ALIGNMENT_TOP, VERTICAL_ALIGNMENT_CENTER, VERTICAL_ALIGNMENT_BOTTOM][LevelState.anchor_align_v(an) + 1]
 	l.text = text.strip_edges()
-	l.reset_size()
-	l.position = _level_pos(key, l.get_minimum_size())
+	_level_label_place(l)
 
-## display 的「位置」：x,y 画布坐标；或九宫名（左上/中上/右上/左中/中央/右中/左下/中下/右下）
-func _level_pos(spec: String, sz: Vector2) -> Vector2:
-	var s := spec.strip_edges()
-	var xy := s.split(",")
-	if xy.size() >= 2 and xy[0].strip_edges().is_valid_float() and xy[1].strip_edges().is_valid_float():
-		return Vector2(float(xy[0].strip_edges()), float(xy[1].strip_edges()))
-	var vs := Vector2(640, 480)
-	if get_viewport() != null:
-		vs = get_viewport().get_visible_rect().size
-	var pad := 16.0
-	var bottom := 72.0 ## 底部 HUD 让位
-	match s:
-		"左上", "top-left":
-			return Vector2(pad, pad)
-		"中上", "top":
-			return Vector2((vs.x - sz.x) / 2.0, pad)
-		"右上", "top-right":
-			return Vector2(vs.x - sz.x - pad, pad)
-		"左中", "left":
-			return Vector2(pad, (vs.y - sz.y) / 2.0)
-		"右中", "right":
-			return Vector2(vs.x - sz.x - pad, (vs.y - sz.y) / 2.0)
-		"左下", "bottom-left":
-			return Vector2(pad, vs.y - sz.y - bottom)
-		"中下", "bottom":
-			return Vector2((vs.x - sz.x) / 2.0, vs.y - sz.y - bottom)
-		"右下", "bottom-right":
-			return Vector2(vs.x - sz.x - pad, vs.y - sz.y - bottom)
-	return Vector2((vs.x - sz.x) / 2.0, (vs.y - sz.y) / 2.0) ## 中央/未识别
+func _level_label_font(l: Label, font_spec: String) -> void:
+	var fnt: Font = ContentFS.load_font(font_spec)
+	if fnt != null:
+		l.add_theme_font_override("font", fnt)
+	else:
+		l.add_theme_font_override("font", ThemeDB.fallback_font)
+		_ms_warn_once("display_font:" + font_spec, "display：找不到字体「%s」（包内字体名/路径，或 os-系统字体族名）——暂用默认字体" % font_spec)
+	l.set_meta("font_spec", font_spec)
+
+## 字幕框左上角定位：场地点 → 屏幕坐标（world 变换）− 锚点偏移
+func _level_label_place(l: Label) -> void:
+	var p: Vector2 = l.get_meta("field", Vector2(LevelState.DISPLAY_FIELD, LevelState.DISPLAY_FIELD) / 2.0)
+	var g := p
+	if world != null and is_instance_valid(world) and world.is_inside_tree():
+		g = world.to_global(p)
+	l.reset_size()
+	l.position = LevelState.display_box_origin(g, l.get_minimum_size(), int(l.get_meta("anchor", 0))).round()
+
+func _level_labels_relayout() -> void:
+	for k in _level_labels.keys():
+		var l: Label = _level_labels[k]
+		if l != null and is_instance_valid(l):
+			_level_label_place(l)
 
 ## —— 符卡钩位（_mount_tier_spell/_spell_timeline_run/_spell_runs_tick/_exec_spellfin 调用）——
 ## as_spell=该 run 算不算"符卡"（能力档 n 不算——spell*c 不响应）

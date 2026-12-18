@@ -30,8 +30,9 @@ const LEVELS := {
 	## —— 角色操作：符卡的操作（新二 L1351–1355）——
 	"svgresign": PresetTriggers.LV_CHARA, "playclips": PresetTriggers.LV_CHARA,
 	"loopclips": PresetTriggers.LV_CHARA,
-	## —— 实现新增（m117 脚本最小操作集；策划案无）——
+	## —— 实现新增（m117 脚本最小操作集；策划案无）+ 通用流程（m206·新二 L1455 warning）——
 	"toast": PresetTriggers.LV_CHARA, "print": PresetTriggers.LV_CHARA,
+	"warning": PresetTriggers.LV_CHARA,
 	## —— 章节操作（新二 L913–925；behaviorReset 见 L1075）——
 	"letenemy": PresetTriggers.LV_CHAPTER, "letchara": PresetTriggers.LV_CHAPTER,
 	"setdanmakurate": PresetTriggers.LV_CHAPTER, "cancel": PresetTriggers.LV_CHAPTER,
@@ -45,9 +46,9 @@ const LEVELS := {
 	"effect": PresetTriggers.LV_LEVEL, "image": PresetTriggers.LV_LEVEL,
 	"dialog": PresetTriggers.LV_LEVEL, "setpause": PresetTriggers.LV_LEVEL,
 	"settempo": PresetTriggers.LV_LEVEL,
-	## —— 代码块（节点图流程控制；策划案无——流程 F3）——块自身=结构，等级取块内
+	## —— 语句节点（节点图流程控制；策划案无——流程 F3）——语句自身=结构，等级取语块内
 	## 最高操作（FlowScript.op_level_max 递归）；登记=角色级，免"未登记等级"提醒 ——
-	"if": PresetTriggers.LV_CHARA, "for": PresetTriggers.LV_CHARA,
+	"if": PresetTriggers.LV_CHARA, "for": PresetTriggers.LV_CHARA, "while": PresetTriggers.LV_CHARA,
 }
 
 static func is_registered(op: String) -> bool:

@@ -59,3 +59,55 @@ static func apply(op: String, args: Array) -> bool:
 			add_bonus(arg_int(args, 0, 0))
 			return true
 	return false
+
+## =============================================================
+## 【m206·display(位置，字符串，字体) 的「位置」——新二 L1149–1159（作者 20261219 更新）】
+## 位置="(位置x,位置y,锚点)"：场地上的一个绝对的点（场地坐标：左上为原点，400×400）
+## + 锚点 0~8——字幕框以该点为起点和对齐点（锚点=字幕框的哪个点落在场地点上）。
+##   0 中央／1 正上方／2 右上角／3 正右侧／4 右下角／5 正下方／6 左下角／7 正左侧／8 左上角
+##   （1、5 横排居中；3、7 竖排居中；2、3、4 靠右；4、5、6 靠下；6、7、8 靠左；8、1、2 靠上）
+## =============================================================
+const DISPLAY_FIELD := 400.0 ## 场地边长（宿主与预览的 400×400 场地一致）
+
+## 锚点 → 该锚点在字幕框内的比例位置
+const ANCHOR_FRAC := {
+	0: Vector2(0.5, 0.5), 1: Vector2(0.5, 0.0), 2: Vector2(1.0, 0.0), 3: Vector2(1.0, 0.5),
+	4: Vector2(1.0, 1.0), 5: Vector2(0.5, 1.0), 6: Vector2(0.0, 1.0), 7: Vector2(0.0, 0.5), 8: Vector2(0.0, 0.0),
+}
+
+## 锚点对应的横向对齐（多行文字在字幕框内：0=居中／1=靠右／-1=靠左）
+static func anchor_align_h(anchor: int) -> int:
+	match anchor:
+		0, 1, 5:
+			return 0
+		2, 3, 4:
+			return 1
+	return -1
+
+## 锚点对应的竖向对齐（0=居中／1=靠下／-1=靠上）
+static func anchor_align_v(anchor: int) -> int:
+	match anchor:
+		0, 3, 7:
+			return 0
+		4, 5, 6:
+			return 1
+	return -1
+
+## "位置"文本 → {"ok", "x", "y", "anchor", "key"}（场地坐标+锚点；key=同一位置覆盖的键）。
+## 兼容 "x,y"（锚点=0）；括号与全角逗号随意。非法/留空=场地中央、锚点 0，ok=false（调用方提示一次）。
+static func parse_display_pos(spec: String) -> Dictionary:
+	var s := spec.strip_edges().trim_prefix("(").trim_prefix("（").trim_suffix(")").trim_suffix("）").strip_edges()
+	var parts := s.replace("，", ",").split(",", false)
+	var out := {"ok": false, "x": DISPLAY_FIELD / 2.0, "y": DISPLAY_FIELD / 2.0, "anchor": 0, "key": ""}
+	if parts.size() >= 2 and parts[0].strip_edges().is_valid_float() and parts[1].strip_edges().is_valid_float():
+		out["ok"] = true
+		out["x"] = float(parts[0].strip_edges())
+		out["y"] = float(parts[1].strip_edges())
+		if parts.size() >= 3 and parts[2].strip_edges().is_valid_int():
+			out["anchor"] = clampi(parts[2].strip_edges().to_int(), 0, 8)
+	out["key"] = "%s,%s,%d" % [out["x"], out["y"], out["anchor"]]
+	return out
+
+## 字幕框左上角的位置（场地点的屏幕坐标 pt + 字幕框尺寸 sz + 锚点）
+static func display_box_origin(pt: Vector2, sz: Vector2, anchor: int) -> Vector2:
+	return pt - (ANCHOR_FRAC.get(anchor, ANCHOR_FRAC[0]) as Vector2) * sz
