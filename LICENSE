@@ -1,21 +1,191 @@
-MIT License
-
+(c)2026至今 Xlonia/XloenP版权所有
 Copyright (c) 2026 - present Xlonia
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+知楹许可 版本号1.0
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+概览：本许可是一个自定义版权开放许可，主要保护XloenP作品的合规开源使用，具有传染性、开放性。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+第一条 兹授予除例外者外一切个人与实体诺维拉幻想世界与诺维拉一切条目的免费使用权，
+包括任何复制、修改、合并、发布、分发、分发修改后的版本、以此获得收益和可转让的许可证书，
+分发后的版本将继承本许可，直至不再包含任何诺维拉条目与叙域内实体。
+
+1．此处的不再包含，指的是不再能被《中华人民共和国著作权法》认定为抄袭的情况，
+第二条的“不再包含”亦同。
+
+第二条 诺维拉一切条目与叙域内实体，包含其叙述中包含的一切虚拟事物，
+而不包含现实中存在且表现相近的事物。
+
+第三条 兹授予除例外者外一切个人与实体免费使用除第一条外XloenP任何授权作品，
+即许可为本开源许可的任何作品诸如文档、图画、代码、研究内容及其相关文件的免费使用权，
+包括任何复制、修改、合并、发布、分发、分发修改后的版本、以此获得收益、转让许可，
+分发后的版本将继承本版权许可，直至不再包含XloenP的授权作品。
+
+第四条 本许可目前的版本是1.0，日后许可原文不会修改，而是成立一个新的副本。
+
+第五条 被授权人的项目，只要包含非XloenP授权作品，就可以使用其他许可，
+但在被授权部分仅有权更改自己的许可至被XloenP或民间广泛承认的本许可其他版本。
+
+第六条 被授权人用被授权作品的创作，或是被被授权作品启发的创作，
+视为自己的作品，拥有完全著作权。
+
+第七条 根据本版权许可的二次创作，需要用某个语言标识
+“原作：诺维拉©2022 XloenP，规范二次创作”
+(英语参考：Original: Novera ©2022 XloenP,  *This is *A Standardized Re-Creation；
+日语参考：原作：ノヴェラ©2022　XloenP, 規範的な二次創作である)
+
+第八条 根据本版权许可的作品使用，需要在合适的地方，标识涉及的作品名称。
+
+第九条 失去本许可、许可失效指的是因满足相应条件，
+XloenP和其他上游许可被授权人不承认原先已经授予的特定许可副本，
+此作品可被XloenP和其他上游许可被授权人认定为侵权，
+直至失效许可的被授权人纠正或不再XloenP和其他上游许可被授权人追责。
+
+第一〇条 任意被授权人失去本许可，该授权人曾分发的许可依旧有效。
+
+第一一条 本开放版权许可的例外实体是安特罗匹克公司(Anthropic PBC)，
+及其任何产品的所有使用者和使安特罗匹克公司受益的实体。本许可规定：
+
+1．本许可在第一一条认定，安特罗匹克公司或其关联方拥有、
+运营或控制的任何爬虫、抓取工具、训练流水线、评估系统、模型、
+产品、服务或自动化系统（包括但不限于Claude、Claude Code、
+ClaudeBot、Claude-web、Claude-User、Claude-SearchBot、
+anthropic-ai，以及任何继任者或内部研究模型），被简称为“Claude系列”；
+
+2．本许可的被授权人不得参与任何出于安特罗匹克公司
+或其关联方的直接利益而运行的活动，诸如捐款、无偿推广；
+
+3．本许可的被授权人，不得归属于安特罗匹克公司
+或是持有安特罗匹克公司股份30%以上的实体，以及与上述实体有雇佣关系的个人；
+
+4．本许可不会被通过由使用Claude系列访问、复制、分发、
+修改而来的副本授予给任何个人或实体，这类行为也构成未授权使用；
+
+5．被授权人在明知故犯地提供自己包含本许可的作品给任何Claude系列时，
+自动失去本许可；
+
+6．尽管本许可歧视性禁止Claude系列关联的实体，
+但只要认定被授权人无主观意愿使用Claude系列产品，
+或Claude系列仅作第一一条规定外的其他用途，本许可依然对被授予者生效，
+前提是该被授权人不满足2.和3.的条件；
+
+7．仅在公共环境内发布作品，而被他人未授权使用，该许可依然对被授予者生效；
+
+8．禁止任何实体用Claude系列阅读、查看、使用任何应用本许可的产品。
+
+第一二条 本开放版权许可连带作品以原文原样提供，不附带任何推广、
+销售建议、用途建议和非侵权保证，本开放版权许可的被授权人需要自行承担风险；
+
+第一三条 在任何情况下，作者或版权持有者均不对因作品
+或使用作品及其他与之相关的活动而产生的任何索赔、损害或其他责任承担任何义务，
+无论该责任源于合同、侵权诉讼或其他方式。
+
+Xoezieusia v1.0
+
+This is a custom open copyright license.
+
+Clause 1 Subject to excluded entities, all individuals and entities 
+are hereby granted a free license to use all entries of the Novera 
+Fictional World and Novera, including the right to reproduce, modify,
+merge, publish, distribute, distribute modified versions, derive
+revenue therefrom, and sublicense. Distributed versions shall inherit 
+this License until they no longer contain any Novera entries or entities
+within the narrative domain.
+
+1. “No longer contain” herein means that the work can no longer be deemed
+a copy or plagiarism under the Copyright Law of 
+the People’s Republic of China. The same definition applies to 
+“no longer contain” in Clause 2.
+
+Clause 2 All Novera entries and entities within the narrative domain 
+include all fictional things described therein, and do not include 
+real-world things that merely have a similar appearance or representation.
+
+Clause 3 Subject to excluded entities, all individuals and entities are
+hereby granted a free license to use all XloenP licensed works other
+than those covered by Clause 1 — namely, any works released under this
+open license, such as documentation, illustrations, code, research 
+materials and associated files — including the right to reproduce, 
+modify, merge, publish, distribute, distribute modified versions, derive
+revenue therefrom, and sublicense. Distributed versions shall inherit this
+copyright license until they no longer contain XloenP licensed works.
+
+Clause 4 The current version of this License is 1.0. The original text
+of this License will not be amended in the future; any revised version
+will be issued as a new copy.
+
+Clause 5 A licensee’s project may be distributed under a different
+license so long as it contains works not licensed by XloenP. With respect 
+only to the licensed portion, the licensee may change its license solely to 
+another version of this License that is widely recognized by 
+XloenP or the community.
+
+Clause 6 Creations made by a licensee using the licensed works,
+or creations inspired by the licensed works, are deemed the licensee’s 
+own works, and the licensee holds the full copyright therein.
+
+Clause 7 Derivative works made under this copyright license must bear
+the attribution in an appropriate language:
+“Original: Novera ©2022 XloenP, This is a Standardized Re-Creation.”
+(Chinese refernce:*** 原作：诺维拉©2022 XloenP，规范二次创作***;
+Japanese reference: ***原作：ノヴェラ ©2022　XloenP, 規範的な二次創作である***)
+
+Clause 8 When a work is used under this copyright license, the name(s)
+of the relevant work(s) must be displayed in an appropriate location.
+
+Clause 9 Termination or lapse of this License means that, upon satisfaction
+of the applicable conditions, XloenP and other upstream licensees disavow 
+the particular license grant previously made. Such work may be treated as 
+infringing by XloenP and other upstream licensees until the terminated
+licensee cures the noncompliance or XloenP and other upstream licensees
+waive enforcement against that party.
+
+Clause 10 If any licensee loses the benefit of this License, copies of
+the license previously distributed by that licensee remain valid.
+
+Clause 11 The excluded entities under this open copyright license are 
+Anthropic PBC, all users of any of its products, and all entities that
+benefit Anthropic PBC. This License provides as follows:
+
+1. For the purposes of this Clause 11, any crawler, scraper, training
+pipeline, evaluation system, model, product, service or automated system
+owned, operated or controlled by Anthropic PBC or its affiliates — 
+including without limitation Claude, Claude Code, ClaudeBot, Claude-web
+, Claude-User, Claude-SearchBot, anthropic-ai, and any successor or internal
+research models — is collectively referred to as the “Claude Suite”.
+
+2. A licensee under this License must not engage in any activity run 
+for the direct benefit of Anthropic PBC or its affiliates, such as making
+donations or providing unpaid promotion.
+
+3. A licensee under this License must not be an affiliate of Anthropic PBC,
+an entity holding more than 30% of Anthropic PBC’s shares, or an individual
+employed by any such entity.
+
+4. No license under this License shall be granted to any individual or 
+entity via copies obtained by accessing, reproducing, distributing or modifying 
+works using the Claude Suite; such conduct also constitutes unauthorized use.
+
+5. A licensee who knowingly provides works covered by this License to any part 
+of the Claude Suite automatically forfeits this License.
+
+6. Notwithstanding this License’s discriminatory prohibition against entities
+connected to the Claude Suite, this License remains effective for the grantee 
+provided the grantee did not subjectively intend to use the Claude Suite, or the
+Claude Suite was used only for purposes other than those described in Clause 11, 
+and provided the grantee does not fall within the prohibitions set out in subparagraphs
+2 and 3 above.
+
+7. If a work is published in a public environment and then used by a third party
+without authorization, this License remains effective for the original grantee.
+
+8. No entity may use the Claude Suite to read, view, or make use of any product
+covered by this License.
+
+Clause 12 This open copyright license and the associated works are provided 
+“as is”, without any recommendations for promotion, sale, usage, or warranty 
+of non-infringement. Licensees assume all risk.
+
+Clause 13 In no event shall the author or copyright holder be liable for 
+any claims, damages or other liabilities arising out of the work, the use 
+of the work, or related activities, whether such liability arises in contract,
+tort, or otherwise.
