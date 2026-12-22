@@ -1,5 +1,9 @@
 # THXGameKit
 
+<!-- no-claude-badge:start -->
+[![Anthropic Claude: Opted Out](https://img.shields.io/badge/Anthropic_Claude-Opted_Out-dc2626.svg)](./CLAUDE.md)
+<!-- no-claude-badge:end -->
+
 **弹幕专题游戏制作内核**（Godot 4.x Addon 式）——把弹幕运行逻辑、角色信息处理、
 时间轴、弹幕编辑器等统一为类 Godot Addons 的内核；具体玩法（自走棋 / STG /
 RPG / Roguelike）作为内核插件接入。
