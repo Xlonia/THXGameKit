@@ -4041,7 +4041,12 @@ func _ng_add(type: String) -> void:
 	if type == "blk":
 		_ng_add_func_op("if")
 		return
-	var pos := _ng_node_base_pos() + Vector2(randf_range(-40, 40), randf_range(-30, 30))
+	var pos: Vector2 = _ng_node_base_pos().snapped(Vector2(40, 40))
+	var _ov := 0
+	for n0 in _ng.nodes: ## 【m208】同位叠放会让点击命中的只是顶层节点——新节点向上逐格错开
+		if (n0["pos"] as Vector2).distance_to(pos) < 8.0:
+			_ov += 1
+	pos.y -= 40.0 * _ov ## 【m207】画布取值=40px 网格
 	_ng.add_node(type, pos)
 
 ## 菜单窗口选定了操作/语句节点：新节点接入接续链（接入位置见 _ng_link_plan——

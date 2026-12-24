@@ -1382,6 +1382,9 @@ func _chapter_op(script: String, _arg: String, where: String) -> void:
 	if lp > 0 and t.ends_with(")"):
 		var op := t.substr(0, lp).strip_edges().to_lower()
 		var arg := t.substr(lp + 1, t.length() - lp - 2).strip_edges()
+		var _args: Array = FlowSignature.parse_text(t).get("args", [])
+		_args = _flow_args_eval(op, _args, null, where, -1) ## 【m208】文本路径同样走数值形参表达式求值
+		arg = ",".join(PackedStringArray(_args))
 		match op:
 			"toast":
 				_toast("【章节】%s" % arg)
@@ -1411,7 +1414,7 @@ func _chapter_op(script: String, _arg: String, where: String) -> void:
 				return
 		## 【流程 F3】关卡操作：按策划案形参登记后走 _level_op（已实装的执行；未实装的响亮提示）
 		if OpLevels.level_of(op) == PresetTriggers.LV_LEVEL:
-			_level_op(op, FlowSignature.parse_text(t).get("args", []), where)
+			_level_op(op, _args, where) ## 【m208】用已求值的形参（文本路径表达式生效）
 			return
 	## 【流程 F1】响亮提示（操作节点来自挂载脚本 where=script:<脚本名>:<时机>）——
 	## 按等级说明为什么没执行（_flow_unimpl_why）
@@ -2063,7 +2066,9 @@ func _chapter_script_run(sc: FlowScript, _fire: String, where: String, mem: Dict
 	_flow_run_ops(sc.ops, null, where, {}, mem, -1, 0)
 
 ## 代码块条件求值（语境并集见上；表达式编译结果内核按键缓存）
-func _flow_cond(subj, cond: String, mem: Dictionary, loop_i: int) -> bool:
+## 【m208】条件语境全表（章节/关卡状态＋实体参数＋ap/pp＋循环变量）——_flow_cond 与
+## 数值形参表达式求值（_flow_args_eval）共用同一张表。
+func _flow_vals(subj, mem: Dictionary, loop_i: int) -> Dictionary:
 	var vals: Dictionary = {}
 	if _ch_flow != null and is_instance_valid(_ch_flow):
 		vals.merge(_ch_flow._cond_vals(mem), true)
@@ -2074,7 +2079,10 @@ func _flow_cond(subj, cond: String, mem: Dictionary, loop_i: int) -> bool:
 		vals["pp"] = float(se.pp)
 	if loop_i >= 0:
 		vals[FlowGraph.LOOP_VAR] = float(loop_i)
-	return FlowGraph.eval_cond(cond, vals)
+	return vals
+
+func _flow_cond(subj, cond: String, mem: Dictionary, loop_i: int) -> bool:
+	return FlowGraph.eval_cond(cond, _flow_vals(subj, mem, loop_i))
 
 ## ctx={"run": 符卡 run，"transient": 是否已为 playclips/loopclips 建过临时 run}
 func _flow_run_ops(ops: Array, subj, where: String, ctx: Dictionary, mem: Dictionary, loop_i: int, depth: int) -> void:
@@ -2124,9 +2132,45 @@ func _flow_run_while(st: Dictionary, subj, where: String, ctx: Dictionary, mem: 
 ##   toast/print→字幕/控制台；章节操作（letenemy/letchara/cancel…）→_chapter_op 文本执行器；
 ##   关卡操作→_level_op；角色操作：无主体=交 _chapter_op 给出"需要角色主体"提示，
 ##   有主体=弹幕族→_exec_flow_step／实体操作→_chapter_char_op／修饰操作→_chapter_mod
+## 【m208·作者 20261224「对象查询、运算……做成节点」】数值类形参（FlowSignature dtype=int/float）
+## 支持表达式：合法数字直通（零开销）；否则 DanmakuExpr 按条件语境求值（查询/运算/常量节点
+## 编译出的表达式文本在此生效——求值引擎=现有 DanmakuExpr，THX75 现有代码优先）。
+## 求值失败=响亮提示一次+原样（坏式不崩）。非数值形参（选择器/文本/事件名）不经过这里。
+func _flow_args_eval(op: String, args: Array, subj, where: String, loop_i: int) -> Array:
+	var sig: Array = FlowSignature.params_of(op)
+	if sig.is_empty() or args.is_empty():
+		return args
+	var need := false
+	for i0 in mini(sig.size(), args.size()):
+		var dt := str((sig[i0] as Dictionary).get("type", "str")) ## FlowSignature 原始形参键=type（节点槽才是 dtype）
+		var tx := str(args[i0]).strip_edges()
+		if (dt == "int" or dt == "float") and tx != "" and not tx.is_valid_float():
+			need = true
+			break
+	if not need:
+		return args
+	var vals: Dictionary = _flow_vals(subj, {}, loop_i)
+	var out: Array = args.duplicate()
+	for i in mini(sig.size(), out.size()):
+		var dt2 := str((sig[i] as Dictionary).get("type", "str"))
+		var tx2 := str(out[i]).strip_edges()
+		if dt2 != "int" and dt2 != "float":
+			continue
+		if tx2 == "" or tx2.is_valid_float():
+			continue
+		var ex := DanmakuExpr.new()
+		var names := PackedStringArray(vals.keys())
+		names.sort()
+		if not ex.compile(tx2.replace(">>", ">").replace("<<", "<"), names):
+			_ms_warn_once("argexpr:%s:%s" % [where, tx2], "%s：%s 的数值形参「%s」不是合法算式——原样保留" % [where, op, tx2])
+			continue
+		out[i] = str(ex.execute_dict(vals, 0.0))
+	return out
+
 func _flow_run_leaf(st: Dictionary, subj, where: String, ctx: Dictionary, _mem: Dictionary, loop_i: int) -> void:
 	var op := str(st.get("op", ""))
 	var args: Array = FlowGraph.subst_loop_var(st.get("args", []), loop_i)
+	args = _flow_args_eval(op, args, subj, where, loop_i)
 	var a0 := str(args[0]) if args.size() > 0 else ""
 	var rest := ",".join(PackedStringArray(args.slice(1))) if args.size() > 1 else ""
 	match op:

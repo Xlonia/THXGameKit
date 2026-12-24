@@ -5,13 +5,16 @@ extends RefCounted
 ## "penpot 草稿和实现案都有说的……现在直接在这上面改就是了""一脚本一文件（同意）"
 ## → **一张图=一个脚本**：逻辑工作区现有节点图原地改造（不多开界面），文件存图。
 ## 节点=纯字典（编辑器 node_graph.gd 持有同一份数组并负责绘制/交互；本类只管语义）：
-##   {id, type: trig|func|prop|tsel|flow|blk, title, top_open, pos: Vector2,
+##   {id, type: trig|func|prop|tsel|flow|blk|q|op|cst, title, top_open, pos: Vector2,
 ##    out_dtype, gen_used, func_op?, blk_kind?,
 ##    params:[{name, kind: conn|value, value, from, from_port, dtype, gen_used, hint, dflt}]}
 ## 节点语义（v2·05 板05：触发器的信号→命题嵌套→目标选择器→流程）：
 ##   trig  触发器节点：params[0]=「预设」值槽；其后=该预设的形参槽（PresetTriggers）
 ##   func  操作节点：params[0]=「接续」连接槽（流程形）；其后=该操作的形参槽（FlowSignature）
 ##   prop  命题嵌套：左式/比较/右式 → 输出一条命题文本（三角）
+##   q/op/cst 【m208·作者 20261224】数据节点：查询（目录一行）/运算（左·符号·右）/常量
+##   （楔形单行）——编译期递归展开成表达式文本，运行时照旧 DanmakuExpr 求值
+##   （=「被已有的 THX75 代码统一」：求值引擎零新增）
 ##   tsel  目标选择器：选择器 → 输出选择器文本（日字=列表）
 ##   flow  流程块（旧）：接续直通（F1 占位——保留兼容既有文件）
 ##   blk   【流程 F3】代码块（if/for）：顶部开口的容器——块内操作节点=块体
@@ -47,6 +50,26 @@ const START_POS := Vector2(40.0, 70.0)
 ## 「嵌套框外 14 内 9」是命题嵌套节点里嵌套口的字形（外框 14×14+内框 9×9），不是容器边距。
 ## 「语块起点」「语块终点」圆环（作者 20261219 提出的槽位）设计稿未画——红系实现取值。
 const NODE_W := 263.0           ## func/trig/prop/flow 节点宽
+const WEDGE_W := 176.0          ## 【m208】数据节点（q 查询/cst 常量）宽——向左的楔形清单节点
+
+## 【m208·作者 20261224「对象查询、运算、组成命题……引入代码」】查询节点目录——键=宿主条件
+## 语境里现成可求值的变量名（ChapterFlow._cond_vals＋_ct_ctx＋_flow_cond 的 ap/pp＋循环变量 i），
+## zh=节点行显示名。策划案行为检测里的 bomb/bombp/skill/knockout 尚未进宿主 _cond_vals——
+## 宿主补键后目录再扩（不猜）。directc 同（宿主运动方向语境未建）。
+const QUERY_ITEMS := [
+	["x", "角色位置x"], ["y", "角色位置y"], ["hp", "当前血量"], ["allhp", "血条"],
+	["hpper", "剩余血量比"], ["ap", "行动点"], ["pp", "技力"],
+	["graze", "擦弹次数"], ["hit", "被弹次数"], ["miss", "被弹检测"], ["spell", "释放符卡数"],
+	["clear", "通关次数"], ["life", "残机数量"], ["extend", "残机增加次数"], ["bonus", "额外分数次数"],
+	["chaptertime", "章节时间"], ["chapterloop", "章节循环次"], ["time_frames", "关卡时间"],
+	["i", "循环变量i"],
+]
+
+static func query_zh(key: String) -> String:
+	for it in QUERY_ITEMS:
+		if str(it[0]) == key:
+			return str(it[1])
+	return key
 const BLK_W := 309.0            ## 14 + 9 + 263 + 9 + 14
 const BLK_PAD_OUT := 14.0
 const BLK_PAD_IN := 9.0
@@ -57,6 +80,9 @@ const BLK_EMPTY := 30.0         ## 空语块（提示文字）高度
 const BLK_OPEN_W := 24.0        ## 顶部开口宽度（设计稿）
 const BLK_OPEN_H := 8.0         ## 顶部开口深度（设计稿）
 const REGION_GAP := 8.0         ## 相邻语块框间距（视觉——实现取值）
+
+## 【m208】运算节点符号目录（下拉——列式选取）
+const OP_SYMS := ["+", "-", "*", "/", "^"]
 const RING_DX := 9.0            ## 起点/终点圆心到语块框左右边的距离
 const RING_HIT := 9.0           ## 圆环命中半径（拖放/按下判定）
 const PORT_BODY := FlowScript.BODY_THEN
@@ -72,13 +98,17 @@ const LOOP_CAP := 256           ## 计次循环/while 上限（防 0 帧/死循�
 const TYPE_TITLE := {
 	"trig": "触发器的信号", "prop": "命题嵌套",
 	"tsel": "目标选择器", "flow": "流程",
+	"q": "查询", "op": "运算", "cst": "常量",
 }
 
 static func _slot_dict(spec: Dictionary, keep: Dictionary) -> Dictionary:
 	var pn := str(spec.get("name", "参数"))
 	var dflt := str(spec.get("dflt", ""))
-	return {"name": pn, "kind": "value", "value": str(keep.get(pn, dflt)), "from": "", "from_port": "",
+	var sd := {"name": pn, "kind": "value", "value": str(keep.get(pn, dflt)), "from": "", "from_port": "",
 		"dtype": FlowSignature.dtype_of(spec), "hint": str(spec.get("hint", "")), "dflt": dflt}
+	if spec.has("choices"): ## 【m208】列式选取（下拉）元数据透传
+		sd["choices"] = spec["choices"]
+	return sd
 
 ## 触发器节点参数槽：预设 + 该预设的形参（换预设时按形参名保留已填值）
 static func trig_params(preset: String, keep: Dictionary = {}) -> Array:
@@ -99,7 +129,8 @@ static func func_params(op: String, keep: Dictionary = {}) -> Array:
 static func prop_params() -> Array:
 	return [
 		{"name": SLOT_LEFT, "kind": "value", "value": "", "from": "", "from_port": "", "dtype": "any", "hint": "左操作数/命题（可拉线）", "dflt": ""},
-		{"name": SLOT_CMP, "kind": "value", "value": ">=", "from": "", "from_port": "", "dtype": "str", "hint": "比较：>= > <= < == !=；组合：&& ||", "dflt": ">="},
+		{"name": SLOT_CMP, "kind": "value", "value": ">=", "from": "", "from_port": "", "dtype": "str", "hint": "比较：>= > <= < == !=；组合：&& ||", "dflt": ">=",
+			"choices": [">=", ">", "<=", "<", "==", "!=", "&&", "||"]},
 		{"name": SLOT_RIGHT, "kind": "value", "value": "", "from": "", "from_port": "", "dtype": "any", "hint": "右操作数/命题（可拉线）", "dflt": ""},
 	]
 
@@ -135,6 +166,23 @@ static func make_node(type: String, pos: Vector2, id: String, kind := "if") -> D
 		"tsel":
 			n["params"] = tsel_params()
 			n["out_dtype"] = "list"
+		"q":
+			n["params"] = [{"name": "查询", "kind": "value", "value": QUERY_ITEMS[0][0], "from": "", "from_port": "",
+				"dtype": "str", "hint": "查询目录（下拉）：角色参数/行为检测/章节与关卡状态/循环变量", "dflt": QUERY_ITEMS[0][0],
+				"choices": QUERY_ITEMS}]
+			n["out_dtype"] = "num"
+		"op":
+			n["params"] = [
+				{"name": "左操作数", "kind": "value", "value": "", "from": "", "from_port": "", "dtype": "any", "hint": "数字或表达式；可拉线", "dflt": ""},
+				{"name": "运算符", "kind": "value", "value": "+", "from": "", "from_port": "", "dtype": "str",
+					"hint": "加/减/乘/除/次方", "dflt": "+", "choices": OP_SYMS},
+				{"name": "右操作数", "kind": "value", "value": "", "from": "", "from_port": "", "dtype": "any", "hint": "数字或表达式；可拉线", "dflt": ""},
+			]
+			n["out_dtype"] = "num"
+		"cst":
+			n["params"] = [{"name": "常量", "kind": "value", "value": "", "from": "", "from_port": "", "dtype": "any",
+				"hint": "数字/文本/角色选择器（如 self、player、enemies——裸名不带括号）", "dflt": ""}]
+			n["out_dtype"] = "any"
 		"flow":
 			n["params"] = flow_params()
 		"blk":
@@ -243,17 +291,42 @@ static func op_title(op: String) -> String:
 	return "操作：" + (op if op.strip_edges() != "" else "（未选操作）")
 
 ## 提供者节点的输出值（数据线取值；非提供者=""）
-static func out_value(n: Dictionary) -> String:
+## 【m208】数据节点的表达式展开（递归——值槽有外供线=取上游数据节点的表达式；无=槽内文本）。
+## op/prop 一律加括号（防优先级错）；q=目录键；cst=原样文本。深度上限 24（成环由 seen 另报）。
+static func slot_expr(p: Dictionary, by_id: Dictionary, errs: Array, depth: int) -> String:
+	var f := str(p.get("from", ""))
+	if f == "" or depth > 24:
+		return str(p.get("value", "")).strip_edges()
+	if not by_id.has(f):
+		return str(p.get("value", "")).strip_edges()
+	return expr_of(by_id[f], by_id, errs, depth + 1)
+
+static func expr_of(n: Dictionary, by_id: Dictionary, errs: Array, depth: int) -> String:
+	if depth > 24:
+		errs.append("%s 的数据线嵌套过深（>24）" % label(n))
+		return ""
+	var ps: Array = n.get("params", [])
 	match str(n.get("type", "")):
 		"prop":
-			var vals: Array = []
-			for p in n.get("params", []):
-				vals.append(str((p as Dictionary).get("value", "")).strip_edges())
-			return "%s %s %s" % [vals[0], vals[1], vals[2]]
+			var l := slot_expr(ps[0], by_id, errs, depth) if ps.size() > 0 else ""
+			var c := str((ps[1] as Dictionary).get("value", ">=")).strip_edges() if ps.size() > 1 else ">="
+			var r := slot_expr(ps[2], by_id, errs, depth) if ps.size() > 2 else ""
+			return "(%s %s %s)" % [l, c, r]
+		"op":
+			var l2 := slot_expr(ps[0], by_id, errs, depth) if ps.size() > 0 else ""
+			var sy := str((ps[1] as Dictionary).get("value", "+")).strip_edges() if ps.size() > 1 else "+"
+			var r2 := slot_expr(ps[2], by_id, errs, depth) if ps.size() > 2 else ""
+			return "(%s %s %s)" % [l2, sy, r2]
+		"q":
+			return str((ps[0] as Dictionary).get("value", "")).strip_edges() if not ps.is_empty() else ""
+		"cst":
+			return str((ps[0] as Dictionary).get("value", "")).strip_edges() if not ps.is_empty() else ""
 		"tsel":
-			var ps: Array = n.get("params", [])
 			return str((ps[0] as Dictionary).get("value", "")).strip_edges() if not ps.is_empty() else ""
 	return ""
+
+static func out_value(n: Dictionary) -> String:
+	return expr_of(n, {}, [], 0)
 
 ## 人读节点名（检查消息用——点名是哪个节点；_path/_chain_i 由 compile 写入）
 static func label(n: Dictionary) -> String:
@@ -470,7 +543,8 @@ static func block_shift(nodes: Array, blk: Dictionary, delta: Vector2, _depth :=
 ## 节点矩形（普通节点=面板矩形；语句节点=外框——见 block_rects；_depth 防坏链接成环）
 static func node_rect(n: Dictionary, nodes: Array = [], _depth := 0) -> Rect2:
 	if not is_block_node(n):
-		var w := 226.0 if str(n.get("type", "")) == "tsel" else NODE_W
+		var ty := str(n.get("type", ""))
+		var w := 226.0 if ty == "tsel" else (WEDGE_W if (ty == "q" or ty == "cst") else NODE_W)
 		return Rect2(n.get("pos", Vector2.ZERO), Vector2(w, plain_h(n)))
 	if nodes.is_empty() or _depth > 16:
 		return Rect2(n.get("pos", Vector2.ZERO), Vector2(BLK_W, BLK_HEAD + BLK_ROW * ((n.get("params", []) as Array).size())))
@@ -753,7 +827,10 @@ static func _arg_value(p: Dictionary, by_id: Dictionary, owner: Dictionary, warn
 	if not by_id.has(f):
 		warns.append("%s的参数「%s」连线指向不存在的节点" % [label(owner), str(p.get("name", ""))])
 		return ""
-	var v := out_value(by_id[f])
+	var errs_tmp: Array = []
+	var v := expr_of(by_id[f], by_id, errs_tmp, 0)
+	for e2 in errs_tmp:
+		warns.append(e2)
 	if v == "":
 		warns.append("%s的参数「%s」由「%s」提供，但它没有输出值" % [
 			label(owner), str(p.get("name", "")), str((by_id[f] as Dictionary).get("title", f))])

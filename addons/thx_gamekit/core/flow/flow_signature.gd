@@ -100,7 +100,7 @@ const SIGNATURES := {
 	## —— 角色操作：修饰操作（新二 L1305–1315；解除条件=modifiremove(命题)）——
 	"stop": [
 		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
-		{"name": "方向轴", "type": "string", "hint": "x/y；留空=完全停滞", "dflt": "", "opt": true},
+		{"name": "方向轴", "type": "string", "hint": "x/y；留空=完全停滞", "dflt": "", "opt": true, "choices": ["x", "y", ""]},
 		{"name": "解除条件", "type": "string", "hint": "modifiremove(命题)；留空=整个关卡生效", "dflt": "", "opt": true},
 	],
 	## 【m207·新二 L1295–1297】战利品两操作（角色流程物品相关——作者 20261224"语义修改和流程新增"）
@@ -123,7 +123,7 @@ const SIGNATURES := {
 	],
 	"setspeed": [
 		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
-		{"name": "方向轴", "type": "string", "hint": "x/y", "dflt": "", "opt": true},
+		{"name": "方向轴", "type": "string", "hint": "x/y", "dflt": "", "opt": true, "choices": ["x", "y"]},
 		{"name": "数字", "type": "string", "hint": "速度值", "dflt": ""},
 		{"name": "解除条件", "type": "string", "hint": "modifiremove(命题)", "dflt": "", "opt": true},
 	],

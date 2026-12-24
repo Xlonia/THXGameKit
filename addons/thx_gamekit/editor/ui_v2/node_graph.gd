@@ -78,6 +78,11 @@ var _cut_moved := false
 var _cut_from := Vector2.ZERO
 var _cut_last := Vector2.ZERO
 var _param_edit: Dictionary = {} ## 【m165 A12 v2】节点内形参输入框 {"le", "id", "pi"}（空=未开）
+var view_off := Vector2.ZERO ## 【m208·作者 20261224】画布平移（中键拖动）——世界→屏幕：screen=(world+view_off)×zoom
+var view_zoom := 1.0         ## 【m208】画布缩放（空地滚轮；0.4~2.5）
+var _pan_active := false     ## 中键拖动进行中
+var _pan_from := Vector2.ZERO
+var _pan_off0 := Vector2.ZERO
 var _geo_excl := ""   ## 【m206】拖动中的几何缓存键（=被拖节点 id；见 _gn）
 var _geo_cache: Array = []
 var _preset_menu: PopupMenu = null ## 【流程 F1】触发器节点「预设」选框
@@ -131,6 +136,13 @@ func _gn() -> Array:
 ## 节点宽高/矩形：委托内核 FlowGraph（语句节点=外框——包住语块成员的视觉框，随成员延展）
 func _node_w(n: Dictionary) -> float:
 	return FlowGraph.node_w(n, _gn())
+
+## 【m208】世界↔屏幕变换：绘制走矩阵（draw 坐标保持世界系零侵入），输入事件统一逆变换
+func _sv(p: Vector2) -> Vector2:
+	return (p + view_off) * view_zoom
+
+func _wv(p: Vector2) -> Vector2:
+	return p / view_zoom - view_off
 
 func _node_h(n: Dictionary) -> float:
 	return FlowGraph.node_h(n, _gn())
@@ -468,28 +480,42 @@ func set_nodes(new_nodes: Array) -> void:
 ## 内容范围 → 最小尺寸（外层 ScrollContainer 据此出滚动条——链/语句节点超出可视区仍可到达；
 ## 未超出=保持可视区大小，不出无意义的滚动条）
 func _update_content_size() -> void:
+	_update_content_size_world()
+
+
+func _update_content_size_world() -> void:
 	var mx := 380.0
 	var my := 280.0
 	for n in nodes:
 		var r := _node_rect(n)
 		mx = maxf(mx, r.end.x + 60.0)
 		my = maxf(my, r.end.y + 60.0)
-	var cs := Vector2(mx, my)
+	var cs := (Vector2(mx, my) + view_off) * view_zoom + Vector2(80, 80) ## 【m208】视图变换后所需屏幕尺寸
+	if view_zoom < 1.0:
+		cs = cs.max(size)
 	if not custom_minimum_size.is_equal_approx(cs):
 		custom_minimum_size = cs
 
 func _draw() -> void:
 	_update_content_size()
 	draw_rect(Rect2(Vector2.ZERO, size), C_CANVAS)
+	var xf := Transform2D()
+	xf.x = Vector2(view_zoom, 0)
+	xf.y = Vector2(0, view_zoom)
+	xf.origin = _sv(Vector2.ZERO)
+	draw_set_transform_matrix(xf) ## 【m208】此后全部 draw_* 用世界坐标（pan/zoom 一次变换）
 	var grid := Color(1, 1, 1, 0.03)
-	var gx := 0.0
-	while gx < size.x:
-		draw_line(Vector2(gx, 0), Vector2(gx, size.y), grid, 1.0)
-		gx += 32.0
-	var gy := 0.0
-	while gy < size.y:
-		draw_line(Vector2(0, gy), Vector2(size.x, gy), grid, 1.0)
-		gy += 32.0
+	var w_tl := _wv(Vector2.ZERO)
+	var w_br := _wv(size)
+	var step := 32.0
+	var gx := floorf(w_tl.x / step) * step
+	while gx < w_br.x:
+		draw_line(Vector2(gx, w_tl.y), Vector2(gx, w_br.y), grid, 1.0)
+		gx += step
+	var gy := floorf(w_tl.y / step) * step
+	while gy < w_br.y:
+		draw_line(Vector2(w_tl.x, gy), Vector2(w_br.x, gy), grid, 1.0)
+		gy += step
 	## 【流程 F3】节点绘制序：语句节点先画（外层先于内层——按外框面积降序）→ 连线在其上
 	## → 普通节点最后
 	var blks: Array = []
@@ -588,26 +614,43 @@ func _draw_node(n: Dictionary) -> void:
 	var h := _node_h(n)
 	var rect := Rect2(pos, Vector2(w, h))
 	var sel: bool = n["id"] == sel_id
-	var body := StyleBoxFlat.new()
-	body.bg_color = C_PANEL
-	## 边框：选中=红；编译结构错=亮红；提醒=琥珀；常规=类型色
-	if sel:
-		body.border_color = C_ACCENT
-	elif error_ids.has(str(n["id"])):
-		body.border_color = C_BAD
-	elif warn_ids.has(str(n["id"])):
-		body.border_color = C_ACCENT2
+	var bcol := C_ACCENT if sel else (C_BAD if error_ids.has(str(n["id"])) else (C_ACCENT2 if warn_ids.has(str(n["id"])) else TYPE_COLOR.get(n["type"], C_BORDER)))
+	if str(n["type"]) == "q" or str(n["type"]) == "cst":
+		## 【m208·作者 20261224】向左的楔形（楔头有一个连接口，连接时直接嵌进对应参数口）
+		var k := 18.0
+		var poly := PackedVector2Array([rect.position, rect.position + Vector2(rect.size.x, 0),
+			rect.position + rect.size, rect.position + Vector2(k, rect.size.y), rect.position + Vector2(0, rect.size.y * 0.5)])
+		draw_colored_polygon(poly, C_PANEL)
+		var outline := PackedVector2Array([rect.position, rect.position + Vector2(rect.size.x, 0),
+			rect.position + rect.size, rect.position + Vector2(k, rect.size.y), rect.position + Vector2(0, rect.size.y * 0.5), rect.position])
+		draw_polyline(outline, bcol, 2.0 if sel else 1.0, true)
 	else:
-		body.border_color = TYPE_COLOR.get(n["type"], C_BORDER)
-	body.set_border_width_all(2 if sel else 1)
-	body.set_corner_radius_all(6)
-	draw_style_box(body, rect)
+		var body := StyleBoxFlat.new()
+		body.bg_color = C_PANEL
+		## 边框：选中=红；编译结构错=亮红；提醒=琥珀；常规=类型色
+		if sel:
+			body.border_color = C_ACCENT
+		elif error_ids.has(str(n["id"])):
+			body.border_color = C_BAD
+		elif warn_ids.has(str(n["id"])):
+			body.border_color = C_ACCENT2
+		else:
+			body.border_color = TYPE_COLOR.get(n["type"], C_BORDER)
+		body.set_border_width_all(2 if sel else 1)
+		body.set_corner_radius_all(6)
+		draw_style_box(body, rect)
 	## 顶部开口（旧 flow 块——分支/循环请用语句节点）
 	if n.get("top_open", false):
 		_draw_open(_open_rect(n), false)
-	## 标题行（右侧=节点等级小标）
-	draw_string(ThemeDB.fallback_font, pos + Vector2(10, 18), str(n["title"]),
-		HORIZONTAL_ALIGNMENT_LEFT, w - 70.0, 12, TYPE_COLOR.get(n["type"], C_TEXT))
+	## 标题行（右侧=节点等级小标）；【m208】q/cst 楔形节点标题带当前值（查询中文名/常量文本）
+	var ttl := str(n["title"])
+	if str(n["type"]) == "q" and not (n.get("params", []) as Array).is_empty():
+		ttl = "查询 ▸ " + FlowGraph.query_zh(str(((n["params"][0] as Dictionary).get("value", ""))))
+	elif str(n["type"]) == "cst" and not (n.get("params", []) as Array).is_empty():
+		var cv0 := str(((n["params"][0] as Dictionary).get("value", ""))).strip_edges()
+		ttl = "常量 ▸ " + (cv0 if cv0 != "" else "（空）")
+	draw_string(ThemeDB.fallback_font, pos + Vector2(26, 18), ttl,
+		HORIZONTAL_ALIGNMENT_LEFT, w - 96.0, 12, TYPE_COLOR.get(n["type"], C_TEXT))
 	var tag := _level_tag(n)
 	if tag != "":
 		draw_string(ThemeDB.fallback_font, pos + Vector2(w - 62.0, 18), tag,
@@ -680,6 +723,7 @@ func _draw_slots(n: Dictionary, w: float) -> void:
 	var pos: Vector2 = n["pos"]
 	var ps: Array = n.get("params", [])
 	var is_blk := FlowGraph.is_block_node(n)
+	var wedge := str(n.get("type", "")) == "q" or str(n.get("type", "")) == "cst" ## 【m208】楔形单行节点
 	for pi in ps.size():
 		var p: Dictionary = ps[pi]
 		var py := pos.y + 30.0 + pi * 20.0
@@ -690,6 +734,15 @@ func _draw_slots(n: Dictionary, w: float) -> void:
 		ib.set_border_width_all(1)
 		ib.set_corner_radius_all(3)
 		var pin := _port_in(n, pi)
+		if wedge:
+			## 【m208】楔形：值行=下划线（内容在标题行）；左侧不画输入口（数据源节点）
+			var src9: String = src_text(n, pi)
+			draw_line(Vector2(inner.position.x, inner.end.y), Vector2(inner.end.x, inner.end.y),
+				C_TRIG if src9 != "" else C_BORDER, 1.2)
+			if src9 != "":
+				draw_string(ThemeDB.fallback_font, inner.position + Vector2(4, 12),
+					"← %s" % src9, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TRIG)
+			continue
 		if p["kind"] == "conn":
 			draw_style_box(ib, inner) ## 空缺（参数元件安放位）
 			_draw_shape(pin, str(p.get("dtype", "flow")), bool(p.get("gen_used", false)))
@@ -838,6 +891,46 @@ func _drop_node(p: Vector2) -> void:
 	graph_changed.emit()
 
 func _gui_input(event: InputEvent) -> void:
+	## 【m208】鼠标事件统一从屏幕局部坐标逆变换到世界坐标（下游逻辑零改动）；
+	## 中键拖动=平移画布；空地滚轮=缩放画布（作者 20261224）
+	var raw_scr: Vector2 = (event as InputEventMouse).position if (event is InputEventMouse) else Vector2.ZERO ## 【m208】原始屏幕坐标（pan 用；逆变换前取）
+	if event is InputEventMouseButton:
+		var mb0 := event as InputEventMouseButton
+		if (mb0.button_index == MOUSE_BUTTON_WHEEL_UP or mb0.button_index == MOUSE_BUTTON_WHEEL_DOWN) and mb0.pressed \
+				and _drag_node == "" and _link_from == "" and _rewire.size() == 0 and not _pan_active:
+			var wpt := _wv(mb0.position)
+			var nz := clampf(view_zoom + (0.1 if mb0.button_index == MOUSE_BUTTON_WHEEL_UP else -0.1), 0.4, 2.5)
+			if not is_equal_approx(nz, view_zoom):
+				view_off = mb0.position - wpt * nz ## 缩放围绕鼠标点：鼠标下的世界点变换后仍在鼠标处
+				view_zoom = nz
+				_update_content_size()
+				queue_redraw()
+			accept_event()
+			return
+		mb0.position = _wv(mb0.position)
+		if mb0.button_index == MOUSE_BUTTON_MIDDLE:
+			if mb0.pressed:
+				_close_param_editor(false)
+				_pan_active = true
+				_pan_from = raw_scr ## 屏幕坐标（view_off 是屏幕空间量——pan 速率与 zoom 无关）
+				_pan_off0 = view_off
+			else:
+				_pan_active = false
+			accept_event()
+			queue_redraw()
+			return
+		if _pan_active and not mb0.pressed:
+			_pan_active = false
+			return
+	elif event is InputEventMouseMotion:
+		var mm0 := event as InputEventMouseMotion
+		if _pan_active:
+			view_off = _pan_off0 + (raw_scr - _pan_from) ## 屏幕差直接加 view_off
+			_update_content_size()
+			queue_redraw()
+			accept_event()
+			return
+		mm0.position = _wv(mm0.position)
 	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
 		if mb.pressed:
@@ -953,6 +1046,16 @@ func _gui_input(event: InputEvent) -> void:
 				_rewire = {}
 			else:
 				_drop_node(mb.position)
+				print("[BC4分支] 到达 moved=", str(_drag_moved), " drag=", _drag_node)
+				if not _drag_moved: ## 【m208·作者 20261224】单击 value 形参槽=行内直接编辑（像普通输入框那样填写·去双击）；预设槽=选框；choices=下拉；接了外供线的槽不打开
+					var hn := get_node_by_id(_drag_node)
+					if not hn.is_empty():
+						var ps9: Array = hn.get("params", [])
+						for pi9 in ps9.size():
+							var p9: Dictionary = ps9[pi9]
+							if str(p9.get("kind", "")) != "conn" and str(p9.get("from", "")) == "" and _param_slot_rect(hn, pi9).has_point(mb.position):
+								_open_param_editor(hn, pi9)
+								break
 			_drag_node = ""
 			_drop_target = {}
 			queue_redraw()
@@ -1015,11 +1118,34 @@ func _open_param_editor(n: Dictionary, pi: int) -> void:
 		_open_preset_menu(n)
 		return
 	_close_param_editor(true)
+	var chs: Array = p.get("choices", []) if typeof(p.get("choices", [])) == TYPE_ARRAY else []
+	if not chs.is_empty():
+		## 【m208·作者 20261224】列式比较/列表选取=下拉选框（板05「输入形参在节点内提供选框」）
+		var ob := OptionButton.new()
+		var cur := str(p.get("value", ""))
+		var sel_i := -1
+		for ci in chs.size():
+			var cv := str(chs[ci])
+			ob.add_item(cv)
+			ob.set_item_metadata(ci, cv)
+			if cv == cur:
+				sel_i = ci
+		ob.selected = sel_i
+		var sr3 := _param_slot_rect(n, pi)
+		ob.position = _sv(sr3.position + Vector2(82.0, 1.0))
+		ob.size = Vector2((sr3.size.x - 92.0) * view_zoom, 14.0 * view_zoom)
+		ob.add_theme_font_size_override("font_size", 10)
+		add_child(ob)
+		_param_edit = {"le": ob, "id": str(n["id"]), "pi": pi}
+		ob.item_selected.connect(func(_i: int): _commit_param_editor())
+		ob.show_popup()
+		queue_redraw()
+		return
 	var le := LineEdit.new()
 	le.text = str(p.get("value", ""))
 	var sr := _param_slot_rect(n, pi)
-	le.position = sr.position + Vector2(82.0, 1.0)
-	le.size = Vector2(sr.size.x - 92.0, 14.0)
+	le.position = _sv(sr.position + Vector2(82.0, 1.0)) ## 【m208】控件=屏幕坐标（世界点过视图变换）
+	le.size = Vector2((sr.size.x - 92.0) * view_zoom, 14.0 * view_zoom)
 	le.add_theme_font_size_override("font_size", 10)
 	le.tooltip_text = str(p.get("hint", ""))
 	add_child(le)
@@ -1074,10 +1200,20 @@ func apply_preset_pick(node_id: String, preset: String) -> void:
 	set_node_preset(node_id, preset)
 	_preset_target = ""
 
+## 【m208】行内控件的当前值（LineEdit=text；OptionButton=选中项 metadata）
+func _ctl_text(ctl: Control) -> String:
+	var le := ctl as LineEdit
+	if le != null:
+		return le.text
+	var ob := ctl as OptionButton
+	if ob != null and ob.selected >= 0:
+		return str(ob.get_item_metadata(ob.selected))
+	return ""
+
 func _commit_param_editor() -> void:
 	if _param_edit.is_empty():
 		return
-	var le: LineEdit = _param_edit["le"]
+	var le: Control = _param_edit["le"]
 	var n := get_node_by_id(str(_param_edit["id"]))
 	if not n.is_empty():
 		var ps: Array = n["params"]
@@ -1097,7 +1233,7 @@ func _commit_param_editor() -> void:
 func _close_param_editor(apply: bool) -> void:
 	if _param_edit.is_empty():
 		return
-	var le: LineEdit = _param_edit["le"]
+	var le: Control = _param_edit["le"]
 	_param_edit = {} ## 先清状态防 focus_exited 递归
 	if apply:
 		_commit_param_editor()
