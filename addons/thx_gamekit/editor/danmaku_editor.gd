@@ -7423,8 +7423,7 @@ func _make_form_page(tab_name: String, schema: Array, ev: DanmakuEventData) -> S
 		grid.add_child(label)
 		var w: Control = _make_widget(row, ev)
 		## 【m160 作者令】每个能填写/修改的参数文字框=悬停注释（参数名+策划案解释）
-		w.tooltip_text = "%s
-%s" % [str(row[1]), str(_PARAM_DOCS.get(row[0], "（策划案解释待补）"))]
+		w.tooltip_text = "%s\n%s" % [str(row[1]), str(_PARAM_DOCS.get(row[0], "（策划案解释待补）"))] ## 【m207】字面\n 转义单行化（跨行串对工作树行尾敏感——Z4 断言）
 		## 表达式输入框旁挂"参/运"小按钮（BoardBasic2：工具紧邻输入框，
 		## 变量用按钮点选代替键盘输入）
 		if row[2] == "expr" or row[2] == "expr_num":
