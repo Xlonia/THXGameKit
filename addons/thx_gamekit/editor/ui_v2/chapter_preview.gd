@@ -381,6 +381,7 @@ func _physics_process(_delta: float) -> void:
 	if flow != null and flow.has_method("tick"):
 		flow.tick()
 	lt += 1
+	_pv_displays_tick() ## 【m207】display 解除条件（新二 L1153 第四参数）每帧现取
 
 	## 到点发射（并发实例，彻底告别 set_clip 清场与重入卡死）
 	for s0 in _sched:
@@ -517,6 +518,7 @@ func _on_flow_op(script_or_op: String, arg_extra: String, where: String) -> void
 				_show_toast("⚠ %s 未执行：%s" % [op, why])
 
 var _unimpl_seen: Dictionary = {} ## 未实装操作字幕去重（where|op）
+var _pv_displays: Dictionary = {} ## 【m207】display 解除条件登记：位置键→{text, cond}（cond""=常驻）
 
 ## =============================================================
 ## 【流程 F3·代码块】结构化执行（ChapterFlow.script_runner）。预览没有角色实体：
@@ -597,13 +599,36 @@ func _pv_leaf(st: Dictionary, loop_i: int, where: String) -> void:
 		return
 	match op:
 		"display":
-			_show_toast("display[%s]：%s" % [str(args[0]) if args.size() > 0 else "", str(args[1]) if args.size() > 1 else "（清除）"])
+			var dpos := str(args[0]) if args.size() > 0 else ""
+			var dtext := str(args[1]) if args.size() > 1 else ""
+			var dcond := str(args[3]).strip_edges() if args.size() > 3 else ""
+			if dtext.strip_edges() == "":
+				_pv_displays.erase(dpos)
+			else:
+				_pv_displays[dpos] = {"text": dtext, "cond": dcond}
+			_show_toast("display[%s]：%s%s" % [dpos, dtext if dtext.strip_edges() != "" else "（清除）",
+				"" if dcond == "" else "（解除条件：%s）" % dcond])
 		"bomb":
 			_show_toast("bomb(%s)：预览没有自机实体（实机=自机符卡 +%s）" % [str(args[0]) if not args.is_empty() else "", str(args[0]) if not args.is_empty() else "1"])
 		"warning":
 			pass ## 通用流程·手动警告节点：执行时不做任何事（检查面板的黄色警告才是它的产出）
 		_:
 			_on_flow_op(FlowSignature.text_of(op, args), "", where)
+
+## 【m207】display 解除条件逐帧检查（与宿主 _level_labels_tick 同语义；语境=章节/关卡
+## 条件现取，不带循环变量）。快速门：无登记=零成本。
+func _pv_displays_tick() -> void:
+	if _pv_displays.is_empty():
+		return
+	var vals: Dictionary = _pv_live_vals({}, -1)
+	for k in _pv_displays.keys():
+		var d: Dictionary = _pv_displays[k]
+		var c := str(d.get("cond", ""))
+		if c == "":
+			continue
+		if FlowGraph.eval_cond(c, vals):
+			_pv_displays.erase(k)
+			_show_toast("display[%s] 已解除（%s）" % [str(k), c])
 
 func _exec_preview_let(arg: String, where: String) -> void:
 	var bi := arg.find("{")

@@ -781,6 +781,8 @@ func _hit_node(p: Vector2) -> Dictionary:
 
 ## 【m206】拖动落点（按下点 p、被拖节点 _drag_node）：圆环（顶部开口/起点/终点）优先，其次接续
 ## 连线 ±5px（数据线不算——只有接续线能插节点）；与被拖节点相连的线不算
+const CANVAS_GRID := 40.0 ## 【m207·作者 20261224】画布取值=40px 网格（游戏场地取值档位沿用）——自由落点吸附
+
 func _drop_target_at(p: Vector2) -> Dictionary:
 	var ring := FlowGraph.ring_drop_target(_gn(), p, _drag_node)
 	if not ring.is_empty():
@@ -815,6 +817,14 @@ func _drop_node(p: Vector2) -> void:
 		return
 	var tgt := _drop_target_at(p)
 	if tgt.is_empty():
+		## 【m207·作者 20261224】空白落点=只是移动，坐标按 40px 网格取值（游戏场地取值档位
+		## 沿用）；接进语块/连线的语义落点保持精确坐标不吸附。整块平移保持成员相对位
+		var np: Vector2 = (p - _drag_off).snapped(Vector2(CANVAS_GRID, CANVAS_GRID))
+		if FlowGraph.is_block_node(n):
+			FlowGraph.block_shift(nodes, n, np - (n["pos"] as Vector2))
+		else:
+			n["pos"] = np
+		queue_redraw()
 		return
 	var kind := str(tgt.get("kind", ""))
 	if kind == "open" or kind == "start":

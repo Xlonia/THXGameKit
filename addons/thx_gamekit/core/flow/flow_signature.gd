@@ -7,7 +7,8 @@ extends RefCounted
 ## 存储格式不变（{op,arg,params}——arg=params 第 0 形参的历史承载，
 ## 读取时按形参表拆分）。
 ## 类型标注沿 C++/GDScript 类方法习惯：
-##   entity=角色（目标定位器——函数调用式：closest()/enemies()/iterate(命题)…）
+##   entity=角色（【m207·作者裁定4】三层语法：命题变量 self/enemies/player=不带括号；
+##   命题检测 closest()/iterate(命题)…=函数式；抽取方法=(数组).min()/.max()/.random()=0.2.1）
 ##   danmaku_sel=弹幕选择器（函数链式：radius(120).older(30)；all()=全场）
 ##   event=弹幕事件名            clip=片段名
 ##   int/float/string=标量
@@ -51,7 +52,7 @@ const SIGNATURES := {
 		{"name": "弹幕选择", "type": "danmaku_sel", "hint": "留空=全场敌对弹；radius(120)=圆内", "dflt": "", "opt": true},
 	],
 	"revolt": [
-		{"name": "目标", "type": "entity", "hint": "角色定位器：closest()/enemies()/randomp(命题)/iterate(命题)=敌侧遍历；留空=敌侧随机", "dflt": "", "opt": true},
+		{"name": "目标", "type": "entity", "hint": "角色选择器：enemies=触发者的敌对一方（复数·裸名）；closest()/randomp(命题)/iterate(命题)=敌侧遍历；留空=敌侧随机", "dflt": "", "opt": true},
 	],
 	"inheritdamage": [
 		{"name": "事件", "type": "event", "hint": "伤害来源事件名", "dflt": ""},
@@ -59,7 +60,7 @@ const SIGNATURES := {
 	],
 	"danmaku": [
 		{"name": "事件", "type": "event", "hint": "释放的弹幕事件名", "dflt": ""},
-		{"name": "目标", "type": "entity", "hint": "角色定位器：closest()/enemies()/iterate(命题)=敌侧遍历；留空=敌侧随机", "dflt": "", "opt": true},
+		{"name": "目标", "type": "entity", "hint": "角色选择器：enemies=触发者的敌对一方（复数·裸名）；closest()/iterate(命题)=敌侧遍历；留空=敌侧随机", "dflt": "", "opt": true},
 	],
 	"totarget": [
 		{"name": "条件", "type": "string", "hint": "目标须满足的条件（命题）", "dflt": ""},
@@ -72,7 +73,7 @@ const SIGNATURES := {
 	## —— 角色操作：实体操作（新二 L1291–1301）——
 	## 选择器留空=self（策划案：留空但逗号要保留——text_of 原样保留空位）
 	"damage": [
-		{"name": "角色选择器", "type": "entity", "hint": "留空=self；player=自机；closest()/enemies()…", "dflt": "", "opt": true},
+		{"name": "角色选择器", "type": "entity", "hint": "留空=self（裸名，不带括号）；player=自机；enemies=触发者的敌对一方；closest()/iterate(命题)…=函数式", "dflt": "", "opt": true},
 		{"name": "数值", "type": "string", "hint": "伤害值", "dflt": ""},
 	],
 	"setresource": [
@@ -101,6 +102,19 @@ const SIGNATURES := {
 		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
 		{"name": "方向轴", "type": "string", "hint": "x/y；留空=完全停滞", "dflt": "", "opt": true},
 		{"name": "解除条件", "type": "string", "hint": "modifiremove(命题)；留空=整个关卡生效", "dflt": "", "opt": true},
+	],
+	## 【m207·新二 L1295–1297】战利品两操作（角色流程物品相关——作者 20261224"语义修改和流程新增"）
+	"setloot": [
+		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
+		{"name": "战利品表", "type": "string", "hint": "要修改的战利品表名", "dflt": ""},
+		{"name": "资源名称", "type": "string", "hint": "表内资源", "dflt": ""},
+		{"name": "数量", "type": "float", "hint": "新的数量", "dflt": "0"},
+	],
+	"droploot": [
+		{"name": "角色选择器1", "type": "entity", "hint": "掉落者；留空=self", "dflt": "", "opt": true},
+		{"name": "战利品表名", "type": "string", "hint": "掉落她挂载的对应战利品表", "dflt": ""},
+		{"name": "次数", "type": "int", "hint": "掉落次数", "dflt": "1"},
+		{"name": "角色选择器2", "type": "entity", "hint": "可拾取者；留空=自机", "dflt": "", "opt": true},
 	],
 	"itemget": [
 		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
@@ -165,7 +179,7 @@ const SIGNATURES := {
 		{"name": "数", "type": "int", "hint": "额外奖励分数", "dflt": ""},
 	],
 	"ruleget": [
-		{"name": "角色选择器", "type": "entity", "hint": "boss()/player()/enemies()/iterate(命题)…", "dflt": ""},
+		{"name": "角色选择器", "type": "entity", "hint": "boss()/player/enemies（self/player/enemies=裸名变量）/iterate(命题)…", "dflt": ""},
 		{"name": "规则tag", "type": "string", "hint": "场地规则的 tag", "dflt": ""},
 	],
 	"ruleset": [
@@ -177,12 +191,14 @@ const SIGNATURES := {
 		{"name": "规则tag", "type": "string", "hint": "场地规则的 tag", "dflt": ""},
 		{"name": "下属参数", "type": "string", "hint": "留空=还原整个场地规则", "dflt": "", "opt": true},
 	],
-	## 【m206·作者 20261219 + 新二 L1149–1159】display(位置，字符串，字体)：位置="(位置x,位置y,锚点)"
-	## =场地上的一个绝对的点 + 锚点 0~8（字幕框以该锚点为起点与对齐点）；字体=包内字体或 os-系统字体
+	## 【m207·新二 L1153】display(位置，字符串，字体，解除条件)：位置="(位置x,位置y,锚点)"
+	## =场地上的一个绝对的点 + 锚点 0~8（字幕框以该锚点为起点与对齐点）；字体=包内字体或 os-系统字体；
+	## 解除条件=命题（作者 20261224 在 display 描述后追加的参数），成立=清除该位置文字，留空=常驻
 	"display": [
 		{"name": "位置", "type": "string", "hint": "(位置x,位置y,锚点)：场地坐标 x,y（左上为原点，400×400）+ 锚点 0~8（0 中央／1 正上方／2 右上角／3 正右侧／4 右下角／5 正下方／6 左下角／7 正左侧／8 左上角）", "dflt": "(200,200,0)"},
 		{"name": "字符串", "type": "string", "hint": "显示的文字；留空=清除该位置的文字", "dflt": ""},
 		{"name": "字体", "type": "string", "hint": "thxp/thxe 内包含的字体（名或路径，如 ui / fonts/ui.ttf）；系统字体加前缀 os-（如 os-simsun，注意版权）；留空=默认字体", "dflt": "", "opt": true},
+		{"name": "解除条件", "type": "string", "hint": "命题（章节/关卡条件语境）；成立时清除该位置的文字；留空=常驻", "dflt": "", "opt": true},
 	],
 	"effect": [
 		{"name": "图像资源", "type": "string", "hint": "图片名（“spell card”=符卡宣言背景）", "dflt": ""},
@@ -217,7 +233,7 @@ const SIGNATURES := {
 		{"name": "条件", "type": "string", "dtype": "prop", "hint": "括号内：命题 hp<100 / chaptertime>=60（可由「命题嵌套」拉线）；成立=执行「则」语块，否则执行「否则」语块；留空=恒成立", "dflt": "", "opt": true},
 	],
 	"for": [
-		{"name": "遍历", "type": "string", "hint": "括号内：任何角色选择器（enemies()/player()/closest()/iterate(命题)/geniterate(命题,类型)…）=对每个选中角色执行一次语块；数字=重复 N 次（循环变量 i）；留空=enemies()", "dflt": "", "opt": true},
+		{"name": "遍历", "type": "string", "hint": "任何角色选择器：enemies/player/self=命题变量（裸名不带括号·enemies=触发者的敌对一方）；closest()/iterate(命题)/geniterate(命题,类型)=命题检测；数字=重复 N 次（循环变量 i）——对每个选中角色执行一次语块；留空=enemies", "dflt": "", "opt": true},
 	],
 	"while": [
 		{"name": "条件", "type": "string", "dtype": "prop", "hint": "括号内：条件成立就反复执行语块（每次重新判断；单次触发内最多 256 次——性能红线）；留空=恒成立（执行满 256 次后强制停止）", "dflt": "", "opt": true},
@@ -254,6 +270,10 @@ const OP_DOC := {
 	"setspell": {"zh": "为当前角色覆盖新的符卡为序号位符卡", "src": "新二 L1301", "impl": ""},
 	## —— 角色操作：修饰操作（新二 L1305–1315）——
 	"stop": {"zh": "禁用一个角色的某个方向轴，直至到达解除条件；不填写方向轴则完全停滞这个角色", "src": "新二 L1309", "impl": ""},
+	"setloot": {"zh": "为一个角色的战利品表修改其中资源的数量", "src": "新二 L1295",
+		"impl": "未实装——待战利品表数据模型（游戏资源系统）落地（作者 20261224：物品相关流程新增）"},
+	"droploot": {"zh": "使得角色选择器1的所有角色掉落若干次她挂载的对应战利品表的所有资源，并可被角色选择器2拾取（留空=自机）", "src": "新二 L1297",
+		"impl": "未实装——待战利品表数据模型与拾取链（游戏资源系统）落地（作者 20261224：物品相关流程新增）"},
 	"itemget": {"zh": "为一个角色设定磁吸效果，可以让半径范围内的道具自动吸附", "src": "新二 L1311", "impl": ""},
 	"setspeed": {"zh": "为一个角色的方向的速度设置运动速度，也可使得到达某个目的点的运动中断，以及类似辉针城鬼人正邪给自机的反方向速度", "src": "新二 L1313", "impl": ""},
 	"banshoot": {"zh": "令一个角色的弹幕事件被跳过，使其不再能发射弹幕（时符、角色符卡等）", "src": "新二 L1315", "impl": ""},
@@ -302,7 +322,7 @@ const OP_DOC := {
 		"impl": "未实装——依赖场地规则变量模型（随后批）"},
 	"rulereset": {"zh": "为场地规则的某一个参数还原；若不填写下属参数，则还原整个场地规则", "src": "新二 L1145（原文写“设定为一个新的值”=笔误，按“还原”）",
 		"impl": "未实装——依赖场地规则变量模型（随后批）"},
-	"display": {"zh": "文字显示，用于在场地内显示分数结算、倒计时等的操作；位置=场地上的一个绝对的点+锚点（0~8），字幕框以它为起点和对齐点",
+	"display": {"zh": "文字显示，用于在场地内显示分数结算、倒计时等的操作；位置=场地上的一个绝对的点+锚点（0~8），字幕框以它为起点和对齐点；解除条件=命题，成立时清除该位置的文字（留空=常驻）",
 		"src": "新二 L1149–1159（作者 20261219 更新）",
 		"impl": "已实装：同一位置再次 display=覆盖、字符串留空=清除；字体支持包内字体与 os-系统字体。字幕框样式与显示时长待专门探讨"},
 	"effect": {"zh": "以矢量动画每帧为渲染中心，显示图片效果；把图像改为“spell card”就是原作的符卡宣言背景", "src": "新二 L1151",
@@ -332,7 +352,7 @@ static func doc_of(op: String) -> Dictionary:
 ## 操作分组（角色级五族——策划案小节标题与登记序）
 const _GROUPS_CHARA := [
 	["符卡的操作", ["svgresign", "playclips", "loopclips"]],
-	["角色实体操作", ["damage", "setresource", "setclip", "removeclip", "setdamage", "setspell"]],
+	["角色实体操作", ["damage", "setresource", "setloot", "droploot", "setclip", "removeclip", "setdamage", "setspell"]],
 	["角色修饰操作（有解除条件，到解除条件生效为止）", ["stop", "itemget", "setspeed", "banshoot"]],
 	["角色对弹幕的操作", ["danmaku", "clean", "reflex", "inverse", "inversep", "totarget", "inheritdamage", "setdanmaku", "revolt"]],
 	["实现新增（调试用）", ["toast", "print"]],

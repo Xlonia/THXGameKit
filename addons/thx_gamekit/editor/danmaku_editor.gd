@@ -3605,7 +3605,8 @@ func _ng_chain_tail() -> Dictionary:
 ##   落点坐标：所选节点右侧一步／语块末位成员右侧一步（空语块=语块标题行下方）——不排版，
 ##   新节点落定后由用户自己挪。返回 {"pos": 新节点落点, "after": {"node", "port"}（空=不接线）}
 func _ng_link_plan(prev_sel: Dictionary) -> Dictionary:
-	var plan := {"pos": _ng_node_base_pos() + Vector2(randf_range(-30, 30), randf_range(-20, 20)), "after": {}}
+	## 【m207·作者 20261224】画布取值=40px 网格（游戏场地取值档位沿用）——新建落点吸附 40 的倍数
+	var plan := {"pos": _ng_node_base_pos().snapped(Vector2(40, 40)), "after": {}}
 	if not prev_sel.is_empty():
 		if FlowGraph.is_block_node(prev_sel):
 			var port := str(FlowGraph.block_regions(prev_sel)[0])
@@ -3623,10 +3624,8 @@ func _ng_link_plan(prev_sel: Dictionary) -> Dictionary:
 			plan["after"] = {"node": prev_sel, "port": ""}
 			plan["pos"] = (prev_sel["pos"] as Vector2) + Vector2(FlowGraph.node_w(prev_sel, _ng.nodes) + (FlowGraph.STEP_X - FlowGraph.NODE_W), 0.0)
 			return plan
-	var tailc := _ng_chain_tail()
-	if not tailc.is_empty():
-		plan["after"] = {"node": tailc, "port": ""}
-		plan["pos"] = (tailc["pos"] as Vector2) + Vector2(FlowGraph.node_w(tailc, _ng.nodes) + (FlowGraph.STEP_X - FlowGraph.NODE_W), 0.0)
+	## 【m207·作者裁定 2/3】没有选取=单独成节点（不自动接链尾）——接线全部手动；
+	## 有选取才直接接续在所选节点之后
 	return plan
 
 ## 按 _ng_link_plan 的方案把新节点 nid 接入（返回状态栏说明）。只建这一次插入要求的线
@@ -3636,6 +3635,8 @@ func _ng_link_apply(nid: String, plan: Dictionary) -> String:
 	if nn.is_empty():
 		return "（未接线）"
 	var after: Variant = plan.get("after", {})
+	if after is Dictionary and (after as Dictionary).is_empty():
+		return "（未选取——节点单独放置；手动拉线接入，或拖到语块的起点/终点圆环）"
 	if after is Dictionary and not (after as Dictionary).is_empty():
 		var ab: Dictionary = after
 		var up: Dictionary = ab["node"]

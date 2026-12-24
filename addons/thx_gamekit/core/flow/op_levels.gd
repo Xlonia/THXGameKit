@@ -16,6 +16,7 @@ extends RefCounted
 const LEVELS := {
 	## —— 角色操作：实体操作（新二 L1291–1301）——
 	"damage": PresetTriggers.LV_CHARA, "setresource": PresetTriggers.LV_CHARA,
+	"setloot": PresetTriggers.LV_CHARA, "droploot": PresetTriggers.LV_CHARA, ## 【m207】战利品两操作（新二 L1295–1297）
 	"setclip": PresetTriggers.LV_CHARA, "removeclip": PresetTriggers.LV_CHARA,
 	"setdamage": PresetTriggers.LV_CHARA, "setspell": PresetTriggers.LV_CHARA,
 	## —— 角色操作：修饰操作（新二 L1305–1315）——

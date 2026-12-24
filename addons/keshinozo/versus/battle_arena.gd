@@ -1341,6 +1341,7 @@ func _chapters_tick() -> void:
 		return
 	_ch_bg_video_tick() ## 视频背景首帧适配
 	_ent_mods_tick() ## 【m120】角色修饰操作（stop/setspeed/itemget 轮询+modifiremove 解除）
+	_level_labels_tick() ## 【m207】display 解除条件（新二 L1153 第四参数）逐帧检查
 	var _ce191 := _ctrl_ent() ## 【m191 点46】运动目标=真自机位（phy 表达式 tx/ty 朝自机运动）
 	if _ce191 != null:
 		_ch_flow.target_pos = _ce191.position
@@ -2097,9 +2098,9 @@ func _flow_run_ops(ops: Array, subj, where: String, ctx: Dictionary, mem: Dictio
 				for li in clampi(spec.to_int(), 0, FLOW_LOOP_CAP):
 					_flow_run_ops(FlowScript.block_body(st, FlowScript.BODY_THEN), subj, where, ctx, mem, li, depth + 1)
 			else:
-				## 【m206】括号里可以填任何角色选择器（作者 20261219："for 还可以支持任何可使用
-				## 选择器的对象"）——12 种全走 EntityOps.resolve_for_script（敌方系以自机为参照：
-				## 策划案 L1297 的 enemy/enemies 是按阵营的绝对概念，不随挂载者变）
+				## 【m206/m207】括号里可以填任何角色选择器（作者 20261219："for 还可以支持任何可使用
+				## 选择器的对象"）——全走 EntityOps.resolve_for_script（【m207·裁定4】self/enemies/player=
+				## 裸名命题变量；enemies=触发者的敌对一方；无触发者=全局选择器口径以玩家为参照）
 				for t in EntityOps.resolve_for_script(spec, subj, self):
 					if t is BattleEntity:
 						_flow_run_ops(FlowScript.block_body(st, FlowScript.BODY_THEN), t, where, ctx, mem, loop_i, depth + 1)
@@ -2191,19 +2192,20 @@ func _level_op(op: String, args: Array, where: String) -> bool:
 			return true
 		"display":
 			_level_display(str(args[0]) if args.size() > 0 else "", str(args[1]) if args.size() > 1 else "",
-				str(args[2]) if args.size() > 2 else "")
+				str(args[2]) if args.size() > 2 else "", str(args[3]) if args.size() > 3 else "")
 			return true
 	if LevelState.apply(op, args):
 		return true
 	_flow_unimpl(op, "%s(%s)" % [op, ",".join(PackedStringArray(args))], _flow_unimpl_why(op), where)
 	return false
 
-## display(位置, 字符串, 字体)——scheme 新二 L1149–1159（作者 20261219 更新）：位置="(位置x,位置y,锚点)"
+## display(位置, 字符串, 字体, 解除条件)——scheme 新二 L1149–1159（作者 20261219 更新；【m207】
+## L1153 追加第四参数"解除条件"=命题，成立=清除该位置文字，留空=常驻）：位置="(位置x,位置y,锚点)"
 ## =场地上的一个绝对的点+锚点 0~8，字幕框以它为起点和对齐点（LevelState.parse_display_pos/ANCHOR_FRAC）；
 ## 字体=包内字体或 os-系统字体（ContentFS.load_font），留空=默认字体。
 ## 同一位置再次 display=覆盖；字符串留空=清除该位置的文字。字幕框挂 HUD（不随战场缩放变糊），
 ## 位置由场地点经 world 变换得到，窗口缩放后 _level_labels_relayout 重定位。
-func _level_display(pos_spec: String, text: String, font_spec := "") -> void:
+func _level_display(pos_spec: String, text: String, font_spec := "", cond := "") -> void:
 	var ps := LevelState.parse_display_pos(pos_spec)
 	if not bool(ps["ok"]):
 		_ms_warn_once("display_pos:" + pos_spec, "display 的「位置」应为 (位置x,位置y,锚点)，收到「%s」——按场地中央、锚点 0 处理" % pos_spec)
@@ -2230,6 +2232,7 @@ func _level_display(pos_spec: String, text: String, font_spec := "") -> void:
 		_level_label_font(l, font_spec)
 	l.set_meta("anchor", an)
 	l.set_meta("field", Vector2(float(ps["x"]), float(ps["y"])))
+	l.set_meta("cond", cond.strip_edges()) ## 【m207】解除条件=命题；_level_labels_tick 每帧检查
 	## 对齐=锚点在字幕框的哪一侧：锚点贴左缘→文字向右展开（靠左）／贴右缘→靠右；贴上缘→靠上／贴下缘→靠下
 	l.horizontal_alignment = [HORIZONTAL_ALIGNMENT_LEFT, HORIZONTAL_ALIGNMENT_CENTER, HORIZONTAL_ALIGNMENT_RIGHT][LevelState.anchor_align_h(an) + 1]
 	l.vertical_alignment = [VERTICAL_ALIGNMENT_TOP, VERTICAL_ALIGNMENT_CENTER, VERTICAL_ALIGNMENT_BOTTOM][LevelState.anchor_align_v(an) + 1]
@@ -2253,6 +2256,26 @@ func _level_label_place(l: Label) -> void:
 		g = world.to_global(p)
 	l.reset_size()
 	l.position = LevelState.display_box_origin(g, l.get_minimum_size(), int(l.get_meta("anchor", 0))).round()
+
+## 【m207】display 解除条件逐帧检查（新二 L1153：解除条件=命题，成立即撤销）。
+## 快速门：没有任何带解除条件的字幕=零成本。语境=章节/关卡条件（无触发者/循环变量——
+## display 常驻后触发它的循环多半已退出，命题按关卡状态现取）。
+func _level_labels_tick() -> void:
+	var has_cond := false
+	for k in _level_labels.keys():
+		var l0: Label = _level_labels[k]
+		if l0 != null and is_instance_valid(l0) and str(l0.get_meta("cond", "")) != "":
+			has_cond = true
+			break
+	if not has_cond:
+		return
+	for k in _level_labels.keys():
+		var l: Label = _level_labels[k]
+		if l == null or not is_instance_valid(l) or str(l.get_meta("cond", "")) == "":
+			continue
+		if _flow_cond(null, str(l.get_meta("cond", "")), {}, -1):
+			l.queue_free()
+			_level_labels.erase(k)
 
 func _level_labels_relayout() -> void:
 	for k in _level_labels.keys():
