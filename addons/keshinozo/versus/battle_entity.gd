@@ -10,6 +10,17 @@ extends EntityCore ## 【0.0.9·内核化 20261111】实体底座自内核（sub
 ##   getset：hp/ap 赋值即检测重伤/满目疮痍/心情，无需主循环遍历
 ## =============================================================
 
+## 【m209·实体编号（UUID 地基·作者 20261224「触发实体/检索」）】uid=首次取号时分配，
+## 进程内唯一、运行期不复用——触发实体返回（触发者/符卡发送者）、检索器、按编号取参共用。
+static var _uid_seq := 0
+var uid: int = 0               ## 0=未发号
+
+func uid_of() -> int:
+	if uid == 0:
+		BattleEntity._uid_seq += 1
+		uid = BattleEntity._uid_seq
+	return uid
+
 ## ③期 R-ETA：点向类追踪弹的规避力累积（弹幕 update 时写入；AI 读取后清零）
 var reta_force := Vector2.ZERO
 var sit_cards: SitCardSystem = null

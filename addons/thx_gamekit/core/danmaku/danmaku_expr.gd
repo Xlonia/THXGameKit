@@ -206,6 +206,13 @@ static func _translate(s: String) -> String:
 	var re_gf_t := RegEx.new()
 	re_gf_t.compile("getField\\(\\s*t\\s*\\)")
 	out = re_gf_t.sub(out, "field_t", true)
+	## 【m209·场地引用】getField(tc)/getField(tc_/t_field)——裸名 tc/tc_/t_field 亦可（值在 gctx）
+	var re_gf2 := RegEx.new()
+	re_gf2.compile("getField\\(\\s*(tc_|t_field|tc)\\s*\\)")
+	var mg2 := re_gf2.search(out)
+	while mg2 != null:
+		out = out.substr(0, mg2.get_start()) + mg2.strings[1] + out.substr(mg2.get_end())
+		mg2 = re_gf2.search(out)
 	var re_log := RegEx.new()
 	re_log.compile("log\\(\\s*([^(),]+)\\s*,\\s*([^(),]+)\\s*\\)")
 	var m := re_log.search(out)

@@ -1316,6 +1316,7 @@ func _vanguard_tick() -> void:
 ## 内核时基自持（ChapterFlow.tick 每拍自增 frames——宿主物理拍调用）。
 ## =============================================================
 var _ch_flow: ChapterFlow = null
+var _spell_sender_uid := 0     ## 【m209】符卡发送者实体编号（spell_sender 语境）
 var _ch_hud: Label = null       ## 章节指示（HUD 小字——可视化起步件 m120）
 
 func _chapters_start() -> void:
@@ -1747,6 +1748,7 @@ func _ct_ctx(e: BattleEntity, extra: Dictionary = {}) -> Dictionary:
 		"allhp": hp0,
 		"x": e.position.x,
 		"y": e.position.y,
+		"uid": float(e.uid_of()), ## 【m209】实体编号=触发者/主体（角色触发器·符卡发送者）
 	}
 	for k in extra:
 		vals[k] = extra[k]
@@ -2072,6 +2074,9 @@ func _flow_vals(subj, mem: Dictionary, loop_i: int) -> Dictionary:
 	var vals: Dictionary = {}
 	if _ch_flow != null and is_instance_valid(_ch_flow):
 		vals.merge(_ch_flow._cond_vals(mem), true)
+		vals.merge(_ch_flow.chapter_ctx(), true) ## 【m209】tc/tc_/t_field（场地引用——策划案 getField()）
+	if _spell_sender_uid > 0:
+		vals["spell_sender"] = float(_spell_sender_uid) ## 【m209】符卡发送者编号
 	if subj != null and is_instance_valid(subj) and subj is BattleEntity:
 		var se: BattleEntity = subj
 		vals.merge(_ct_ctx(se, {}), true)
@@ -2158,6 +2163,8 @@ func _flow_args_eval(op: String, args: Array, subj, where: String, loop_i: int) 
 			continue
 		if tx2 == "" or tx2.is_valid_float():
 			continue
+		if tx2.contains("@"):
+			tx2 = _host_token_resolve(tx2, subj, loop_i) ## 【m209】检索器/列表/取参 @token 先解析成数字
 		var ex := DanmakuExpr.new()
 		var names := PackedStringArray(vals.keys())
 		names.sort()
@@ -2166,6 +2173,233 @@ func _flow_args_eval(op: String, args: Array, subj, where: String, loop_i: int) 
 			continue
 		out[i] = str(ex.execute_dict(vals, 0.0))
 	return out
+
+## =============================================================
+## 【m209·检索器/列表运算/取参——@token 宿主解析】数据节点 qury/uby/lget/nth 在编译期
+## 展开成 @name(...) 记号；此处解析成数字，其余文本照走 DanmakuExpr（求值引擎仍=现有
+## 引擎·THX75 现有代码优先）。列表只存在于解析器内部（@L<i> 标记暂存）——语境表保持
+## 纯数值零每帧开销；选择器解析=EntityOps.resolve_for_script（现成做法）。
+## 编号=实体/弹幕 uid（运行期不复用）——触发者/符卡发送者/检索器/取参同一套身份。
+## =============================================================
+func _host_token_resolve(tx0: String, subj, loop_i: int) -> String:
+	var tx := tx0
+	var lists: Dictionary = {}
+	var guard := 0
+	while true: ## 列表侧：最内层 @lget/@nth 先收（整段平衡匹配）
+		guard += 1
+		if guard > 48:
+			_ms_warn_once("hosttok:%s" % tx0.left(40), "流程表达式 @token 嵌套过深——已截断")
+			break
+		var ln := tx.find("@lget(")
+		var fname := "lget"
+		if ln < 0:
+			ln = tx.find("@nth(")
+			fname = "nth"
+		if ln < 0:
+			break
+		var pend := _paren_end(tx, ln)
+		if pend < 0:
+			break
+		var inner := tx.substr(ln + fname.length() + 2, pend - ln - fname.length() - 2) ## 长度=pend-起点（-3 曾差一字符把尾括号并进参数）
+		var args := _split_top(inner)
+		var rep := ""
+		if fname == "lget" and args.size() == 3:
+			var la := _list_val(str(args[0]), subj, loop_i, lists)
+			var lb := _list_val(str(args[2]), subj, loop_i, lists)
+			match str(args[1]).strip_edges():
+				"+":
+					var mg := la.duplicate()
+					for v in lb:
+						if not mg.has(v):
+							mg.append(v)
+					rep = _stash_list(mg, lists)
+				"&":
+					var ix: Array = []
+					for v in la:
+						if lb.has(v):
+							ix.append(v)
+					rep = _stash_list(ix, lists)
+				"-":
+					var df: Array = []
+					for v in la:
+						if not lb.has(v):
+							df.append(v)
+					rep = _stash_list(df, lists)
+				"pair":
+					rep = _stash_list(la + lb, lists) ## 拼接（数个来源组成一个列表）
+				_:
+					_ms_warn_once("lgetop:%s" % str(args[1]), "列表运算符「%s」未识别（可用 + 合并 / & 交集 / - 差集 / pair 拼接）——按空列表处理" % str(args[1]))
+					rep = _stash_list([], lists)
+			tx = tx.substr(0, ln) + rep + tx.substr(pend + 1)
+		elif fname == "nth" and args.size() == 2:
+			var lst := _list_val(str(args[0]), subj, loop_i, lists)
+			var ii := _host_num(str(args[1]), subj, loop_i, lists)
+			var pick := 0.0
+			if not lst.is_empty():
+				var k := clampi(int(ii) - 1, 0, lst.size() - 1) ## 第1位=1（0 也当第1位）
+				pick = float(lst[k])
+			tx = tx.substr(0, ln) + str(pick) + tx.substr(pend + 1)
+		else:
+			_ms_warn_once("lgetargs:%s" % fname, "「%s」形参数量不对——按 0 处理" % fname)
+			tx = tx.substr(0, ln) + "0" + tx.substr(pend + 1)
+	while tx.contains("@"): ## 数值侧：@qury/@uby/@uids → 数字
+		guard += 1
+		if guard > 96:
+			_ms_warn_once("hosttok2:%s" % tx0.left(40), "流程表达式 @token 过多——已截断")
+			break
+		var re := RegEx.new()
+		re.compile("@([a-z]+)\\(([^()]*)\\)")
+		var m := re.search(tx)
+		if m == null:
+			break
+		var fname2 := m.strings[1]
+		var raws: Array = _split_top(m.strings[2])
+		var nums: Array = []
+		for r2 in raws:
+			nums.append(_host_num(str(r2), subj, loop_i, lists))
+		var num := _host_call(fname2, raws, nums, subj)
+		tx = tx.substr(0, m.get_start()) + str(num) + tx.substr(m.get_end())
+	if tx.contains("@L"):
+		_ms_warn_once("listleak:%s" % tx0.left(40), "列表被直接填进数值参数——请用「取位」倒出单个")
+		var reL := RegEx.new()
+		reL.compile("@L[0-9]+")
+		tx = reL.sub(tx, "0", true)
+	return tx
+
+func _paren_end(tx: String, start: int) -> int:
+	var depth := 0
+	for i in range(start, tx.length()):
+		if tx[i] == "(":
+			depth += 1
+		elif tx[i] == ")":
+			depth -= 1
+			if depth == 0:
+				return i
+	return -1
+
+func _split_top(s: String) -> Array:
+	var out: Array = []
+	var depth := 0
+	var cur := ""
+	for i in s.length():
+		var ch := s[i]
+		if ch == "(":
+			depth += 1
+		elif ch == ")":
+			depth -= 1
+		if ch == "," and depth == 0:
+			out.append(cur)
+			cur = ""
+		else:
+			cur += ch
+	if cur.strip_edges() != "":
+		out.append(cur)
+	return out
+
+func _stash_list(arr: Array, lists: Dictionary) -> String:
+	var key := "@L%d" % lists.size()
+	lists[key] = arr
+	return key
+
+## 列表求值：关键字/@uids(...) 是叶；@L 标记查暂存；纯数字=单元素列表
+func _list_val(tx0: String, subj, loop_i: int, lists: Dictionary) -> Array:
+	var tx := tx0.strip_edges()
+	if lists.has(tx):
+		return lists[tx]
+	if tx == "chara" or tx == "角色":
+		var u: Array = []
+		for e in entities:
+			if e is BattleEntity and not (e as BattleEntity).dead:
+				u.append(float((e as BattleEntity).uid_of()))
+		return u
+	if tx == "bullet" or tx == "弹幕":
+		var u2: Array = []
+		for b in bullets:
+			if b is Bullet:
+				u2.append(float((b as Bullet).uid))
+		return u2
+	if tx.begins_with("@uids("):
+		var pend := _paren_end(tx, 0)
+		var kind := tx.substr(6, maxi(pend - 7, 0)).strip_edges() if pend > 6 else ""
+		return _list_val(kind, subj, loop_i, lists)
+	if tx.contains("@"):
+		_ms_warn_once("listsrc:%s" % tx.left(40), "列表来源「%s」未识别——按空列表处理" % tx.left(40))
+		return []
+	return [_host_num(tx, subj, loop_i, lists)]
+
+func _host_num(tx0: String, subj, loop_i: int, lists: Dictionary) -> float:
+	var tx := tx0.strip_edges()
+	if tx.contains("@L"):
+		var reL := RegEx.new()
+		reL.compile("@L[0-9]+")
+		tx = reL.sub(tx, "0", true)
+	if tx == "":
+		return 0.0
+	if tx.is_valid_float():
+		return float(tx)
+	var rx := _host_token_resolve(tx, subj, loop_i) ## 含 @qury/@uby 的子式——解析后重试一次
+	if rx.is_valid_float():
+		return float(rx)
+	return 0.0
+
+func _host_call(fname: String, raws: Array, nums: Array, subj) -> float:
+	match fname:
+		"uids":
+			var kind := str(raws[0]) if raws.size() > 0 else ""
+			var tmp := {}
+			return float(_list_val(kind, subj, 0, tmp).size())
+		"qury":
+			var sel := str(raws[0]) if raws.size() > 0 else "self"
+			var method := str(raws[1]).strip_edges() if raws.size() > 1 else "first"
+			var idx := float(nums[2]) if nums.size() > 2 else 1.0
+			var ents: Array = EntityOps.resolve_for_script(sel, subj, self)
+			if ents.is_empty():
+				return 0.0
+			var pick = ents[0]
+			match method:
+				"rand":
+					pick = ents[randi() % ents.size()]
+				"nth":
+					pick = ents[clampi(int(idx) - 1, 0, ents.size() - 1)]
+				"nearest":
+					var ref = subj
+					if not (ref is BattleEntity):
+						ref = _ctrl_ent()
+					var best := INF
+					for e2 in ents:
+						if e2 is BattleEntity and ref != null and (ref is BattleEntity):
+							var d2: float = (e2 as BattleEntity).position.distance_squared_to((ref as BattleEntity).position)
+							if d2 < best:
+								best = d2
+								pick = e2
+			if pick is BattleEntity:
+				return float((pick as BattleEntity).uid_of())
+			return 0.0
+		"uby":
+			var u2 := int(nums[0]) if nums.size() > 0 else 0
+			var prm := str(raws[1]).strip_edges() if raws.size() > 1 else "x"
+			var e3 := _ent_by_uid(u2)
+			if e3 == null:
+				_ms_warn_once("uby404:%d" % u2, "取参：场上没有编号 %d 的实体——按 0 处理" % u2)
+				return 0.0
+			if prm == "ap":
+				return float(e3.ap)
+			if prm == "pp":
+				return float(e3.pp)
+			var cv := _ct_ctx(e3, {})
+			if cv.has(prm):
+				return float(cv[prm])
+			_ms_warn_once("ubyprm:%s" % prm, "取参：实体没有参数「%s」——按 0 处理" % prm)
+			return 0.0
+		_:
+			_ms_warn_once("hostfn:%s" % fname, "检索记号 @%s 未识别——按 0 处理" % fname)
+			return 0.0
+
+func _ent_by_uid(u: int) -> BattleEntity:
+	for e in entities:
+		if e is BattleEntity and (e as BattleEntity).uid_of() == u:
+			return e
+	return null
 
 func _flow_run_leaf(st: Dictionary, subj, where: String, ctx: Dictionary, _mem: Dictionary, loop_i: int) -> void:
 	var op := str(st.get("op", ""))
@@ -2332,6 +2566,8 @@ func _level_labels_relayout() -> void:
 func _ms_spell_start(ent: BattleEntity, sp: SpellData, run: Dictionary, idx: int, as_spell: bool) -> void:
 	if as_spell:
 		run["ms_idx"] = idx
+	if as_spell and ent != null and is_instance_valid(ent):
+		_spell_sender_uid = ent.uid_of() ## 【m209】符卡发送者编号（触发实体返回——符卡触发器语境）
 	if sp != null and _ms_spell.has(sp.spell_name) and (_ms_spell[sp.spell_name] as Dictionary).has("spellstart"):
 		for sc in (_ms_spell[sp.spell_name] as Dictionary)["spellstart"]:
 			_ms_run_ops(ent, sc as FlowScript, "spellstart", run)
@@ -5528,6 +5764,8 @@ func _bullet_updates(dt: float) -> void:
 			if dbl != null and dbl._mh_owned:
 				dbl._mh_dead = true
 	var gctx := {"field_t": float(time_frames), "field_phase": phase}
+	if _ch_flow != null and is_instance_valid(_ch_flow):
+		gctx.merge(_ch_flow.chapter_ctx(), true) ## 【m209】tc/tc_/t_field（弹幕表达式直输——场地引用）
 	## 【22b 20261028】collapse_counts 挪到循环外（原每弹 Dictionary 新建）
 	gctx.merge(bullet_collapse_counts())
 	var sn := _sample_n

@@ -910,7 +910,7 @@ func _gui_input(event: InputEvent) -> void:
 		mb0.position = _wv(mb0.position)
 		if mb0.button_index == MOUSE_BUTTON_MIDDLE:
 			if mb0.pressed:
-				_close_param_editor(false)
+				_commit_param_editor() ## 【m209】点外=保存并关闭（原=放弃关闭）
 				_pan_active = true
 				_pan_from = raw_scr ## 屏幕坐标（view_off 是屏幕空间量——pan 速率与 zoom 无关）
 				_pan_off0 = view_off
@@ -922,6 +922,10 @@ func _gui_input(event: InputEvent) -> void:
 		if _pan_active and not mb0.pressed:
 			_pan_active = false
 			return
+		## 【m209·作者 20261224】点到行内编辑元件外=保存并关闭（Esc=放弃——控件自身键处理；
+		## 根因：Godot 点空白不会触发 focus_exited，行内框点开后就关不掉）
+		if mb0.pressed and not _param_edit.is_empty():
+			_commit_param_editor()
 	elif event is InputEventMouseMotion:
 		var mm0 := event as InputEventMouseMotion
 		if _pan_active:
@@ -970,6 +974,20 @@ func _gui_input(event: InputEvent) -> void:
 				queue_redraw()
 				selection_changed.emit(get_node_by_id(sel_id))
 				return
+			## 【m209·作者】参数槽反向拉线：按住槽位拖出=以它为目标抓线（松在源节点右出口=连接；
+			## 松在空白=取消，不动原线）——命题嵌套左右式"不能引出连接线"的实锤修复
+			if not hitn.is_empty():
+				var ps8: Array = hitn.get("params", [])
+				for pi8 in ps8.size():
+					var p8: Dictionary = ps8[pi8]
+					if str(p8.get("kind", "")) == "conn" or str(p8.get("kind", "")) == "value":
+						if mb.position.distance_to(_port_in(hitn, pi8)) <= 10.0:
+							_rewire = {"to_id": str(hitn["id"]), "pi": pi8, "old_from": str(p8.get("from", "")), "port": ""}
+							_rewire_pos = mb.position
+							_drag_node = ""
+							queue_redraw()
+							selection_changed.emit(get_node_by_id(str(hitn["id"])))
+							return
 			## 【m150】已有线 ±5px 命中=抓线重连（目标端固定拖源端）
 			var lw := _wire_at(mb.position)
 			if not lw.is_empty():
@@ -978,14 +996,9 @@ func _gui_input(event: InputEvent) -> void:
 				_rewire_pos = mb.position
 				queue_redraw()
 				return
-			## 【m165 A12 v2】双击 value 形参槽=节点内输入框（【流程 F1】预设槽=选框）
-			if mb.double_click and not hitn.is_empty():
-				var ps0: Array = hitn.get("params", [])
-				for pi0 in ps0.size():
-					var p0: Dictionary = ps0[pi0]
-					if p0["kind"] != "conn" and _param_slot_rect(hitn, pi0).has_point(mb.position):
-						_open_param_editor(hitn, pi0)
-						return
+			## 【m209·作者 20261224】双击呼出式编辑框已删——参数一律单击行内直填
+			## （作者实锤"双击出现放大的输入框且关不掉"＝两个入口并存且点外不关；现在只剩
+			## 行内一路：单击=打开，点元件外=保存并关闭，Esc=放弃并关闭，两者均关闭元件）
 			if hitn.is_empty():
 				sel_id = ""
 				queue_redraw()
@@ -1041,12 +1054,19 @@ func _gui_input(event: InputEvent) -> void:
 							if try_connect(str(n2["id"]), str(_rewire["to_id"]), int(_rewire["pi"]), str(_rewire.get("port", ""))):
 								done2 = true
 							break
-					if not done2:
+					if not done2 and str(_rewire.get("old_from", "")) != "":
 						unlink(str(_rewire["to_id"]), int(_rewire["pi"]))
+					## 【m209】反向拉线（原无线）松在空白=取消，不误删
+					elif not done2 and str(_rewire.get("old_from", "")) == "" \
+							and mb.position.distance_to(_rewire_pos) <= 10.0:
+						## 按下参数槽后原点松手=单击（位移未超 10px）→打开行内编辑——
+						## （按下已被反向拉线分支接管，单击开编辑在此补路，否则行内编辑永不到达）
+						var hn9 := get_node_by_id(str(_rewire["to_id"]))
+						if not hn9.is_empty():
+							_open_param_editor(hn9, int(_rewire["pi"]))
 				_rewire = {}
 			else:
 				_drop_node(mb.position)
-				print("[BC4分支] 到达 moved=", str(_drag_moved), " drag=", _drag_node)
 				if not _drag_moved: ## 【m208·作者 20261224】单击 value 形参槽=行内直接编辑（像普通输入框那样填写·去双击）；预设槽=选框；choices=下拉；接了外供线的槽不打开
 					var hn := get_node_by_id(_drag_node)
 					if not hn.is_empty():
@@ -1125,10 +1145,12 @@ func _open_param_editor(n: Dictionary, pi: int) -> void:
 		var cur := str(p.get("value", ""))
 		var sel_i := -1
 		for ci in chs.size():
-			var cv := str(chs[ci])
-			ob.add_item(cv)
-			ob.set_item_metadata(ci, cv)
-			if cv == cur:
+			var it0: Array = chs[ci] if typeof(chs[ci]) == TYPE_ARRAY else [str(chs[ci]), str(chs[ci])]
+			var ck := str(it0[0]) ## 【m209】choices 支持双列：显示中文名、提交键（单列照旧）
+			var cz := str(it0[1]) if it0.size() > 1 else ck
+			ob.add_item(cz)
+			ob.set_item_metadata(ci, ck)
+			if ck == cur:
 				sel_i = ci
 		ob.selected = sel_i
 		var sr3 := _param_slot_rect(n, pi)
@@ -1150,8 +1172,15 @@ func _open_param_editor(n: Dictionary, pi: int) -> void:
 	le.tooltip_text = str(p.get("hint", ""))
 	add_child(le)
 	_param_edit = {"le": le, "id": str(n["id"]), "pi": pi}
-	le.text_submitted.connect(func(_t: String): _commit_param_editor())
-	le.focus_exited.connect(func(): _commit_param_editor())
+	## 【m209】闭包校验"自己还是活动编辑器"——旧框排队释放期间仍持有焦点，
+	## 新框 grab_focus 抢焦点触发旧框 focus_exited→过期闭包会把新编辑器当场提交关掉
+	## （BD1a/BD2e 实锤；MR 无旧框不复现）
+	le.text_submitted.connect(func(_t: String):
+		if _param_edit.get("le", null) == le:
+			_commit_param_editor())
+	le.focus_exited.connect(func():
+		if _param_edit.get("le", null) == le:
+			_commit_param_editor())
 	le.gui_input.connect(func(ev: InputEvent):
 		if ev is InputEventKey and (ev as InputEventKey).pressed and (ev as InputEventKey).keycode == KEY_ESCAPE:
 			_close_param_editor(false))
@@ -1220,7 +1249,7 @@ func _commit_param_editor() -> void:
 		var pi: int = int(_param_edit["pi"])
 		if pi < ps.size():
 			var p: Dictionary = ps[pi]
-			p["value"] = le.text
+			p["value"] = _ctl_text(le) ## 【m209·实锤】OptionButton 提交选中项的键（此前 le.text=显示中文名——下拉选"角色位置x"存进去的就是中文名，表达式求值必败=作者"键入正常参数不成功"根因）
 			if str(p.get("from", "")) != "":
 				p["from"] = "" ## 手改清除外供线（输入框优先——双形态取一）
 				p["from_port"] = ""

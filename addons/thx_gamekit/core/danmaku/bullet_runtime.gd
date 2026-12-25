@@ -170,7 +170,17 @@ var frozen_dir := Vector2.ZERO
 var frozen_speed := 0.0
 var frozen_ok := false
 
+## 【m209·弹幕编号】uid=每次 setup（发射/池复用激活）重新发号，运行期不复用——
+## 检索器/列表（场内弹幕列表）的个体身份；静态序号进程内唯一。
+static var _uid_seq := 0
+var uid: int = 0
+
+static func _next_uid() -> int:
+	_uid_seq += 1
+	return _uid_seq
+
 func setup(event: DanmakuEventData, spawn_origin: Vector2, bullet_side: int, src: EntityCore, world: Object, spawn_depth: int = 0, fp_ctx: Dictionary = {}, shared_target: EntityCore = null, shared_txy: Vector2 = Vector2.INF, setup_sp: Dictionary = {}, setup_rp: Dictionary = {}) -> void:
+	uid = _next_uid() ## 【m209】弹幕编号（激活即发号）
 	## 【22b 20261102·池化重置】复用弹状态清零（闪烁根因：累积型字段残留）
 	_ctx_keys.clear()
 	_static_keys.clear()

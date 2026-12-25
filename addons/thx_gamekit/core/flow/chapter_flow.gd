@@ -38,6 +38,15 @@ var _fb_rose: Dictionary = {}   ## feedback：本拍发生上升沿的事件集�
 var _fb_started := false        ## feedback 基线已建（首拍只建基线不触发——与旧版首见不触发一致）
 var chars_state: Dictionary = {} ## 章节id+名 → {entered:bool}
 var frames := 0                 ## 自有帧时基（tick 自增）
+var tc_anchor := 0              ## 【m209】tc/tc_ 锚=本章 begin 帧（场地引用——策划案 getField()）
+
+## 【m209·场地引用】tc=本章已过帧；tc_=同时间的事件帧数（TICK_FRAMES 帧=1 事件帧）；
+## t_field=决斗时间（=time_frames）。流程条件语境与弹幕 gctx 共用同一份。
+func chapter_ctx() -> Dictionary:
+	var t := frames - tc_anchor
+	return {"time_frames": float(frames), "t_field": float(frames), "tc": float(t),
+		"tc_": float(t) / float(ChapterData.TICK_FRAMES)}
+
 var music_search := ""          ## 宿主附加音乐搜索目录（如 th75/addons/thxgamekit/music/）
 
 ## =============================================================
@@ -243,6 +252,7 @@ func flow_until(mem: Dictionary) -> int:
 	return frames + maxi(600, max_end_frame)
 
 func begin(mem: Dictionary) -> void:
+	tc_anchor = frames ## 【m209】章节时间 tc/tc_ 从本章开始计
 	print("[章节] 进入 %s（%s） starter 触发%s" % [str(mem.get("id")), str(mem.get("name")),
 		"" if int(mem.get("_loops", 0)) == 0 else "（第 %d 次循环重进）" % int(mem["_loops"])])
 	## 【m181 B6 K-09】先清本章旧状态再发 chapter_started（预览收到事件时旧状态已清

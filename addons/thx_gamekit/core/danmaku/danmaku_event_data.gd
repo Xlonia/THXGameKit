@@ -72,6 +72,9 @@ const EXPR_VARS: PackedStringArray = [
 	"hp1daver", "hp2daver", "hp5daver", "hp1dvectsum", "hp2dvectsum", "hp5dvectsum",
 	## 节点类返回值：动态目标相对弹幕自身坐标
 	"targe_x", "targe_y",
+	## 【m209·场地引用】tc/tc_/t_field（策划案 getField()——值=弹幕共享语境 gctx；
+	## getField(tc) 同名改写见 DanmakuExpr）
+	"tc", "tc_", "t_field",
 ]
 
 ## CSV 表头（54列；20261002 +laser_render_scale=47；20261015 尾部追加 rotate_* 7列

@@ -71,6 +71,8 @@ static func nodes_to_plain(nodes: Array) -> Array:
 				"from_port": str((p as Dictionary).get("from_port", "")),
 				"dtype": str((p as Dictionary).get("dtype", "flow")), "gen_used": bool((p as Dictionary).get("gen_used", false)),
 				"hint": str((p as Dictionary).get("hint", "")), "dflt": str((p as Dictionary).get("dflt", ""))})
+			if (p as Dictionary).has("choices"): ## 【m209】choices（下拉目录·双列[键,中文名]）随图落盘——否则保存再载入下拉退化成文本框
+				c["params"][-1]["choices"] = (p as Dictionary)["choices"]
 		out.append(c)
 	return out
 
@@ -102,6 +104,8 @@ static func nodes_from_plain(arr: Variant) -> Array:
 				"from_port": str(pd.get("from_port", "")),
 				"dtype": str(pd.get("dtype", "flow")), "gen_used": bool(pd.get("gen_used", false)),
 				"hint": str(pd.get("hint", "")), "dflt": str(pd.get("dflt", ""))})
+			if pd.has("choices"): ## 【m209】choices 恢复
+				n["params"][-1]["choices"] = pd["choices"]
 		out.append(n)
 	return out
 

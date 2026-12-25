@@ -57,12 +57,14 @@ const WEDGE_W := 176.0          ## 【m208】数据节点（q 查询/cst 常量�
 ## zh=节点行显示名。策划案行为检测里的 bomb/bombp/skill/knockout 尚未进宿主 _cond_vals——
 ## 宿主补键后目录再扩（不猜）。directc 同（宿主运动方向语境未建）。
 const QUERY_ITEMS := [
-	["x", "角色位置x"], ["y", "角色位置y"], ["hp", "当前血量"], ["allhp", "血条"],
-	["hpper", "剩余血量比"], ["ap", "行动点"], ["pp", "技力"],
-	["graze", "擦弹次数"], ["hit", "被弹次数"], ["miss", "被弹检测"], ["spell", "释放符卡数"],
-	["clear", "通关次数"], ["life", "残机数量"], ["extend", "残机增加次数"], ["bonus", "额外分数次数"],
-	["chaptertime", "章节时间"], ["chapterloop", "章节循环次"], ["time_frames", "关卡时间"],
-	["i", "循环变量i"],
+	["uid", "实体·触发者编号uid"], ["spell_sender", "实体·符卡发送者编号"],
+	["x", "角色·位置x"], ["y", "角色·位置y"], ["hp", "角色·当前血量"], ["allhp", "角色·血条"],
+	["hpper", "角色·剩余血量比"], ["ap", "角色·行动点"], ["pp", "角色·技力"],
+	["graze", "行为·擦弹次数"], ["hit", "行为·被弹次数"], ["miss", "行为·被弹检测"], ["spell", "行为·释放符卡数"],
+	["clear", "行为·通关次数"], ["life", "行为·残机数量"], ["extend", "行为·残机增加次数"], ["bonus", "行为·额外分数次数"],
+	["tc", "场地·章节时间tc(帧)"], ["tc_", "场地·章节时间tc_(事件帧)"], ["t_field", "场地·决斗时间t_field"],
+	["chaptertime", "章节·章节时间(帧)"], ["chapterloop", "章节·循环次数"], ["time_frames", "关卡·对战时间"],
+	["i", "循环·循环变量i"],
 ]
 
 static func query_zh(key: String) -> String:
@@ -83,6 +85,13 @@ const REGION_GAP := 8.0         ## 相邻语块框间距（视觉——实现取
 
 ## 【m208】运算节点符号目录（下拉——列式选取）
 const OP_SYMS := ["+", "-", "*", "/", "^"]
+
+## 【m209·作者 20261224「基本编程操作」】检索器/取参/列表运算/取位——目录（下拉双列=提交键,显示名）。
+## 运行时记号解析见宿主 battle_arena._host_token_resolve；选择器解析=EntityOps.resolve_for_script。
+const QURY_METHODS := [["first", "第一个"], ["rand", "随机"], ["nearest", "最近"], ["nth", "第N位"]]
+const LIST_CHOICES := [["chara", "场内角色列表"], ["bullet", "场内弹幕列表"]]
+const UBY_PARAMS := [["uid", "编号"], ["x", "位置x"], ["y", "位置y"], ["hp", "当前血量"], ["allhp", "血条"],
+	["hpper", "剩余血量比"], ["ap", "行动点"], ["pp", "技力"]]
 const RING_DX := 9.0            ## 起点/终点圆心到语块框左右边的距离
 const RING_HIT := 9.0           ## 圆环命中半径（拖放/按下判定）
 const PORT_BODY := FlowScript.BODY_THEN
@@ -99,6 +108,7 @@ const TYPE_TITLE := {
 	"trig": "触发器的信号", "prop": "命题嵌套",
 	"tsel": "目标选择器", "flow": "流程",
 	"q": "查询", "op": "运算", "cst": "常量",
+	"qury": "检索器", "uby": "取参", "lget": "列表", "nth": "取位",
 }
 
 static func _slot_dict(spec: Dictionary, keep: Dictionary) -> Dictionary:
@@ -168,7 +178,7 @@ static func make_node(type: String, pos: Vector2, id: String, kind := "if") -> D
 			n["out_dtype"] = "list"
 		"q":
 			n["params"] = [{"name": "查询", "kind": "value", "value": QUERY_ITEMS[0][0], "from": "", "from_port": "",
-				"dtype": "str", "hint": "查询目录（下拉）：角色参数/行为检测/章节与关卡状态/循环变量", "dflt": QUERY_ITEMS[0][0],
+				"dtype": "str", "hint": "查询目录（下拉·按所属分类）：实体（触发者/符卡发送者编号）/角色/行为检测/场地（tc、tc_、t_field）/章节/关卡/循环变量。uid、spell_sender 只在对应触发实体语境可求值", "dflt": QUERY_ITEMS[0][0],
 				"choices": QUERY_ITEMS}]
 			n["out_dtype"] = "num"
 		"op":
@@ -183,6 +193,43 @@ static func make_node(type: String, pos: Vector2, id: String, kind := "if") -> D
 			n["params"] = [{"name": "常量", "kind": "value", "value": "", "from": "", "from_port": "", "dtype": "any",
 				"hint": "数字/文本/角色选择器（如 self、player、enemies——裸名不带括号）", "dflt": ""}]
 			n["out_dtype"] = "any"
+		"qury":
+			n["params"] = [
+				{"name": "选择器", "kind": "value", "value": "self", "from": "", "from_port": "", "dtype": "str",
+					"hint": "任何角色选择器：self/player/enemies/closest()/iterate(命题)…——锁定场上某个体", "dflt": "self"},
+				{"name": "方式", "kind": "value", "value": "first", "from": "", "from_port": "", "dtype": "str",
+					"hint": "第一个/随机/最近/第N位", "dflt": "first", "choices": QURY_METHODS},
+				{"name": "序号", "kind": "value", "value": "1", "from": "", "from_port": "", "dtype": "num",
+					"hint": "方式=第N位时生效（第1位=1）", "dflt": "1"},
+			]
+			n["out_dtype"] = "num"
+		"uby":
+			n["params"] = [
+				{"name": "编号", "kind": "value", "value": "", "from": "", "from_port": "", "dtype": "num",
+					"hint": "实体编号（uid）——可由「检索器」/查询（触发者编号）拉线；相当于当年弹幕的 getChara()", "dflt": ""},
+				{"name": "参数", "kind": "value", "value": "x", "from": "", "from_port": "", "dtype": "str",
+					"hint": "该实体的参数目录（下拉）", "dflt": "x", "choices": UBY_PARAMS},
+			]
+			n["out_dtype"] = "num"
+		"lget":
+			n["params"] = [
+				{"name": "左列表", "kind": "value", "value": "chara", "from": "", "from_port": "", "dtype": "list",
+					"hint": "场内角色列表/场内弹幕列表（下拉，或由列表节点拉线）", "dflt": "chara", "choices": LIST_CHOICES},
+				{"name": "操作", "kind": "value", "value": "+", "from": "", "from_port": "", "dtype": "str",
+					"hint": "合并 / 交集 / 差集 / 拼接", "dflt": "+",
+					"choices": [["+", "合并 +"], ["&", "交集 &"], ["-", "差集 -"], ["pair", "拼接 pair"]]},
+				{"name": "右列表", "kind": "value", "value": "chara", "from": "", "from_port": "", "dtype": "list",
+					"hint": "同左列表", "dflt": "chara", "choices": LIST_CHOICES},
+			]
+			n["out_dtype"] = "list"
+		"nth":
+			n["params"] = [
+				{"name": "列表", "kind": "value", "value": "chara", "from": "", "from_port": "", "dtype": "list",
+					"hint": "列表（下拉，或由列表节点拉线）——列表喂给数值参数前先用本节点取出单个", "dflt": "chara", "choices": LIST_CHOICES},
+				{"name": "序号", "kind": "value", "value": "1", "from": "", "from_port": "", "dtype": "num",
+					"hint": "第1位=1", "dflt": "1"},
+			]
+			n["out_dtype"] = "num"
 		"flow":
 			n["params"] = flow_params()
 		"blk":
@@ -323,6 +370,24 @@ static func expr_of(n: Dictionary, by_id: Dictionary, errs: Array, depth: int) -
 			return str((ps[0] as Dictionary).get("value", "")).strip_edges() if not ps.is_empty() else ""
 		"tsel":
 			return str((ps[0] as Dictionary).get("value", "")).strip_edges() if not ps.is_empty() else ""
+		"qury":
+			var q_sel := slot_expr(ps[0], by_id, errs, depth) if ps.size() > 0 else ""
+			var q_m := str((ps[1] as Dictionary).get("value", "first")).strip_edges() if ps.size() > 1 else "first"
+			var q_i := slot_expr(ps[2], by_id, errs, depth) if ps.size() > 2 else "1"
+			return "@qury(%s,%s,%s)" % [q_sel, q_m, q_i]
+		"uby":
+			var u_id := slot_expr(ps[0], by_id, errs, depth) if ps.size() > 0 else "0"
+			var u_p := str((ps[1] as Dictionary).get("value", "x")).strip_edges() if ps.size() > 1 else "x"
+			return "@uby(%s,%s)" % [u_id, u_p]
+		"lget":
+			var l_a := slot_expr(ps[0], by_id, errs, depth) if ps.size() > 0 else ""
+			var l_o := str((ps[1] as Dictionary).get("value", "+")).strip_edges() if ps.size() > 1 else "+"
+			var l_b := slot_expr(ps[2], by_id, errs, depth) if ps.size() > 2 else ""
+			return "@lget(%s,%s,%s)" % [l_a, l_o, l_b]
+		"nth":
+			var n_l := slot_expr(ps[0], by_id, errs, depth) if ps.size() > 0 else ""
+			var n_i := slot_expr(ps[1], by_id, errs, depth) if ps.size() > 1 else "1"
+			return "@nth(%s,%s)" % [n_l, n_i]
 	return ""
 
 static func out_value(n: Dictionary) -> String:

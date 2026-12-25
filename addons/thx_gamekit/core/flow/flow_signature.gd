@@ -63,7 +63,7 @@ const SIGNATURES := {
 		{"name": "目标", "type": "entity", "hint": "角色选择器：enemies=触发者的敌对一方（复数·裸名）；closest()/iterate(命题)=敌侧遍历；留空=敌侧随机", "dflt": "", "opt": true},
 	],
 	"totarget": [
-		{"name": "条件", "type": "string", "hint": "目标须满足的条件（命题）", "dflt": ""},
+		{"name": "条件", "type": "string", "dtype": "prop", "hint": "目标须满足的条件（命题）——可由「命题嵌套」拉线", "dflt": ""},
 		{"name": "角色", "type": "entity", "hint": "候选角色选择器", "dflt": ""},
 	],
 	"setdanmaku": [
@@ -101,7 +101,7 @@ const SIGNATURES := {
 	"stop": [
 		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
 		{"name": "方向轴", "type": "string", "hint": "x/y；留空=完全停滞", "dflt": "", "opt": true, "choices": ["x", "y", ""]},
-		{"name": "解除条件", "type": "string", "hint": "modifiremove(命题)；留空=整个关卡生效", "dflt": "", "opt": true},
+		{"name": "解除条件", "type": "string", "dtype": "prop", "hint": "modifiremove(命题)；留空=整个关卡生效", "dflt": "", "opt": true},
 	],
 	## 【m207·新二 L1295–1297】战利品两操作（角色流程物品相关——作者 20261224"语义修改和流程新增"）
 	"setloot": [
@@ -119,17 +119,17 @@ const SIGNATURES := {
 	"itemget": [
 		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
 		{"name": "范围", "type": "string", "hint": "磁吸半径（像素）", "dflt": ""},
-		{"name": "解除条件", "type": "string", "hint": "modifiremove(命题)", "dflt": "", "opt": true},
+		{"name": "解除条件", "type": "string", "dtype": "prop", "hint": "modifiremove(命题)", "dflt": "", "opt": true},
 	],
 	"setspeed": [
 		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
 		{"name": "方向轴", "type": "string", "hint": "x/y", "dflt": "", "opt": true, "choices": ["x", "y"]},
 		{"name": "数字", "type": "string", "hint": "速度值", "dflt": ""},
-		{"name": "解除条件", "type": "string", "hint": "modifiremove(命题)", "dflt": "", "opt": true},
+		{"name": "解除条件", "type": "string", "dtype": "prop", "hint": "modifiremove(命题)", "dflt": "", "opt": true},
 	],
 	"banshoot": [
 		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
-		{"name": "解除条件", "type": "string", "hint": "modifiremove(命题)", "dflt": "", "opt": true},
+		{"name": "解除条件", "type": "string", "dtype": "prop", "hint": "modifiremove(命题)", "dflt": "", "opt": true},
 	],
 	## —— 章节操作（新二 L913–925）——
 	"letenemy": [
@@ -198,7 +198,7 @@ const SIGNATURES := {
 		{"name": "位置", "type": "string", "hint": "(位置x,位置y,锚点)：场地坐标 x,y（左上为原点，400×400）+ 锚点 0~8（0 中央／1 正上方／2 右上角／3 正右侧／4 右下角／5 正下方／6 左下角／7 正左侧／8 左上角）", "dflt": "(200,200,0)"},
 		{"name": "字符串", "type": "string", "hint": "显示的文字；留空=清除该位置的文字", "dflt": ""},
 		{"name": "字体", "type": "string", "hint": "thxp/thxe 内包含的字体（名或路径，如 ui / fonts/ui.ttf）；系统字体加前缀 os-（如 os-simsun，注意版权）；留空=默认字体", "dflt": "", "opt": true},
-		{"name": "解除条件", "type": "string", "hint": "命题（章节/关卡条件语境）；成立时清除该位置的文字；留空=常驻", "dflt": "", "opt": true},
+		{"name": "解除条件", "type": "string", "dtype": "prop", "hint": "命题（章节/关卡条件语境）；成立时清除该位置的文字；留空=常驻", "dflt": "", "opt": true},
 	],
 	"effect": [
 		{"name": "图像资源", "type": "string", "hint": "图片名（“spell card”=符卡宣言背景）", "dflt": ""},
@@ -218,13 +218,13 @@ const SIGNATURES := {
 	"setpause": [
 		{"name": "角色选择器", "type": "entity", "hint": "不暂停的角色；留空=无豁免", "dflt": "", "opt": true},
 		{"name": "弹幕选择器", "type": "danmaku_sel", "hint": "不暂停的弹幕；留空=无豁免", "dflt": "", "opt": true},
-		{"name": "解除条件", "type": "string", "hint": "命题；留空=持续到关卡结束", "dflt": "", "opt": true},
+		{"name": "解除条件", "type": "string", "dtype": "prop", "hint": "命题；留空=持续到关卡结束", "dflt": "", "opt": true},
 	],
 	"settempo": [
 		{"name": "数字", "type": "float", "hint": "速度倍率（1=原速）", "dflt": "1"},
 		{"name": "角色选择器", "type": "entity", "hint": "不变速的角色；留空=无豁免", "dflt": "", "opt": true},
 		{"name": "弹幕选择器", "type": "danmaku_sel", "hint": "不变速的弹幕；留空=无豁免", "dflt": "", "opt": true},
-		{"name": "解除条件", "type": "string", "hint": "命题；留空=持续到关卡结束", "dflt": "", "opt": true},
+		{"name": "解除条件", "type": "string", "dtype": "prop", "hint": "命题；留空=持续到关卡结束", "dflt": "", "opt": true},
 	],
 	## —— 语句节点（节点图流程控制；策划案无——作者批复"有分支或代码块（if/for）→顶部开口"）——
 	## 【m206】术语对齐（作者 20261219）：语句节点=括号（头部位）+ 语块起点/终点槽位；语块=花括号
