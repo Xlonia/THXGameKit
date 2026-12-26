@@ -3247,6 +3247,26 @@ func _build_settings_page() -> Control:
 		_set_status("记住上次窗口：%s（下次启动生效）" % ("开" if on else "关")))
 	box.add_child(cb_max)
 	box.add_child(cb_rem)
+	## 【m210·作者 20261226】"建议添加钝角折线和交叉点隧道功能，并将其放在设置中允许用户修改"
+	## ——本机偏好（editor_prefs.json）；与工具条「连线样式」菜单同源，改哪边都一样
+	var lnl := Label.new()
+	lnl.text = "【节点图连线】（本机偏好，不随工程走；工具条「连线样式」菜单同源，改哪边都一样）"
+	lnl.add_theme_font_size_override("font_size", 16)
+	box.add_child(lnl)
+	var cb_bev := CheckBox.new()
+	cb_bev.name = "NgLinkBevel"
+	cb_bev.button_pressed = bool(prefs0.get("ng_link_bevel", true)) ## 【m210·补丁 J】缺省开启（作者：直角折线阅读难受）
+	cb_bev.text = "钝角折线连线"
+	cb_bev.tooltip_text = "连线转角处切成 45° 斜边，不走直角（复杂的节点图更好读）"
+	cb_bev.toggled.connect(_ng_linestyle_set.bind(0))
+	var cb_tun := CheckBox.new()
+	cb_tun.name = "NgLinkTunnel"
+	cb_tun.button_pressed = bool(prefs0.get("ng_link_tunnel", true))
+	cb_tun.text = "交叉点隧道"
+	cb_tun.tooltip_text = "两条连线交叉处，下层线断开一小段——好认哪条是哪条"
+	cb_tun.toggled.connect(_ng_linestyle_set.bind(1))
+	box.add_child(cb_bev)
+	box.add_child(cb_tun)
 	## 内容文件夹配置（③-B 归入；与标题画面选项页同数据源 THXKit.content_dirs）
 	## 【资源管理器浏览 20261114（作者：手动定位处加浏览）】
 	var l2 := Label.new()
@@ -3497,6 +3517,9 @@ func _ws_pick(page_key: String) -> void:
 ##   底坞编译预览显示 if(…){…}else{…} / for(…){…} / while(…){…} 伪文本；warning 节点=琥珀框。
 ## =============================================================
 var _ng = null ## node_graph 实例
+var _ng_link_bevel := true ## 【m210】连线样式（本机偏好镜像——真源=editor_prefs.json；缺省开启·补丁 J）
+var _ng_link_tunnel := true
+var _ng_link_pm: PopupMenu = null ## 工具条「连线样式」菜单
 var _ng_flow_pick: OptionButton = null
 var _ng_script_name := "" ## 当前编辑脚本名（空=未命名草稿）
 var _ng_scope_pick: OptionButton = null
@@ -3643,7 +3666,7 @@ func _ng_link_apply(nid: String, plan: Dictionary) -> String:
 		if FlowGraph.insert_after(_ng.nodes, up, str(ab.get("port", "")), nn):
 			_ng.graph_changed.emit() ## 接线后立即重编译（新节点接入的那一刻就出红/琥珀框与检查面板）
 			if FlowGraph.is_block_node(up):
-				return "（已接进「%s」的「%s」语块）" % [FlowScript.block_zh(FlowGraph.block_kind_of(up)), str(FlowGraph.PORT_ZH.get(str(ab.get("port", "")), ""))]
+				return "（已接进「%s」的「%s」语块）" % [FlowScript.block_zh(FlowGraph.block_kind_of(up)), FlowGraph.port_zh(up, str(ab.get("port", "")))]
 			return "（已接在所选节点之后）" if not FlowGraph.successors(_ng.nodes, nid, "").is_empty() else "（已接在链尾）"
 		return "（未接线：把「接续」槽连到上游右侧出口，或把节点拖到语块的「起点」/「终点」圆环上）"
 	return "（未接线：把「接续」槽连到上游右侧出口）"
@@ -3686,8 +3709,11 @@ func _build_logic_page() -> Control:
 		b.pressed.connect(fbtn[1])
 		tools_file.add_child(b)
 	## 工具条行 2：【流程 F2】作用范围下拉 + 添加节点（操作/触发器=节点菜单窗口）
-	var tools_node := HBoxContainer.new()
-	tools_node.add_theme_constant_override("separation", 3)
+	## 【m210·作者 20261226】"顶上的新建按钮太多，最好适当隔开，但不要分组"——间距 3→10、
+	## 窄窗口自动折行（HFlowContainer）；不加分组框/分隔线/组名
+	var tools_node := HFlowContainer.new()
+	tools_node.add_theme_constant_override("h_separation", 10)
+	tools_node.add_theme_constant_override("v_separation", 4)
 	v.add_child(tools_node)
 	var scope_o := OptionButton.new()
 	scope_o.clip_text = true
@@ -3706,15 +3732,15 @@ func _build_logic_page() -> Control:
 		"func": "操作节点：选一个操作——弹出节点菜单窗口（按作用范围分组，右栏介绍这个操作是干什么的）。\n新节点接在所选节点之后（未选=接续链尾）",
 		"trig": "触发器节点：选一个预设——弹出节点菜单窗口（按作用范围分组，右栏介绍这个触发器是干什么的）。\n一张图只有一个触发器节点：已有则改它的预设",
 		"prop": "命题嵌套：左式 比较 右式 → 输出一条命题（三角端口）。\n例：chaptertime >= 60——拉线接到触发器的「条件」槽或操作的命题形参",
-		"tsel": "目标选择器：输出一个角色选择器文本（日字=列表端口）。\n例：closest()/enemies()/boss()/player()/iterate(命题)——拉线接到「目标」「角色选择器」形参槽",
-		"blk": "语句节点（如果 if／循环 for／当…时 while）——括号内是条件/遍历，花括号部分=语块：每个语块有「起点」「终点」两个圆环，语块范围=起点→成员链→终点的连线。\n成员由你自己摆；从「起点」圆环拉线到节点=接最前，从节点拉线到「终点」圆环=接最后，拖着节点放到圆环/连线上同理。\n「循环」的括号填数字=重复 N 次（循环变量 i），填任何角色选择器=逐个执行。新语句接在所选节点之后（选中语句=接到它的语块末尾）",
-		"q": "查询节点：目录一行下拉（实体/角色/行为/场地/章节/关卡/循环分类）→ 输出数字。\n楔形节点——按住右侧输出口拉线接到数值形参槽；实体·触发者编号uid=当前触发主体、实体·符卡发送者编号=符卡的主人",
+		"tsel": "目标选择器：单击「选择器」槽=向导选取已有的选择器。种类决定返回：单数=一个角色（菱形口）／复数=角色列表（日字口）。\n「满足命题的…」类可填条件，或把「命题」节点拉线到「条件」槽——输出拉线接到「目标」「角色选择器」形参槽",
+		"blk": "语句节点（如果 if／循环 for／当…时 while）——括号内是条件/遍历，花括号部分=语块：每个语块有「起点」「终点」两个圆环，语块范围=起点→成员链→终点的连线。\n成员由你自己摆；从「起点」圆环拉线到节点=接最前，从节点拉线到「终点」圆环=接最后，拖着节点放到圆环/连线上同理。\n「循环」的括号填数字=重复 N 次（循环变量 i），填任何角色选择器=逐个执行。\n「如果」可加「否则如果」分支（选中语句→右坞检查器「＋否则如果」）。新语句接在所选节点之后（选中语句=接到它的语块末尾）",
+		"q": "查询节点：单击右侧=向导窗口选取要查询的数据（分类+搜索+右栏介绍）→ 输出数字。\n单行节点——按住右侧输出口拉线接到数值形参槽；实体·触发者编号uid=当前触发主体、实体·符卡发送者编号=符卡的主人",
 		"op": "运算节点：左·运算符（下拉）·右 → 数字（输出自带括号，不怕优先级）。\n例：查询「当前血量」× 常量「10」",
 		"cst": "常量节点：一行文本（数字/文本/选择器裸名 self、player、enemies）",
-		"qury": "检索器：选择器＋方式（第一个/随机/最近/第N位）→ 场上某个体的编号（uid）。\n编号再接「取参」可查它的任何参数",
-		"uby": "取参：按实体编号（uid）查它的参数当前值（x/y/hp/ap/pp…）。\n相当于当年弹幕的 getChara()——按编号查参数",
-		"lget": "列表运算：场内角色列表/场内弹幕列表的 合并+、交集&、差集-、拼接pair",
-		"nth": "取位：从列表取出第 N 位（单个编号/值）——列表喂给数值参数前先取位",
+		"qury": "检索器：选择器（向导选取）＋方式（第一个/随机/最近/第N位）→ 场上一个个体（单实体·菱形口）。\n直接接「取参」的编号槽可查它的任何参数",
+		"uby": "取参：按实体编号（uid）查它的参数当前值（x/y/hp/ap/pp…——单击「参数」槽=向导选取）。\n相当于当年弹幕的 getChara()——按编号查参数",
+		"lget": "列表运算：场内角色列表/场内弹幕列表（或选择器节点拉线）的 合并+、交集&、差集-、拼接pair。\n交集遇单数一侧时结果=要么空要么那一个（输出变单实体口）",
+		"nth": "取位：从列表取出第 N 位（单实体·菱形口）——列表喂给单数参数前先取位",
 	}
 	## 【流程 F3/m206】「+流程」（旧直通块）→「+语句」（如果/循环/当…时——括号+语块起点/终点）
 	## 【m209·补投】m208 承诺的＋查询/＋运算/＋常量三按钮在调试迭代中遗失（提交说明有、代码无）——
@@ -3731,11 +3757,27 @@ func _build_logic_page() -> Control:
 		tools_node.add_child(b2)
 	var delb := Button.new()
 	delb.text = "🗑删节点"
-	delb.tooltip_text = "删除选中节点——指向它的连线一并断开，不会自动接到别处（要接请自己拉线）"
+	delb.tooltip_text = "删除选中节点（左键拖框/Shift+左键 多选=一并删；多选的整体拖动同理）——指向它的连线一并断开，不会自动接到别处（要接请自己拉线）"
 	delb.focus_mode = Control.FOCUS_NONE
 	delb.add_theme_font_size_override("font_size", 11)
 	delb.pressed.connect(_ng_del_sel)
 	tools_node.add_child(delb)
+	## 【m210·作者 20261226】"建议添加钝角折线和交叉点隧道功能，并将其放在设置中允许用户修改"
+	## ——工具条「连线样式」菜单（两项可同时开；与设置页「节点图连线」勾选框同源）
+	var lb_mb := MenuButton.new()
+	lb_mb.text = "连线样式"
+	lb_mb.flat = false
+	lb_mb.focus_mode = Control.FOCUS_NONE
+	lb_mb.add_theme_font_size_override("font_size", 11)
+	lb_mb.tooltip_text = "节点之间连线的画法（本机偏好，不随工程走；「项目设置→设置」里也能改）"
+	var lb_pm: PopupMenu = lb_mb.get_popup()
+	lb_pm.add_check_item("钝角折线（转角处切成 45° 斜边，不走直角）", 0)
+	lb_pm.add_check_item("交叉点隧道（两线交叉处，下层线断开一小段——好认哪条是哪条）", 1)
+	lb_pm.hide_on_checkable_item_selection = false ## 勾完不关菜单——两项可以连着勾
+	lb_pm.about_to_popup.connect(_ng_linestyle_sync)
+	lb_pm.index_pressed.connect(_ng_linestyle_toggled)
+	_ng_link_pm = lb_pm
+	tools_node.add_child(lb_mb)
 	var ng_cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/node_graph.gd")
 	_ng = ng_cls.new()
 	_ng.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3751,6 +3793,8 @@ func _build_logic_page() -> Control:
 	_ng.selection_changed.connect(_ng_sel_changed)
 	_ng.graph_changed.connect(_ng_on_graph_changed)
 	_ng.preset_pick_requested.connect(func(nid: String): _ng_pick_for_node(nid, "trig"))
+	_ng.wizard_requested.connect(_ng_open_wizard) ## 【m210】长目录的选取向导（查询/选择器/参数目录/列表来源）
+	_ng_linestyle_apply() ## 【m210】连线样式偏好（本机偏好）
 	v.add_child(ng_scroll)
 	_refresh_ng_scripts()
 	var existing := FlowScriptStore.list_names()
@@ -4092,7 +4136,143 @@ func _ng_pick_trig_add(preset: String) -> void:
 
 func _ng_del_sel() -> void:
 	if _ng != null:
+		var cnt: int = _ng.sel_ids.size() ## 【m210】多选一并删
 		_ng.delete_selected()
+		if cnt > 0:
+			_set_status("已删除 %d 个节点——指向它们的连线一并断开，不会自动接到别处（要接请自己拉线）" % cnt)
+
+## 【m210·作者 20261226】"应该做一个向导，负责方便用户选择到想要的参数（而减少帮助/外部介绍
+## 文档的依赖）"——长目录不塞下拉：查询目录/选择器/实体参数/列表来源 走向导窗口
+## （分类+搜索+右栏介绍：含义/返回什么/怎么接）。当前值带入预选。
+func _ng_open_wizard(nid: String, pi: int, kind: String) -> void:
+	if _ng == null:
+		return
+	var n: Dictionary = _ng.get_node_by_id(nid)
+	if n.is_empty() or pi >= (n["params"] as Array).size():
+		return
+	var cur := str(((n["params"] as Array)[pi] as Dictionary).get("value", ""))
+	if kind == "selector" and str(n.get("type", "")) == "tsel":
+		var ps: Array = n["params"] ## 选择器节点=种类/条件/类型分写三槽 → 整段文本带入向导
+		cur = FlowGraph.selector_text(str((ps[0] as Dictionary).get("value", "")),
+			str((ps[1] as Dictionary).get("value", "")) if ps.size() > 1 else "",
+			str((ps[2] as Dictionary).get("value", "")) if ps.size() > 2 else "")
+	if kind.begins_with("dyn:"): ## 数据源目录（弹幕事件/片段/符卡/操作名/规则 tag）——此前只能打字的槽
+		var ext: Array = _ng_dyn_items(kind.substr(4))
+		kind = "ext"
+		cur = str(((n["params"] as Array)[pi] as Dictionary).get("value", ""))
+		_ext_items = ext
+	var cls: GDScript = load((get_script() as GDScript).resource_path.get_base_dir() + "/ui_v2/flow_param_wizard.gd")
+	var wz: PopupPanel = cls.new()
+	wz.set("kind", kind)
+	wz.set("cur_key", cur)
+	if kind == "ext":
+		wz.set("ext_items", _ext_items)
+	wz.connect("picked", _ng_wizard_picked.bind(nid, pi))
+	_dialog_reparent(wz, Vector2i(780, 470))
+
+func _ng_wizard_picked(kind: String, v: Dictionary, nid: String, pi: int) -> void:
+	if _ng == null:
+		return
+	if kind == "selector":
+		_ng.apply_selector_pick(nid, pi, str(v.get("key", "")), str(v.get("cond", "")), str(v.get("extra", "")))
+		_set_status("已选选择器「%s」——单数=返回一个角色（菱形口）／复数=返回角色列表（日字口）" % str(v.get("text", "")))
+	else:
+		_ng.apply_param_pick(nid, pi, str(v.get("text", "")))
+		_set_status("已选取「%s」（拉线接入的槽以线为准）" % str(v.get("text", "")))
+
+var _ext_items: Array = [] ## 向导的外部目录（_ng_open_wizard → 向导实例，同帧传递）
+
+## 【m210·地毯式盘点】本该选取却靠打字的槽——数据源目录（向导 kind=dyn:<源>）
+##   events=弹幕事件名（弹幕操作/弹幕选择）  clips=片段名  spells=符卡名  ops=操作名  rule_tags=场地规则 tag
+func _ng_dyn_items(src: String) -> Array:
+	var out: Array = []
+	var seen := {}
+	match src:
+		"events":
+			for ev in events:
+				var nm := str(ev.event_name).strip_edges()
+				if nm != "" and not seen.has(nm):
+					seen[nm] = true
+					out.append([nm, "弹幕事件「%s」" % nm])
+		"clips":
+			for k in THXKit.clips.keys():
+				var nm2 := str(k)
+				if nm2 != "" and not seen.has(nm2):
+					seen[nm2] = true
+					out.append([nm2, "片段「%s」" % nm2])
+		"spells":
+			for sp0 in _spell_dataset():
+				if sp0 is SpellData:
+					var nm3 := str((sp0 as SpellData).spell_name).strip_edges()
+					if nm3 != "" and not seen.has(nm3):
+						seen[nm3] = true
+						out.append([nm3, "符卡「%s」" % nm3])
+		"ops":
+			for sc in ["chara", "spell", "chapter", "field", "level"]:
+				for op0 in FlowSignature.op_names(sc):
+					var opn := str(op0)
+					if opn == "" or seen.has(opn):
+						continue
+					seen[opn] = true
+					var od: Dictionary = FlowSignature.doc_of(opn)
+					out.append([opn, "%s——%s" % [opn, str(od.get("zh", "")) if not od.is_empty() else "（无说明）"]])
+		"rule_tags":
+			for r0 in _fr_rows_get():
+				var tg := str((r0 as Dictionary).get("tag", "")).strip_edges()
+				if tg != "" and not seen.has(tg):
+					seen[tg] = true
+					out.append([tg, "规则 %s" % tg])
+	return out
+
+## 【m210】连线样式偏好：读 editor_prefs.json（本机偏好）→ 节点图
+func _ng_linestyle_apply() -> void:
+	if _ng == null:
+		return
+	var prefs: Dictionary = _load_editor_prefs()
+	_ng_link_bevel = bool(prefs.get("ng_link_bevel", true)) ## 缺省开启（本机偏好里没存过=开）
+	_ng_link_tunnel = bool(prefs.get("ng_link_tunnel", true))
+	_ng.set_link_prefs(_ng_link_bevel, _ng_link_tunnel)
+	_ng_linestyle_sync()
+
+## 工具条菜单点选（新状态=取反——不依赖菜单自带的勾选翻转时序）
+func _ng_linestyle_toggled(idx: int) -> void:
+	_ng_linestyle_set(not (_ng_link_bevel if idx == 0 else _ng_link_tunnel), idx)
+
+## 写偏好→节点图→各处勾选态同步（工具条菜单/设置页勾选框；设置页可有两份=顶页与项目设置窗）
+func _ng_linestyle_set(on: bool, idx: int) -> void:
+	var nm := "钝角折线连线" if idx == 0 else "交叉点隧道"
+	if idx == 0:
+		_ng_link_bevel = on
+		_set_editor_pref("ng_link_bevel", on)
+	else:
+		_ng_link_tunnel = on
+		_set_editor_pref("ng_link_tunnel", on)
+	if _ng != null:
+		_ng.set_link_prefs(_ng_link_bevel, _ng_link_tunnel)
+	_ng_linestyle_sync()
+	_set_status("节点图连线·%s：%s（本机偏好——立即生效）" % [nm, "开" if on else "关"])
+
+func _ng_linestyle_sync() -> void:
+	if _ng_link_pm != null:
+		_ng_link_pm.set_item_checked(0, _ng_link_bevel)
+		_ng_link_pm.set_item_checked(1, _ng_link_tunnel)
+	var roots: Array = [_page_holder, _proj_win]
+	for r0 in roots:
+		if r0 == null:
+			continue
+		var cbv: CheckBox = (r0 as Node).find_child("NgLinkBevel", true, false)
+		if cbv != null:
+			cbv.set_pressed_no_signal(_ng_link_bevel)
+		var ctv: CheckBox = (r0 as Node).find_child("NgLinkTunnel", true, false)
+		if ctv != null:
+			ctv.set_pressed_no_signal(_ng_link_tunnel)
+
+## 【m210】右坞检查器：增减「否则如果」分支（写口在 node_graph.set_node_eif）
+func _ng_set_eif(nid: String, cnt: int) -> void:
+	if _ng == null:
+		return
+	_ng.set_node_eif(nid, cnt)
+	_set_status("「否则如果」分支现为 %d 条——新分支的语块排在「则」的下方，条件格在语句头部；成员由你自己拖进去" % maxi(cnt, 0))
 
 ## 【流程 F3/m206】右坞检查器：语句换种类（如果⇄循环⇄当…时——写口在 node_graph.set_node_block_kind）
 func _ng_set_block_kind(nid: String, kind: String) -> void:
@@ -4292,6 +4472,26 @@ func _ng_sel_changed(n: Dictionary) -> void:
 		## 【流程 F3/m206】语句节点检查器：换种类（如果⇄循环⇄当…时）+ 用法 + 各语块成员
 		var kind := FlowGraph.block_kind_of(n)
 		_ng_insp_box.add_child(_shell_cls_v2.make_label("语句节点（括号＋语块起点/终点）", true, 10))
+		if kind == "if":
+			## 【m210·作者 20261226 批复"本批次做特殊语序嵌套没问题"】否则如果（elseif）多分支
+			var eif_now: int = FlowGraph.eif_count(n)
+			var eif_row := HBoxContainer.new()
+			eif_row.add_theme_constant_override("separation", 6)
+			var eb_add := Button.new()
+			eb_add.text = "＋否则如果"
+			eb_add.focus_mode = Control.FOCUS_NONE
+			eb_add.disabled = eif_now >= FlowGraph.EIF_MAX
+			eb_add.tooltip_text = "在「则」与「否则」之间加一条「否则如果」分支（上限 %d 条）：语句头部多一格它的条件，语块排在「则」下方。\n前面的条件都不成立、而它成立时执行这一支——多条件分支不必嵌套多层" % FlowGraph.EIF_MAX
+			eb_add.pressed.connect(_ng_set_eif.bind(nid, eif_now + 1))
+			eif_row.add_child(eb_add)
+			var eb_del := Button.new()
+			eb_del.text = "－否则如果"
+			eb_del.focus_mode = Control.FOCUS_NONE
+			eb_del.disabled = eif_now <= 0
+			eb_del.tooltip_text = "去掉末尾那条「否则如果」分支：它的成员留在原处、接续断开（不自动接到别处）"
+			eb_del.pressed.connect(_ng_set_eif.bind(nid, eif_now - 1))
+			eif_row.add_child(eb_del)
+			_ng_insp_box.add_child(eif_row)
 		for kind2 in ["if", "for", "while"]:
 			if kind2 == kind:
 				continue
@@ -4299,19 +4499,19 @@ func _ng_sel_changed(n: Dictionary) -> void:
 			kb.text = "换成" + FlowGraph.blk_title(kind2)
 			kb.clip_text = true
 			kb.focus_mode = Control.FOCUS_NONE
-			kb.tooltip_text = "语句前接续与语块链接保留；换成没有「否则」语块的种类时，原「否则」成员留在原处、接续断开"
+			kb.tooltip_text = "语句前接续与语块链接保留；换成没有「否则」语块的种类时，原「否则」「否则如果」成员留在原处、接续断开"
 			kb.pressed.connect(_ng_set_block_kind.bind(nid, kind2))
 			_ng_insp_box.add_child(kb)
 		var bdesc := ""
 		match kind:
 			"if":
-				bdesc = "括号内是条件：成立执行「则」语块，否则执行「否则」语块。"
+				bdesc = "括号内是条件：成立执行「则」语块，否则执行「否则」语块。可加「否则如果」分支（多条件分支）：自上而下逐条判断，执行第一条成立的，都不成立才走「否则」。"
 			"for":
 				bdesc = "括号内是「遍历」：填任何角色选择器（enemies()/player()/closest()/iterate(命题)/geniterate(命题,类型)…）=对每个选中角色执行一次语块；填数字=重复 N 次（循环变量 i 可用在语块内的条件与形参文本里）。"
 			_:
 				bdesc = "括号内是条件：成立就反复执行语块（每次重新判断；单次触发最多 256 次）。"
 		bdesc += "\n语块=花括号部分：从「语块起点」圆环拉线到节点=接最前，从节点拉线到「语块终点」圆环=接最后，拖着节点放到圆环或连线上同理；成员位置由你定，删除/切断不会自动接线。"
-		bdesc += "\n条件可用：实体语境 hp/hpper/allhp/x/y/ap/pp；章节/关卡语境 chaptertime/graze/miss/life/extend/bonus；留空=成立。"
+		bdesc += "\n条件可用：实体语境 hp/hpper/allhp/x/y/ap/pp；章节/关卡语境 chaptertime/graze/miss/life/extend/bonus；章节数据 historyc/historyt（该玩家此前通关/进入本章的次数）；随机数 rand()；留空=成立。"
 		var bkl: Label = _shell_cls_v2.make_label(bdesc, true, 10)
 		bkl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_ng_insp_box.add_child(bkl)
@@ -6179,11 +6379,13 @@ func _build_dm_dock_bottom() -> Control:
 	return brow
 
 func _expr_check(text: String) -> String:
-	## 轻校验：Godot Expression 解析（t 可用——与弹幕表达式回退路径同源）
+	## 轻校验：Godot Expression 解析——经 DanmakuExpr 同一套文档函数改写（rand()/pi/gettarget(x)…
+	## 与弹幕表达式的回退路径同源）；变量表=EXPR_VARS 全表。【m210】此前直接解析原文：
+	## rand() 这类引擎认识的写法在校验框里被误报为错
 	var ex := Expression.new()
-	var err := ex.parse(text, ["t"])
+	var err := ex.parse(DanmakuExpr._translate(text.strip_edges().replace("^", "**")), DanmakuEventData.EXPR_VARS)
 	if err == OK:
-		return "✓ 语法成立（t=帧时刻）"
+		return "✓ 语法成立（t=帧时刻；rand()=(0,1] 的随机数，每次求值现取）"
 	return "✗ " + str(ex.get_error_text())
 
 func _pv_stage() -> Variant:

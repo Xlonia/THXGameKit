@@ -300,15 +300,25 @@ static func ops_text_at(list: Array, i: int) -> String:
 		return block_text(st)
 	return FlowSignature.text_of(str(st.get("op", "")), st.get("args", []) as Array)
 
-## 代码块 → 可读伪文本
+## 代码块 → 可读伪文本。【m210】否则语块里只有一个「如果」=连写 elseif（多分支一条链读下来）
 static func block_text(st: Dictionary) -> String:
 	var kind := block_kind(st)
-	var args: Array = st.get("args", [])
-	var head := "%s(%s)" % [kind, ",".join(PackedStringArray(args))]
-	var then_s := ops_text(block_body(st, BODY_THEN))
-	if kind == "if" and not block_body(st, BODY_ELSE).is_empty():
-		return "%s{%s}else{%s}" % [head, then_s, ops_text(block_body(st, BODY_ELSE))]
-	return "%s{%s}" % [head, then_s]
+	if kind != "if":
+		return "%s(%s){%s}" % [kind, ",".join(PackedStringArray(st.get("args", []))), ops_text(block_body(st, BODY_THEN))]
+	var parts := PackedStringArray()
+	var cur: Dictionary = st
+	var els: Array = []
+	while true:
+		var word := "if" if parts.is_empty() else "elseif"
+		parts.append("%s(%s){%s}" % [word, ",".join(PackedStringArray(cur.get("args", []))), ops_text(block_body(cur, BODY_THEN))])
+		els = block_body(cur, BODY_ELSE)
+		if els.size() == 1 and is_block(els[0]) and block_kind(els[0]) == "if":
+			cur = els[0]
+			continue
+		break
+	if not els.is_empty():
+		parts.append("else{%s}" % ops_text(els))
+	return "".join(parts)
 
 static func ops_text(list: Array) -> String:
 	var parts := PackedStringArray()

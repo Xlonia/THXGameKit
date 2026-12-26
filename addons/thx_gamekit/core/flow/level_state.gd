@@ -36,6 +36,93 @@ static func add_bonus(n: int) -> int:
 	BehaviorScore.add("bonus", 1)
 	return score
 
+## =============================================================
+## 【m210·作者 20261226】历史记录（策划案 新二「#章节数据」L917–919）
+##   historyc＝该玩家此前通关这一章节的次数；historyt＝该玩家此前进入这一章节的次数
+##   （东方原作 "History：通关/挑战"）。按章节 id 计数。ChapterFlow 在章节首次进入/正常结束处记账。
+## 口径："此前"不含本次——进入时先记一笔（t+1），本次到访期间脚本读到的是记账前的值。
+## 落盘：本机玩家数据 user://thx_gamekit/chapter_history.json（不随工程/导出走）——宿主把
+##   history_persist 置 true 才读写文件（真实对局入口）；否则只在内存里计（预览/探针不碰玩家记录）。
+## =============================================================
+static var history_persist := false        ## 是否读写玩家记录文件（宿主在真实对局入口置 true）
+static var history_path := "user://thx_gamekit/chapter_history.json" ## 玩家记录文件（宿主可指到存档槽）
+static var history: Dictionary = {}         ## 章节 id → {"c": 通关次数, "t": 进入次数}
+static var history_inside: Dictionary = {}  ## 本次运行中到访中（已进入、未结束）的章节 {id: true}
+static var _history_loaded := false
+
+static func history_load() -> void:
+	if _history_loaded or not history_persist:
+		return
+	_history_loaded = true
+	if not FileAccess.file_exists(history_path):
+		return
+	var v: Variant = JSON.parse_string(FileAccess.get_file_as_string(history_path))
+	if not (v is Dictionary):
+		push_warning("[章节历史] 记录文件不是字典——按空记录起步：%s" % history_path)
+		return
+	for k0 in (v as Dictionary).keys():
+		var h0: Variant = (v as Dictionary)[k0]
+		if h0 is Dictionary:
+			history[str(k0)] = {"c": maxi(int((h0 as Dictionary).get("c", 0)), 0), "t": maxi(int((h0 as Dictionary).get("t", 0)), 0)}
+
+static func history_save() -> void:
+	if not history_persist:
+		return
+	DirAccess.make_dir_recursive_absolute(history_path.get_base_dir())
+	var f := FileAccess.open(history_path, FileAccess.WRITE)
+	if f == null:
+		push_warning("[章节历史] 记录写入失败：%s" % history_path)
+		return
+	f.store_string(JSON.stringify(history, "  "))
+	f.close()
+
+## 某章节的记录（副本；{"c", "t"}）
+static func history_of(ch_id: String) -> Dictionary:
+	var h: Variant = history.get(ch_id, {})
+	if not (h is Dictionary):
+		return {"c": 0, "t": 0}
+	return {"c": int((h as Dictionary).get("c", 0)), "t": int((h as Dictionary).get("t", 0))}
+
+## 脚本读到的值（"此前"=不含本次到访：到访中时 historyt 比已记的进入次数少 1）
+static func history_view(ch_id: String) -> Dictionary:
+	var h := history_of(ch_id)
+	var tt := int(h["t"])
+	if history_inside.has(ch_id):
+		tt = maxi(tt - 1, 0)
+	return {"historyc": float(h["c"]), "historyt": float(tt)}
+
+## "History：通关/挑战" 的显示文本（UI 用；到访中=不含本次）
+static func history_text(ch_id: String) -> String:
+	var v := history_view(ch_id)
+	return "%d/%d" % [int(v["historyc"]), int(v["historyt"])]
+
+static func _history_bump(ch_id: String, key: String) -> void:
+	history_load()
+	var h := history_of(ch_id)
+	h[key] = int(h[key]) + 1
+	history[ch_id] = h
+	history_save()
+
+## 进入章节（本次运行里这个章节的首次进入；track=false=不记账）
+static func history_visit_enter(ch_id: String, track := true) -> void:
+	if ch_id == "":
+		return
+	if track:
+		_history_bump(ch_id, "t")
+	history_inside[ch_id] = true
+
+## 章节结束（cleared=正常走完/被击败通关；跳回本章的循环不算）——到访结束
+static func history_visit_leave(ch_id: String, cleared: bool, track := true) -> void:
+	if ch_id == "":
+		return
+	if track and cleared:
+		_history_bump(ch_id, "c")
+	history_inside.erase(ch_id)
+
+## 新一局开始：到访状态清零（记录本身不清——它是玩家的历史）
+static func history_visits_reset() -> void:
+	history_inside.clear()
+
 ## 形参文本 → 整数（非数字=缺省值）
 static func arg_int(args: Array, i: int, dflt: int) -> int:
 	if i < args.size() and str(args[i]).strip_edges().is_valid_float():

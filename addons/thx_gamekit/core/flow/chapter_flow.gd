@@ -39,13 +39,17 @@ var _fb_started := false        ## feedback 基线已建（首拍只建基线不
 var chars_state: Dictionary = {} ## 章节id+名 → {entered:bool}
 var frames := 0                 ## 自有帧时基（tick 自增）
 var tc_anchor := 0              ## 【m209】tc/tc_ 锚=本章 begin 帧（场地引用——策划案 getField()）
+var history_track := true       ## 【m210】章节历史记录记账开关（编辑器预览置 false——不动玩家的历史记录）
 
 ## 【m209·场地引用】tc=本章已过帧；tc_=同时间的事件帧数（TICK_FRAMES 帧=1 事件帧）；
 ## t_field=决斗时间（=time_frames）。流程条件语境与弹幕 gctx 共用同一份。
 func chapter_ctx() -> Dictionary:
 	var t := frames - tc_anchor
-	return {"time_frames": float(frames), "t_field": float(frames), "tc": float(t),
+	var out := {"time_frames": float(frames), "t_field": float(frames), "tc": float(t),
 		"tc_": float(t) / float(ChapterData.TICK_FRAMES)}
+	if not run.is_empty():
+		out.merge(LevelState.history_view(str((run[0] as Dictionary).get("id", ""))), true) ## 【m210】historyc/historyt（章节数据——取首位成员章）
+	return out
 
 var music_search := ""          ## 宿主附加音乐搜索目录（如 th75/addons/thxgamekit/music/）
 
@@ -100,6 +104,7 @@ func start_rows(ordered_rows: Array) -> void:
 	_fb_started = false
 	skip_plans = []
 	_phy_state.clear()
+	LevelState.history_visits_reset() ## 【m210】新一局：章节到访状态清零（玩家的历史记录本身不清）
 	_scripts_load()
 	for r in rows:
 		for sk in ChapterData.parse_skip_cell(str(r.get("skip", ""))):
@@ -202,7 +207,7 @@ func advance() -> void:
 		elif live.size() > 1:
 			for r3 in live:
 				var sc := str(r3.get("select", "")).strip_edges()
-				if sc == "" or cond(sc, {}):
+				if sc == "" or cond(sc, {"id": str(r3.get("id", ""))}): ## 【m210】语境=被选中的那一章（historyc/historyt 指它）
 					members = [r3]
 					break
 			if members.is_empty():
@@ -227,7 +232,7 @@ func advance() -> void:
 func skip_hit(id: String) -> bool:
 	for sk in skip_plans:
 		if str(sk.get("id", "")) == id:
-			if str(sk.get("cond", "")) == "" or cond(str(sk["cond"]), {}):
+			if str(sk.get("cond", "")) == "" or cond(str(sk["cond"]), {"id": id}): ## 【m210】语境=目标章节（historyc/historyt 指它）
 				return true
 	return false
 
@@ -253,6 +258,8 @@ func flow_until(mem: Dictionary) -> int:
 
 func begin(mem: Dictionary) -> void:
 	tc_anchor = frames ## 【m209】章节时间 tc/tc_ 从本章开始计
+	if int(mem.get("_loops", 0)) == 0:
+		LevelState.history_visit_enter(str(mem.get("id", "")), history_track) ## 【m210】进入章节记一笔（循环重进=同一次到访，不重复计）
 	print("[章节] 进入 %s（%s） starter 触发%s" % [str(mem.get("id")), str(mem.get("name")),
 		"" if int(mem.get("_loops", 0)) == 0 else "（第 %d 次循环重进）" % int(mem["_loops"])])
 	## 【m181 B6 K-09】先清本章旧状态再发 chapter_started（预览收到事件时旧状态已清
@@ -307,6 +314,8 @@ func end(mem: Dictionary) -> void:
 					print("[章节] goto → %s" % tgt)
 				else:
 					print("[章节] goto 目标未找到：%s（正常流转）" % tgt)
+	## 【m210】章节结束=这次到访记为「通关」一次（goto 跳回本章=循环重打，不算通关）
+	LevelState.history_visit_leave(str(mem.get("id", "")), str(g.get("target", "")) != str(mem.get("id", "")), history_track)
 	chapter_ended.emit(mem)
 	run.erase(mem)
 
@@ -342,7 +351,8 @@ func trig_parsed(cell: String) -> Array:
 func _cond_vars() -> PackedStringArray:
 	return PackedStringArray(["time_frames", "chaptertime", "chapterloop", "graze", "hit",
 		"miss", "spell", "danmaku", "shoot", "privatehit", "midboss", "dochuhit", "clear",
-		"life", "extend", "bonus"]) ## 【流程 F3】life=当前残机（LevelState）；extend/bonus=行为检测累计
+		"life", "extend", "bonus",
+		"historyc", "historyt"]) ## 【流程 F3】life=当前残机（LevelState）；extend/bonus=行为检测累计；【m210】historyc/historyt=章节数据
 
 ## 条件输入快照（threshold 真 setter 语义共用——scheme"检测每个脚本涉及的
 ## 数据变化"；goto/skip/select 共用同一语境）
@@ -352,7 +362,7 @@ func _cond_vals(mem: Dictionary) -> Dictionary:
 	if not mem.is_empty():
 		start_f = int(mem.get("_start_frame", frames))
 		loops = float(mem.get("_loops", 0))
-	return {
+	var out := {
 		"time_frames": float(frames),
 		"chaptertime": float(frames - start_f),
 		"chapterloop": loops,
@@ -370,6 +380,10 @@ func _cond_vals(mem: Dictionary) -> Dictionary:
 		"extend": float(BehaviorScore.read("extend")),
 		"bonus": float(BehaviorScore.read("bonus")),
 	}
+	## 【m210】historyc/historyt=这一章的（mem 的章；无 mem=当前首位成员章；都没有=0）
+	var hid := str(mem.get("id", "")) if not mem.is_empty() else (str((run[0] as Dictionary).get("id", "")) if not run.is_empty() else "")
+	out.merge(LevelState.history_view(hid), true)
+	return out
 
 ## 条件求值（goto/skip/select 与 threshold 共用语境；>> → > 转义同 threshold；
 ## vals=预取快照可透传——threshold memo 复用同一份）
@@ -416,13 +430,14 @@ func _threshold_edge(tkey: String, expr: String, mem: Dictionary) -> bool:
 			for vname in _cond_vars():
 				if ex0.uses_variable(vname):
 					refs.append(vname)
-		_thr_memo[tkey] = {"refs": refs, "vals": {}, "was": false}
+		_thr_memo[tkey] = {"refs": refs, "vals": {}, "was": false,
+			"rand": DanmakuExpr.uses_random(DanmakuExpr._translate(texpr.replace(">>", ">").replace("<<", "<")))} ## 【m210】含随机数的条件=每拍重新掷
 	var entry: Dictionary = _thr_memo[tkey]
 	var cur := _cond_vals(mem)
 	var newvals := {}
 	for vname2 in (entry["refs"] as Array):
 		newvals[vname2] = cur[vname2]
-	var changed: bool = (entry["refs"] as Array).is_empty() or (entry["vals"] as Dictionary).is_empty()
+	var changed: bool = (entry["refs"] as Array).is_empty() or (entry["vals"] as Dictionary).is_empty() or bool(entry.get("rand", false))
 	if not changed:
 		for vname3 in newvals:
 			if float(newvals[vname3]) != float((entry["vals"] as Dictionary).get(vname3, newvals[vname3])):

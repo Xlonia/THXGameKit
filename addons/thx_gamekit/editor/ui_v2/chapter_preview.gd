@@ -180,6 +180,7 @@ func _flow_start() -> void:
 	if cf_cls == null:
 		return
 	flow = cf_cls.new()
+	flow.history_track = false ## 【m210】预览不动玩家的历史记录（不计数、不读写）
 	add_child(flow)
 	## 全量宿主信号接线（专案三.3）
 	flow.op_requested.connect(_on_flow_op)

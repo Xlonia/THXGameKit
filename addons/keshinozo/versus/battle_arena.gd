@@ -1335,6 +1335,9 @@ func _chapters_start() -> void:
 		_ch_flow.char_clip_due.connect(_ch_char_clip_due) ## 【m171】角色搭载片段到点
 		_ch_flow.chapter_ended.connect(_ch_chapter_ended) ## 【m171】章界清 setclip 片段槽
 		_ch_flow.music_search = "res://addons/thxgamekit/music/" ## 作者音乐位（THX75theme 等——20261122 放置）
+	## 【m210·作者 20261226】章节历史记录（historyc/historyt）只在玩家的真实对局记账落盘——
+	## versus 入口且非无头（编辑器预览/编辑器启动的试炼场/headless 探针只在内存里计，不写玩家记录）
+	LevelState.history_persist = str(GameGlobals.arena_mode) == "versus" and DisplayServer.get_name() != "headless"
 	_ch_flow.start_from_csv(THXKit.kpath("res://addons/thx_gamekit/data/chapters.csv"))
 
 func _chapters_tick() -> void:

@@ -75,6 +75,9 @@ const EXPR_VARS: PackedStringArray = [
 	## 【m209·场地引用】tc/tc_/t_field（策划案 getField()——值=弹幕共享语境 gctx；
 	## getField(tc) 同名改写见 DanmakuExpr）
 	"tc", "tc_", "t_field",
+	## 【m210·作者 20261226】historyc/historyt（策划案「#章节数据」L917–919）——该玩家此前
+	## 通关/进入这一章节的次数；值=ChapterFlow.chapter_ctx（随 gctx 直输）
+	"historyc", "historyt",
 ]
 
 ## CSV 表头（54列；20261002 +laser_render_scale=47；20261015 尾部追加 rotate_* 7列

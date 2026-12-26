@@ -57,7 +57,8 @@ func compile(text: String, vars: PackedStringArray) -> bool:
 		_hot_available = 0
 	if _hot_available == -1:
 		_hot_available = 1 if ClassDB.class_exists("Th75BulletHot") else 0
-	if _hot_available == 1 and not _no_hot:
+	var random := uses_random(s) ## 【m210】含随机数：不做常量折叠（每次求值都要新的随机数）；不走 C++ 热路径（未覆盖 randf——照旧回退 Godot Expression）
+	if _hot_available == 1 and not _no_hot and not random:
 		var hot: Object = ClassDB.instantiate("Th75BulletHot")
 		var herr: String = hot.compile(s.replace("**", "^"), vars)
 		if herr == "":
@@ -80,7 +81,7 @@ func compile(text: String, vars: PackedStringArray) -> bool:
 	for i in vars.size():
 		if _contains_word(s, vars[i]):
 			_used_idx.append(i)
-	if not uses_var:
+	if not uses_var and not random:
 		## 常量折叠：立即求值一次（失败仅放弃折叠，不算编译错误）
 		var cv = _expr.execute([], _expr, false)
 		if not _expr.has_execute_failed() and cv != null:
@@ -106,11 +107,17 @@ static func _translate(s: String) -> String:
 	re_tau.compile("(?<![A-Za-z0-9_])tau(?![A-Za-z0-9_])")
 	out0 = re_tau.sub(out0, "6.28318530717959", true)
 	s = out0
+	## 【m210·作者 20261226 "弹幕事件现在能用 rand() 来取随机数吗？"】此前不能——Godot Expression
+	## 没有这个函数（解析失败→取默认值）。策划案（弹幕编辑器-新二 L281）："rand() 是从 (0,1] 的
+	## 一个随机数"：词边界改写为 (1.0-randf())（randf()∈[0,1]，取补落在 (0,1]）。
+	var re_rand := RegEx.new()
+	re_rand.compile("(?<![A-Za-z0-9_])rand\\s*\\(\\s*\\)")
+	s = re_rand.sub(s, "(1.0-randf())", true)
 	## 【P4 修复 20261015】删除残留调试 print——每行表达式求值刷一行 [TR]（10-14 日志 550 行）
 	var out := s
 	## getchara(v)→self_v（发射者参数）；getfield(v)→field_v（场地参数）
 	var re_gc := RegEx.new()
-	re_gc.compile("getchara\\(\\s*([A-Za-z_0-9]+)\\s*\\)")
+	re_gc.compile("getchara\\s*\\(\\s*([A-Za-z_0-9]+)\\s*\\)")
 	var mgc := re_gc.search(out)
 	var selfmap := {"x": "self_x", "y": "self_y", "ap": "self_ap", "pp": "self_pp", "normal": "self_normal",
 		"privates_collapse": "field_privates_collapse", "chara_collapes": "field_chara_collapes",
@@ -122,13 +129,13 @@ static func _translate(s: String) -> String:
 	## 【占位 20261020（批复3：现在做，下批完善全参数）】getFriendly/getEnemy →
 	## friendly_/enemy_ 前缀变量（当前 privates_collapse/chara_collapes 四项占位）
 	var re_fr := RegEx.new()
-	re_fr.compile("getfriendly\\(\\s*(privates_collapse|chara_collapes)\\s*\\)")
+	re_fr.compile("getfriendly\\s*\\(\\s*(privates_collapse|chara_collapes)\\s*\\)")
 	var mfr := re_fr.search(out)
 	while mfr != null:
 		out = out.substr(0, mfr.get_start()) + "friendly_" + mfr.strings[1] + out.substr(mfr.get_end())
 		mfr = re_fr.search(out)
 	var re_en := RegEx.new()
-	re_en.compile("getenemy\\(\\s*(privates_collapse|chara_collapes)\\s*\\)")
+	re_en.compile("getenemy\\s*\\(\\s*(privates_collapse|chara_collapes)\\s*\\)")
 	var men := re_en.search(out)
 	while men != null:
 		out = out.substr(0, men.get_start()) + "enemy_" + men.strings[1] + out.substr(men.get_end())
@@ -138,26 +145,26 @@ static func _translate(s: String) -> String:
 	## chata_queries，运行时按阵营角色逐个求值定位器（非法→默认0）、
 	## 多命中随机取一、返回所选角色的参数值；计数器参数直接阵营计数。
 	var re_cf := RegEx.new()
-	re_cf.compile("getchatafriendly\\(\\s*(.+?)\\s*,\\s*(.+?)\\s*\\)")
+	re_cf.compile("getchatafriendly\\s*\\(\\s*(.+?)\\s*,\\s*(.+?)\\s*\\)")
 	var mcf := re_cf.search(out)
 	while mcf != null:
 		out = out.substr(0, mcf.get_start()) + "_chq_f_" + mcf.strings[1].replace("'", "") + "_" + mcf.strings[2].replace("'", "") + out.substr(mcf.get_end())
 		mcf = re_cf.search(out)
 	var re_ce := RegEx.new()
-	re_ce.compile("getchataenemy\\(\\s*(.+?)\\s*,\\s*(.+?)\\s*\\)")
+	re_ce.compile("getchataenemy\\s*\\(\\s*(.+?)\\s*,\\s*(.+?)\\s*\\)")
 	var mce := re_ce.search(out)
 	while mce != null:
 		out = out.substr(0, mce.get_start()) + "_chq_e_" + mce.strings[1].replace("'", "") + "_" + mce.strings[2].replace("'", "") + out.substr(mce.get_end())
 		mce = re_ce.search(out)
 	var re_gf := RegEx.new()
-	re_gf.compile("getfield\\(\\s*([a-z_]+)\\s*\\)")
+	re_gf.compile("getfield\\s*\\(\\s*([a-z_]+)\\s*\\)")
 	var mgf := re_gf.search(out)
 	while mgf != null:
 		out = out.substr(0, mgf.get_start()) + "field_" + mgf.strings[1] + out.substr(mgf.get_end())
 		mgf = re_gf.search(out)
 	## ave(a,b,...) → 平均值翻译（(a+b+...)/n）
 	var re_ave := RegEx.new()
-	re_ave.compile("ave\\(\\s*([^(\\\\]+)\\s*\\)")
+	re_ave.compile("ave\\s*\\(\\s*([^(\\\\]+)\\s*\\)")
 	var mav := re_ave.search(out)
 	while mav != null:
 		var inner := mav.strings[1]
@@ -171,7 +178,7 @@ static func _translate(s: String) -> String:
 		out = out.substr(0, mav.get_start()) + acc + out.substr(mav.get_end())
 		mav = re_ave.search(out)
 	var re_gt := RegEx.new()
-	re_gt.compile("gettarget\\(\\s*([A-Za-z_0-9]+)\\s*\\)")
+	re_gt.compile("gettarget\\s*\\(\\s*([A-Za-z_0-9]+)\\s*\\)")
 	## 【修复 20261024】gettarget(d) 原译 target_d——变量表叫 d → 静默失效；
 	## 全参数映射：x/y→target_*，d→d，其余状态参数→target_*（kp/sp 新增）
 	## 【修复 20261025b】参数名含下划线/数字（x_copy、dm_smn、1d_ht_aver…）此前
@@ -201,20 +208,20 @@ static func _translate(s: String) -> String:
 	re_n.compile("(?<![a-zA-Z0-9_])n\\(\\s*[0-9.]+\\s*\\)")
 	out = re_n.sub(out, "n", true)
 	var re_pid := RegEx.new()
-	re_pid.compile("privates_id\\(\\s*\\)")
+	re_pid.compile("privates_id\\s*\\(\\s*\\)")
 	out = re_pid.sub(out, "privates_id", true)
 	var re_gf_t := RegEx.new()
-	re_gf_t.compile("getField\\(\\s*t\\s*\\)")
+	re_gf_t.compile("getField\\s*\\(\\s*t\\s*\\)")
 	out = re_gf_t.sub(out, "field_t", true)
 	## 【m209·场地引用】getField(tc)/getField(tc_/t_field)——裸名 tc/tc_/t_field 亦可（值在 gctx）
 	var re_gf2 := RegEx.new()
-	re_gf2.compile("getField\\(\\s*(tc_|t_field|tc)\\s*\\)")
+	re_gf2.compile("getField\\s*\\(\\s*(tc_|t_field|tc)\\s*\\)")
 	var mg2 := re_gf2.search(out)
 	while mg2 != null:
 		out = out.substr(0, mg2.get_start()) + mg2.strings[1] + out.substr(mg2.get_end())
 		mg2 = re_gf2.search(out)
 	var re_log := RegEx.new()
-	re_log.compile("log\\(\\s*([^(),]+)\\s*,\\s*([^(),]+)\\s*\\)")
+	re_log.compile("log\\s*\\(\\s*([^(),]+)\\s*,\\s*([^(),]+)\\s*\\)")
 	var m := re_log.search(out)
 	while m != null:
 		## Godot RegEx.sub 不支持 \\1 反向引用插入 → 手工拼接替换
@@ -240,6 +247,14 @@ static func _contains_word(s: String, word: String) -> bool:
 
 static func _is_word_char(c: String) -> bool:
 	return (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or c == "_"
+
+## 【m210】表达式是否含随机函数（rand()/randf/randi/randfn/randf_range/randi_range）——
+## 含随机数的表达式不能常量折叠（每次求值都要新的随机数）
+static func uses_random(s: String) -> bool:
+	for w in ["randf_range", "randi_range", "randf", "randi", "randfn"]:
+		if _contains_word(s, w):
+			return true
+	return false
 
 ## 执行。values 与编译期变量名表一一对应；失败/未编译返回 fallback
 ## 【Godot 4.7 Expression 陷阱】不带 self_instance 的 execute 在表达式含

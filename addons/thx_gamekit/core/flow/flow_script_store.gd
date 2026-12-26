@@ -65,6 +65,7 @@ static func nodes_to_plain(nodes: Array) -> Array:
 			c["func_op"] = str(n["func_op"])
 		if FlowGraph.is_block_node(n): ## 【流程 F3】代码块：块类型
 			c["blk_kind"] = FlowGraph.block_kind_of(n)
+			c["eif"] = FlowGraph.eif_count(n) ## 【m210】「否则如果」分支数
 		for p in n.get("params", []):
 			c["params"].append({"name": str((p as Dictionary).get("name", "")), "kind": str((p as Dictionary).get("kind", "value")),
 				"value": str((p as Dictionary).get("value", "")), "from": str((p as Dictionary).get("from", "")),
@@ -73,6 +74,10 @@ static func nodes_to_plain(nodes: Array) -> Array:
 				"hint": str((p as Dictionary).get("hint", "")), "dflt": str((p as Dictionary).get("dflt", ""))})
 			if (p as Dictionary).has("choices"): ## 【m209】choices（下拉目录·双列[键,中文名]）随图落盘——否则保存再载入下拉退化成文本框
 				c["params"][-1]["choices"] = (p as Dictionary)["choices"]
+			if str((p as Dictionary).get("wizard", "")) != "": ## 【m210】wizard（向导选取）随图落盘——否则保存再载入又变回超出屏幕的长下拉
+				c["params"][-1]["wizard"] = str((p as Dictionary)["wizard"])
+			if bool((p as Dictionary).get("opt", false)): ## opt（可留空）随图落盘——检查器「可留空」标注不失真
+				c["params"][-1]["opt"] = true
 		out.append(c)
 	return out
 
@@ -94,6 +99,7 @@ static func nodes_from_plain(arr: Variant) -> Array:
 			n["func_op"] = str(ndd["func_op"])
 		if str(n["type"]) == "blk": ## 【流程 F3】语句节点（旧文件无此类型——缺省 if；m206 起含 while）
 			n["blk_kind"] = FlowGraph.norm_kind(str(ndd.get("blk_kind", "if")))
+			n["eif"] = clampi(int(ndd.get("eif", 0)), 0, FlowGraph.EIF_MAX) ## 【m210】「否则如果」分支数恢复
 			n["top_open"] = true
 		for p in ndd.get("params", []):
 			if not (p is Dictionary):
@@ -106,6 +112,10 @@ static func nodes_from_plain(arr: Variant) -> Array:
 				"hint": str(pd.get("hint", "")), "dflt": str(pd.get("dflt", ""))})
 			if pd.has("choices"): ## 【m209】choices 恢复
 				n["params"][-1]["choices"] = pd["choices"]
+			if str(pd.get("wizard", "")) != "": ## 【m210】wizard/opt 恢复
+				n["params"][-1]["wizard"] = str(pd["wizard"])
+			if bool(pd.get("opt", false)):
+				n["params"][-1]["opt"] = true
 		out.append(n)
 	return out
 

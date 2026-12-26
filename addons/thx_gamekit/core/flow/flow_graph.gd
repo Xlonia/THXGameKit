@@ -51,6 +51,15 @@ const START_POS := Vector2(40.0, 70.0)
 ## 「语块起点」「语块终点」圆环（作者 20261219 提出的槽位）设计稿未画——红系实现取值。
 const NODE_W := 263.0           ## func/trig/prop/flow 节点宽
 const WEDGE_W := 176.0          ## 【m208】数据节点（q 查询/cst 常量）宽——向左的楔形清单节点
+## 【m210·作者 20261226】楔形节点做成**一行**（"底下专门有一行用于选取参数，不应该专门换行，
+## 而是将其放在右边"——方便把它们排在一起）：标题在左、选取控件在右、右缘=输出口。
+const LINE_H := 26.0            ## 单行节点高
+const LINE_CTRL_W := 88.0       ## 单行节点右侧选取控件宽
+const LINE_CTRL_R := 16.0       ## 选取控件与右缘输出口字形的留白
+
+static func is_line_node(n: Dictionary) -> bool:
+	var ty := str(n.get("type", ""))
+	return ty == "q" or ty == "cst"
 
 ## 【m208·作者 20261224「对象查询、运算、组成命题……引入代码」】查询节点目录——键=宿主条件
 ## 语境里现成可求值的变量名（ChapterFlow._cond_vals＋_ct_ctx＋_flow_cond 的 ap/pp＋循环变量 i），
@@ -64,6 +73,7 @@ const QUERY_ITEMS := [
 	["clear", "行为·通关次数"], ["life", "行为·残机数量"], ["extend", "行为·残机增加次数"], ["bonus", "行为·额外分数次数"],
 	["tc", "场地·章节时间tc(帧)"], ["tc_", "场地·章节时间tc_(事件帧)"], ["t_field", "场地·决斗时间t_field"],
 	["chaptertime", "章节·章节时间(帧)"], ["chapterloop", "章节·循环次数"], ["time_frames", "关卡·对战时间"],
+	["historyc", "章节·历史通关次数historyc"], ["historyt", "章节·历史进入次数historyt"],
 	["i", "循环·循环变量i"],
 ]
 
@@ -72,6 +82,40 @@ static func query_zh(key: String) -> String:
 		if str(it[0]) == key:
 			return str(it[1])
 	return key
+
+## 【m210·作者 20261226】"应该做一个向导，负责方便用户选择到想要的参数（而减少帮助/外部介绍
+## 文档的依赖）"——查询目录逐项说明（向导右栏；键=目录键）
+const QUERY_DESC := {
+	"uid": "触发实体·触发者的编号。角色触发器=触发它的那个角色；符卡触发器=发出符卡的角色。接「取参」可按编号查它的任何参数",
+	"spell_sender": "触发实体·符卡发送者的编号（符卡触发器语境）——用它查符卡的主人",
+	"x": "角色当前的 x 坐标（像素·场地坐标）",
+	"y": "角色当前的 y 坐标（像素·场地坐标）",
+	"hp": "角色当前的血量（各段之和）",
+	"allhp": "角色的血条（初始血量）",
+	"hpper": "剩余血量比＝当前血量÷血条（0~1）",
+	"ap": "角色的行动点",
+	"pp": "角色的技力（P 点）",
+	"graze": "擦弹次数（行为检测累计）",
+	"hit": "被弹次数（行为检测累计）",
+	"miss": "被弹检测次数（掉残机的次数）",
+	"spell": "释放符卡的次数",
+	"clear": "通关次数",
+	"life": "当前残机数量",
+	"extend": "残机增加次数",
+	"bonus": "额外分数次数",
+	"tc": "本章从开始已经经过的时间，单位帧（策划案·场地引用）",
+	"tc_": "本章从开始已经经过的时间，单位事件帧（6 帧＝1 事件帧——策划案·场地引用）",
+	"t_field": "已经经过的决斗时间，单位帧（策划案 getField 的 t）",
+	"chaptertime": "本章节已过的帧数（与 tc 同值——既有触发器条件的写法）",
+	"chapterloop": "本章节已经循环的次数",
+	"historyc": "该玩家此前通关这一章节的次数（策划案·章节数据；原作 History「通关」那一栏）",
+	"historyt": "该玩家此前进入这一章节的次数（策划案·章节数据；原作 History「挑战」那一栏）",
+	"time_frames": "关卡/对战的总帧数（从头开始计）",
+	"i": "循环变量——「循环」语句括号里填数字时，语块里当前是第几次（从 0 起）",
+}
+
+static func query_desc(key: String) -> String:
+	return str(QUERY_DESC.get(key, ""))
 const BLK_W := 309.0            ## 14 + 9 + 263 + 9 + 14
 const BLK_PAD_OUT := 14.0
 const BLK_PAD_IN := 9.0
@@ -85,6 +129,155 @@ const REGION_GAP := 8.0         ## 相邻语块框间距（视觉——实现取
 
 ## 【m208】运算节点符号目录（下拉——列式选取）
 const OP_SYMS := ["+", "-", "*", "/", "^"]
+
+## =============================================================
+## 【m210·作者 20261226】选择器目录——"选择器那里应该选取已有的选择器，而非填写"；
+## "单数的目标选择器和复数的目标选择器，返回数据应该不同"。
+## 字段=[键, 中文名, 形状, 需要的附加参数(""=无/"prop"=命题), 第二参数(""=无/"kind"=实体类型), 说明]。
+## 键=EntityOps.resolve 认的选择器名：裸名类 self/player/enemy/enemies（不带括号——新二）；
+## 其余函数式 name()／name(命题)。形状 ent=单实体（新增字形：菱形）／list=角色列表。
+## =============================================================
+const SHAPE_ENT := "ent"
+const SEL_KINDS := ["", "player", "member", "private", "enemy"]
+const SELECTORS := [
+	["self", "自己", "ent", "", "", "触发器挂在谁身上就是谁（挂载者本身）"],
+	["player", "自机", "ent", "", "", "玩家自机"],
+	["enemy", "敌方角色", "ent", "", "", "离自己最近的敌方角色"],
+	["closest", "最近的角色", "ent", "", "", "离自己最近的其它角色"],
+	["farthest", "最远的角色", "ent", "", "", "离自己最远的其它角色"],
+	["upst", "上端的角色", "ent", "", "", "位置最上端的其它角色"],
+	["downst", "下端的角色", "ent", "", "", "位置最下端的其它角色"],
+	["boss", "Boss", "ent", "", "", "Enemy 表里 is_boss 的角色"],
+	["random", "随机一个角色", "ent", "", "", "全部角色里随机取一个"],
+	["randomp", "满足命题的随机一个", "ent", "prop", "", "满足命题的角色里随机取一个"],
+	["enemies", "敌对一方全部", "list", "", "", "触动触发器的角色的敌对一方的所有角色（章节/关卡脚本=全部敌机）"],
+	["getallenemy", "章节全部敌机", "list", "", "", "遍历章节所有敌机（含杂兵）"],
+	["iterate", "满足命题的全部角色", "list", "prop", "", "敌侧里满足命题的全部个体"],
+	["getenemy", "章节里满足命题的敌机", "list", "prop", "", "章节敌机里满足命题的（可能不止一个）"],
+	["geniterate", "满足命题的某类全部", "list", "prop", "kind", "全部种类里满足命题且属于该实体类型的（player/member/private/enemy）"],
+]
+const SEL_BARE := ["self", "player", "enemy", "enemies"] ## 命题变量——裸名不带括号
+
+static func selector_meta(key: String) -> Dictionary:
+	var k := key.strip_edges().to_lower().trim_suffix("()")
+	for s0 in SELECTORS:
+		var s: Array = s0
+		if str(s[0]) == k:
+			return {"key": str(s[0]), "zh": str(s[1]), "shape": str(s[2]), "cond": str(s[3]), "extra": str(s[4]), "desc": str(s[5])}
+	return {}
+
+## 选择器形状（未知/空=复数——留空的 for 括号=enemies 语义，保守按列表）
+static func selector_shape(key: String) -> String:
+	var m := selector_meta(key)
+	return str(m.get("shape", "list")) if not m.is_empty() else "list"
+
+## 选择器目录的下拉双列（键, "单数·名"/"复数·名"）
+static func selector_choices() -> Array:
+	var out: Array = []
+	for s0 in SELECTORS:
+		var s: Array = s0
+		out.append([str(s[0]), "%s·%s" % ["单数" if str(s[2]) == SHAPE_ENT else "复数", str(s[1])]])
+	return out
+
+static func selector_bare(key: String) -> bool:
+	return key.strip_edges().to_lower().trim_suffix("()") in SEL_BARE
+
+## 选择器文本（执行器消费形态）
+static func selector_text(key: String, cond: String, extra: String) -> String:
+	var k := key.strip_edges().to_lower().trim_suffix("()")
+	if k == "":
+		return ""
+	if selector_bare(k):
+		return k
+	var m := selector_meta(k)
+	if str(m.get("extra", "")) == "kind":
+		return "%s(%s,%s)" % [k, cond.strip_edges(), extra.strip_edges().to_lower()]
+	if str(m.get("cond", "")) != "":
+		return "%s(%s)" % [k, cond.strip_edges()]
+	return "%s()" % k
+
+## 形状的中文名（检查消息用）
+static func shape_zh(s: String) -> String:
+	match s:
+		"num":
+			return "数字（方口）"
+		"list":
+			return "列表（日字口）"
+		SHAPE_ENT:
+			return "单个角色（菱形口）"
+		"prop":
+			return "命题（三角口）"
+		"str":
+			return "文本"
+		"any":
+			return "任意类型"
+	return s
+
+## 形状兼容（连接校验）：同名可连；任一为泛型 any 可连；【m210】单实体 ent 与数字 num 互通
+## （单实体可退化为其编号、编号可反查实体）；单实体可当作单元素列表接进「角色选择器」等列表口
+## （"交集…另一个选择器是单一数据而非列表"——单值方能接列表运算）；列表不能反向接单数口
+## （须先经「取位」倒出单个）。
+static func shape_ok(a: String, b: String) -> bool:
+	if a == b:
+		return true
+	if a == "any" or b == "any":
+		return true
+	if (a == SHAPE_ENT and b == "num") or (a == "num" and b == SHAPE_ENT):
+		return true
+	if a == SHAPE_ENT and b == "list":
+		return true
+	return false
+
+## 槽的来源形状：有外供线=提供者输出形状；否则按槽内文本判（列表来源关键字=列表；裸名选择器按目录；其余=单值）
+static func slot_shape(p: Dictionary, by_id: Dictionary, depth := 0) -> String:
+	var f := str(p.get("from", ""))
+	if f != "" and by_id.has(f):
+		return out_shape(by_id[f], by_id, depth + 1)
+	var v := str(p.get("value", "")).strip_edges()
+	if v == "chara" or v == "bullet":
+		return "list"
+	if not selector_meta(v).is_empty():
+		return selector_shape(v)
+	return "num"
+
+## 列表运算的输出形状：交集且任一侧是单值→单实体（"要么为空要么为单个单一数据，此时可以
+## 输出为单一数据结果"）；差集两侧都是单值→单实体；合并/拼接恒为列表
+static func lget_shape(n: Dictionary, by_id: Dictionary, depth := 0) -> String:
+	var ps: Array = n.get("params", [])
+	if ps.size() < 3:
+		return "list"
+	var op := str((ps[1] as Dictionary).get("value", "+")).strip_edges()
+	var sa := slot_shape(ps[0], by_id, depth)
+	var sb := slot_shape(ps[2], by_id, depth)
+	var a1 := sa != "list"
+	var b1 := sb != "list"
+	if op == "&" and (a1 or b1):
+		return SHAPE_ENT
+	if op == "-" and a1 and b1:
+		return SHAPE_ENT
+	return "list"
+
+## 节点输出形状（查询时推断——随输入连接变化，不存状态）：命题=prop；查询/运算/取参=num；
+## 选择器按种类单/复数；检索器/取位=单实体；列表运算按规则；常量=被目标覆盖后的形状
+static func out_shape(n: Dictionary, by_id: Dictionary = {}, depth := 0) -> String:
+	if depth > 24:
+		return str(n.get("out_dtype", "flow")) ## 【m210】数据线成环的护栏（与 expr_of 深度上限一致）
+	match str(n.get("type", "")):
+		"prop":
+			return "prop"
+		"q", "op", "uby":
+			return "num"
+		"tsel":
+			var ps: Array = n.get("params", [])
+			return selector_shape(str((ps[0] as Dictionary).get("value", ""))) if not ps.is_empty() else "list"
+		"qury", "nth":
+			return SHAPE_ENT
+		"lget":
+			return lget_shape(n, by_id, depth)
+		"cst":
+			return str(n.get("out_dtype", "any"))
+	return str(n.get("out_dtype", "flow"))
+
 
 ## 【m209·作者 20261224「基本编程操作」】检索器/取参/列表运算/取位——目录（下拉双列=提交键,显示名）。
 ## 运行时记号解析见宿主 battle_arena._host_token_resolve；选择器解析=EntityOps.resolve_for_script。
@@ -118,6 +311,10 @@ static func _slot_dict(spec: Dictionary, keep: Dictionary) -> Dictionary:
 		"dtype": FlowSignature.dtype_of(spec), "hint": str(spec.get("hint", "")), "dflt": dflt}
 	if spec.has("choices"): ## 【m208】列式选取（下拉）元数据透传
 		sd["choices"] = spec["choices"]
+	if spec.has("wizard"): ## 【m210】向导选取（长目录不塞下拉——作者 20261226）元数据透传
+		sd["wizard"] = str(spec["wizard"])
+	if spec.has("opt"):
+		sd["opt"] = true
 	return sd
 
 ## 触发器节点参数槽：预设 + 该预设的形参（换预设时按形参名保留已填值）
@@ -144,9 +341,19 @@ static func prop_params() -> Array:
 		{"name": SLOT_RIGHT, "kind": "value", "value": "", "from": "", "from_port": "", "dtype": "any", "hint": "右操作数/命题（可拉线）", "dflt": ""},
 	]
 
+## 【m210】选择器节点：种类（选取已有的选择器）+条件（仅"满足命题的…"类需要——可由命题节点拉线）
+## +实体类型（仅 geniterate 需要）。输出形状按种类自动：单数=单实体(ent)／复数=列表(list)。
 static func tsel_params() -> Array:
-	return [{"name": SLOT_SEL, "kind": "value", "value": "closest()", "from": "", "from_port": "", "dtype": "str",
-		"hint": "self/player/enemy/enemies()/boss()/closest()/farthest()/iterate(命题)/getallenemy()/getenemy(命题)", "dflt": "closest()"}]
+	return [
+		{"name": SLOT_SEL, "kind": "value", "value": "closest", "from": "", "from_port": "", "dtype": "str",
+			"hint": "选取已有的选择器（单击=向导；单数=返回一个角色·复数=返回角色列表）", "dflt": "closest",
+			"choices": selector_choices(), "wizard": "selector"},
+		{"name": "条件", "kind": "value", "value": "", "from": "", "from_port": "", "dtype": "prop",
+			"hint": "仅「满足命题的…」类选择器需要（如 hp>1）——可由「命题嵌套」节点拉线；其余留空", "dflt": ""},
+		{"name": "实体类型", "kind": "value", "value": "", "from": "", "from_port": "", "dtype": "str",
+			"hint": "仅「满足命题的某类全部」(geniterate) 需要：player/member/private/enemy", "dflt": "",
+			"choices": ["", "player", "member", "private", "enemy"]},
+	]
 
 static func flow_params() -> Array:
 	return [{"name": SLOT_EXEC, "kind": "conn", "value": "", "from": "", "from_port": "", "dtype": "flow",
@@ -175,11 +382,11 @@ static func make_node(type: String, pos: Vector2, id: String, kind := "if") -> D
 			n["out_dtype"] = "prop"
 		"tsel":
 			n["params"] = tsel_params()
-			n["out_dtype"] = "list"
+			n["out_dtype"] = selector_shape("closest")
 		"q":
 			n["params"] = [{"name": "查询", "kind": "value", "value": QUERY_ITEMS[0][0], "from": "", "from_port": "",
 				"dtype": "str", "hint": "查询目录（下拉·按所属分类）：实体（触发者/符卡发送者编号）/角色/行为检测/场地（tc、tc_、t_field）/章节/关卡/循环变量。uid、spell_sender 只在对应触发实体语境可求值", "dflt": QUERY_ITEMS[0][0],
-				"choices": QUERY_ITEMS}]
+				"choices": QUERY_ITEMS, "wizard": "query"}] ## 【m210】长目录=向导窗口（下拉只作无宿主时的回落）
 			n["out_dtype"] = "num"
 		"op":
 			n["params"] = [
@@ -195,41 +402,45 @@ static func make_node(type: String, pos: Vector2, id: String, kind := "if") -> D
 			n["out_dtype"] = "any"
 		"qury":
 			n["params"] = [
-				{"name": "选择器", "kind": "value", "value": "self", "from": "", "from_port": "", "dtype": "str",
-					"hint": "任何角色选择器：self/player/enemies/closest()/iterate(命题)…——锁定场上某个体", "dflt": "self"},
+				{"name": "选择器", "kind": "value", "value": "enemies", "from": "", "from_port": "", "dtype": "list",
+					"hint": "选取已有的选择器（单击=向导；也可由「目标选择器」节点拉线）——在它选中的范围里锁定一个", "dflt": "enemies",
+					"wizard": "selector"},
 				{"name": "方式", "kind": "value", "value": "first", "from": "", "from_port": "", "dtype": "str",
 					"hint": "第一个/随机/最近/第N位", "dflt": "first", "choices": QURY_METHODS},
 				{"name": "序号", "kind": "value", "value": "1", "from": "", "from_port": "", "dtype": "num",
 					"hint": "方式=第N位时生效（第1位=1）", "dflt": "1"},
 			]
-			n["out_dtype"] = "num"
+			n["out_dtype"] = SHAPE_ENT ## 【m210】检索器输出=场上一个个体（单实体）
 		"uby":
 			n["params"] = [
 				{"name": "编号", "kind": "value", "value": "", "from": "", "from_port": "", "dtype": "num",
 					"hint": "实体编号（uid）——可由「检索器」/查询（触发者编号）拉线；相当于当年弹幕的 getChara()", "dflt": ""},
 				{"name": "参数", "kind": "value", "value": "x", "from": "", "from_port": "", "dtype": "str",
-					"hint": "该实体的参数目录（下拉）", "dflt": "x", "choices": UBY_PARAMS},
+					"hint": "该实体的参数目录（单击=向导）", "dflt": "x", "choices": UBY_PARAMS, "wizard": "sparam"},
 			]
 			n["out_dtype"] = "num"
 		"lget":
 			n["params"] = [
 				{"name": "左列表", "kind": "value", "value": "chara", "from": "", "from_port": "", "dtype": "list",
-					"hint": "场内角色列表/场内弹幕列表（下拉，或由列表节点拉线）", "dflt": "chara", "choices": LIST_CHOICES},
+					"hint": "场内角色列表/场内弹幕列表（单击=向导，或由选择器/列表节点拉线）——接单数选择器时按单个计", "dflt": "chara",
+					"choices": LIST_CHOICES, "wizard": "list_src"},
 				{"name": "操作", "kind": "value", "value": "+", "from": "", "from_port": "", "dtype": "str",
 					"hint": "合并 / 交集 / 差集 / 拼接", "dflt": "+",
 					"choices": [["+", "合并 +"], ["&", "交集 &"], ["-", "差集 -"], ["pair", "拼接 pair"]]},
 				{"name": "右列表", "kind": "value", "value": "chara", "from": "", "from_port": "", "dtype": "list",
-					"hint": "同左列表", "dflt": "chara", "choices": LIST_CHOICES},
+					"hint": "同左列表；交集时另一侧若是单数（单个角色），结果=要么空要么那一个", "dflt": "chara",
+					"choices": LIST_CHOICES, "wizard": "list_src"},
 			]
 			n["out_dtype"] = "list"
 		"nth":
 			n["params"] = [
 				{"name": "列表", "kind": "value", "value": "chara", "from": "", "from_port": "", "dtype": "list",
-					"hint": "列表（下拉，或由列表节点拉线）——列表喂给数值参数前先用本节点取出单个", "dflt": "chara", "choices": LIST_CHOICES},
+					"hint": "列表（单击=向导，或由列表/复数选择器节点拉线）——列表喂给单数参数前先用本节点取出单个", "dflt": "chara",
+					"choices": LIST_CHOICES, "wizard": "list_src"},
 				{"name": "序号", "kind": "value", "value": "1", "from": "", "from_port": "", "dtype": "num",
 					"hint": "第1位=1", "dflt": "1"},
 			]
-			n["out_dtype"] = "num"
+			n["out_dtype"] = SHAPE_ENT ## 【m210】取位输出=列表里的一个个体（单实体）
 		"flow":
 			n["params"] = flow_params()
 		"blk":
@@ -276,7 +487,11 @@ static func set_block_kind(nodes: Array, n: Dictionary, kind: String) -> void:
 	if new_kind == block_kind_of(n):
 		return
 	if new_kind != "if":
-		release_port(nodes, n, PORT_ELSE)
+		## 【m210】「否则」与各「否则如果」语块的成员都留在原处、接续断开（只断不接）
+		for port_k in block_regions(n):
+			if str(port_k) != PORT_BODY:
+				release_port(nodes, n, str(port_k))
+	n["eif"] = 0 ## 【m210】「否则如果」分支随语句离开「如果」而取消
 	var keep := {}
 	for p0 in n.get("params", []):
 		var pd: Dictionary = p0
@@ -290,11 +505,66 @@ static func set_block_kind(nodes: Array, n: Dictionary, kind: String) -> void:
 		p0["from_port"] = str(old.get("from_port", ""))
 	n["title"] = blk_title(new_kind)
 
-## 语句节点的语块表（if=则+否则 / for·while=循环体）
+## =============================================================
+## 【m210·作者 20261226 批复"本批次做特殊语序嵌套没问题"】否则如果（elseif）多分支：
+## 「如果」语句节点可在「则」与「否则」之间加若干「否则如果N」语块，各带自己的条件槽
+## （排在括号条件的下方，可由「命题嵌套」拉线）。语块顺序=则 → 否则如果1 → … → 否则。
+## 编译=嵌套（否则语块里只放一个「如果」——执行器/数据形态/检查/序列化零改动）；
+## 反编译遇这种嵌套=展平回「否则如果」分支；预览文本连写 elseif。
+## =============================================================
+const EIF_MAX := 8 ## 「否则如果」分支上限
+
+static func eif_port(k: int) -> String:
+	return "eif%d" % k
+
+static func is_eif_port(port: String) -> bool:
+	return port.begins_with("eif")
+
+## 「否则如果」分支数（非「如果」语句=0；缺省键=0——旧文件兼容）
+static func eif_count(blk: Dictionary) -> int:
+	if block_kind_of(blk) != "if":
+		return 0
+	return clampi(int(blk.get("eif", 0)), 0, EIF_MAX)
+
+## 语块口的中文名（检查消息/来源文字用）
+static func port_zh(blk: Dictionary, port: String) -> String:
+	if is_eif_port(port):
+		return "否则如果" + port.substr(3)
+	return str(PORT_ZH.get(port, port))
+
+static func eif_slot(k: int) -> Dictionary:
+	return {"name": "否则如果%d的条件" % k, "kind": "value", "value": "", "from": "", "from_port": "", "dtype": "prop",
+		"hint": "前面的条件都不成立、而它成立时执行「否则如果%d」语块（命题——可由「命题嵌套」拉线）；留空=恒成立" % k, "dflt": ""}
+
+## 增减「否则如果」分支（只动末尾的分支；减掉的分支里成员留在原处、接续断开——只断不接）
+static func set_eif_count(nodes: Array, blk: Dictionary, cnt: int) -> void:
+	if block_kind_of(blk) != "if":
+		return
+	var old := eif_count(blk)
+	var nw := clampi(cnt, 0, EIF_MAX)
+	for k in range(nw + 1, old + 1):
+		release_port(nodes, blk, eif_port(k))
+	var ps: Array = blk.get("params", [])
+	var head_n := 1 + FlowSignature.params_of("if").size() ## 接续 + 括号条件
+	while ps.size() > head_n + nw:
+		ps.pop_back()
+	while ps.size() < head_n + nw:
+		ps.append(eif_slot(ps.size() - head_n + 1))
+	blk["eif"] = nw
+
+## 语句节点的语块表（if=则 → 否则如果1… → 否则 / for·while=循环体）
 static func block_regions(blk: Dictionary) -> Array:
-	return [PORT_BODY, PORT_ELSE] if block_kind_of(blk) == "if" else [PORT_BODY]
+	if block_kind_of(blk) != "if":
+		return [PORT_BODY]
+	var out: Array = [PORT_BODY]
+	for k in range(1, eif_count(blk) + 1):
+		out.append(eif_port(k))
+	out.append(PORT_ELSE)
+	return out
 
 static func region_title(blk: Dictionary, port: String) -> String:
+	if is_eif_port(port):
+		return "否则如果%s（它的条件成立）" % port.substr(3)
 	match block_kind_of(blk):
 		"for":
 			return str(REGION_ZH_FOR.get(port, port))
@@ -369,7 +639,11 @@ static func expr_of(n: Dictionary, by_id: Dictionary, errs: Array, depth: int) -
 		"cst":
 			return str((ps[0] as Dictionary).get("value", "")).strip_edges() if not ps.is_empty() else ""
 		"tsel":
-			return str((ps[0] as Dictionary).get("value", "")).strip_edges() if not ps.is_empty() else ""
+			## 【m210】选择器节点：种类键（兼容旧文件的 closest()/self 文本）+条件+实体类型 → 选择器文本
+			var sk := str((ps[0] as Dictionary).get("value", "")).strip_edges() if not ps.is_empty() else ""
+			var sc := slot_expr(ps[1], by_id, errs, depth) if ps.size() > 1 else ""
+			var sx := str((ps[2] as Dictionary).get("value", "")).strip_edges() if ps.size() > 2 else ""
+			return selector_text(sk, sc, sx)
 		"qury":
 			var q_sel := slot_expr(ps[0], by_id, errs, depth) if ps.size() > 0 else ""
 			var q_m := str((ps[1] as Dictionary).get("value", "first")).strip_edges() if ps.size() > 1 else "first"
@@ -621,6 +895,8 @@ static func node_w(n: Dictionary, nodes: Array = [], _depth := 0) -> float:
 
 ## 普通节点高（标题行 30 + 槽行 20×n；旧 flow 块的顶部开口加 14——与 node_graph 一致）
 static func plain_h(n: Dictionary) -> float:
+	if is_line_node(n):
+		return LINE_H
 	var ps: Array = n.get("params", [])
 	return 30.0 + ps.size() * 20.0 + (14.0 if (bool(n.get("top_open", false)) and not is_block_node(n)) else 0.0)
 
@@ -748,6 +1024,13 @@ static func compile(nodes: Array, p_name := "") -> Dictionary:
 			var fa := str((p_any as Dictionary).get("from", ""))
 			if fa != "":
 				fed[fa] = true
+				## 【m210】接错形状的线=结构错点名（接的时候校验过；之后上游变了——如把选择器从
+				## 单数换成复数——已接的线不会自动断，编译时点名让用户自己处理）
+				if by_id.has(fa) and str((p_any as Dictionary).get("kind", "")) == "value" \
+						and not shape_ok(out_shape(by_id[fa], by_id), str((p_any as Dictionary).get("dtype", "flow"))):
+					errs.append("%s的参数「%s」接的是「%s」（%s），但这个槽要%s——列表不能直接接单数口，请先经「取位」取出单个，或断开这条线" % [
+						label(n2), str((p_any as Dictionary).get("name", "")), label(by_id[fa]),
+						shape_zh(out_shape(by_id[fa], by_id)), shape_zh(str((p_any as Dictionary).get("dtype", "flow")))])
 		if ps.is_empty():
 			continue
 		var p0: Dictionary = ps[0]
@@ -760,10 +1043,10 @@ static func compile(nodes: Array, p_name := "") -> Dictionary:
 			continue
 		if fp != "":
 			if not is_block_node(by_id[f]):
-				errs.append("%s的接续带了语块出口「%s」，但上游不是语句节点" % [label(n2), str(PORT_ZH.get(fp, fp))])
+				errs.append("%s的接续带了语块出口「%s」，但上游不是语句节点" % [label(n2), port_zh(n2, fp)])
 				fp = ""
 			elif not block_regions(by_id[f]).has(fp):
-				errs.append("%s接到了语句节点的「%s」口，但「%s」语句没有这个语块" % [label(n2), str(PORT_ZH.get(fp, fp)), FlowScript.block_zh(block_kind_of(by_id[f]))])
+				errs.append("%s接到了语句节点的「%s」口，但「%s」语句没有这个语块" % [label(n2), port_zh(by_id[f], fp), FlowScript.block_zh(block_kind_of(by_id[f]))])
 				fp = ""
 		var key := f + "#" + fp
 		if not consumers.has(key):
@@ -779,7 +1062,7 @@ static func compile(nodes: Array, p_name := "") -> Dictionary:
 			var src_name: String = label(by_id[src_id]) if by_id.has(src_id) else src_id
 			var pk := str(src_key).get_slice("#", 1)
 			if pk != "":
-				src_name += "的「%s」口" % str(PORT_ZH.get(pk, pk))
+				src_name += "的「%s」口" % port_zh(by_id[src_id], pk)
 			errs.append("%s的接续有 %d 个下游（%s）——接续只能一对一" % [src_name, names.size(), "、".join(PackedStringArray(names))])
 	## 主链预走（只为主链成员集与分叉判定——成环错误统一由 _compile_chain 报，避免重复）
 	var seen := {}       ## 递归编译的 visited（跨块成环也抓）
@@ -869,9 +1152,10 @@ static func _compile_chain(start: Dictionary, port: String, path: String, consum
 			out.append({"op": op, "args": args})
 		elif ty == "blk":
 			var kind := block_kind_of(nd)
-			var bargs: Array = []
 			var bps: Array = nd.get("params", [])
-			for i3 in range(1, bps.size()):
+			var head_n := FlowSignature.params_of(kind).size() ## 括号内的头部位数（其余槽=「否则如果」的条件）
+			var bargs: Array = []
+			for i3 in range(1, mini(bps.size(), head_n + 1)):
 				bargs.append(_arg_value(bps[i3], by_id, nd, warns))
 			var num := out.size() + 1
 			nd["_chain_i"] = num
@@ -881,6 +1165,12 @@ static func _compile_chain(start: Dictionary, port: String, path: String, consum
 			var els: Array = []
 			if kind == "if":
 				els = _compile_chain(nd, PORT_ELSE, "%s语句节点 %d「%s」否则 " % [path, num, zh], consumers, by_id, seen, errs, warns)
+				## 【m210】「否则如果N」分支：自末向前逐层包成「否则语块里只有一个如果」的嵌套
+				var head_i0 := 1 + head_n ## 第 1 个「否则如果」条件槽的下标
+				for ke in range(eif_count(nd), 0, -1):
+					var eb := _compile_chain(nd, eif_port(ke), "%s语句节点 %d「%s」否则如果%d " % [path, num, zh, ke], consumers, by_id, seen, errs, warns)
+					var ec := _arg_value(bps[head_i0 + ke - 1], by_id, nd, warns) if head_i0 + ke - 1 < bps.size() else ""
+					els = [FlowScript.make_block("if", [ec], eb, els)]
 			out.append(FlowScript.make_block(kind, bargs, body, els))
 	return out
 
@@ -969,6 +1259,20 @@ static func _nodes_from_ops(list: Array, up_id: String, head_port: String, first
 			var kind := FlowScript.block_kind(st)
 			var bid := "blk%d" % seq ## seq=全程递增的节点序号（嵌套也唯一）
 			var blk := make_block(pos, bid, kind)
+			## 【m210】连写展平：else 里只有一个「如果」=「否则如果」分支（最多 EIF_MAX 个，再多按普通嵌套）
+			var chain: Array = [{"args": st.get("args", []), "body": FlowScript.block_body(st, FlowScript.BODY_THEN)}] ## [{args, body}]——第 0 个=语句自身，其后每个=一个「否则如果」
+			var tail_else: Array = []
+			if kind == "if":
+				var cur: Dictionary = st
+				while true:
+					var el0: Array = FlowScript.block_body(cur, FlowScript.BODY_ELSE)
+					if el0.size() == 1 and FlowScript.is_block(el0[0]) and FlowScript.block_kind(el0[0]) == "if" and chain.size() <= EIF_MAX:
+						cur = el0[0]
+						chain.append({"args": cur.get("args", []), "body": FlowScript.block_body(cur, FlowScript.BODY_THEN)})
+						continue
+					tail_else = el0
+					break
+				set_eif_count([], blk, chain.size() - 1)
 			var bp0 := _p0(blk)
 			bp0["from"] = prev_id
 			bp0["from_port"] = prev_port
@@ -976,11 +1280,16 @@ static func _nodes_from_ops(list: Array, up_id: String, head_port: String, first
 			var bargs: Array = st.get("args", [])
 			for bi in range(1, bps.size()):
 				(bps[bi] as Dictionary)["value"] = str(bargs[bi - 1]) if bi - 1 < bargs.size() else ""
+			for kk in range(1, chain.size()): ## 第 kk 个「否则如果」的条件
+				(bps[1 + kk] as Dictionary)["value"] = str((chain[kk]["args"] as Array)[0]) if not (chain[kk]["args"] as Array).is_empty() else ""
 			out.append(blk)
-			var inner := _nodes_from_ops(FlowScript.block_body(st, FlowScript.BODY_THEN), bid, PORT_BODY, pos, out, seq)
+			var inner := _nodes_from_ops(chain[0]["body"], bid, PORT_BODY, pos, out, seq)
 			seq = inner
+			for k2 in range(1, chain.size()):
+				inner = _nodes_from_ops(chain[k2]["body"], bid, eif_port(k2), pos, out, seq)
+				seq = inner
 			if kind == "if":
-				inner = _nodes_from_ops(FlowScript.block_body(st, FlowScript.BODY_ELSE), bid, PORT_ELSE, pos, out, seq)
+				inner = _nodes_from_ops(tail_else, bid, PORT_ELSE, pos, out, seq)
 				seq = inner
 			block_layout(out, blk)
 			prev_id = bid

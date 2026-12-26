@@ -57,9 +57,37 @@ signal graph_changed  ## 【流程 F1】结构/参数改动（连接/断开/换�
 ## 【流程 F2·作者 20261216】触发器「预设」槽双击=请编辑器层弹节点菜单窗口（带介绍）；
 ## 无接手方（独立使用）时回退到本文件自带的扁平选框。
 signal preset_pick_requested(node_id: String)
+signal wizard_requested(node_id: String, pi: int, kind: String) ## 【m210】长目录的选取向导（查询/选择器/参数目录——编辑器层接手）
 
 var nodes: Array = [] ## [{id,type,title,top_open,pos:Vector2,params[{name,kind,value,from}]}]
-var sel_id := ""
+## 【m210·作者 20261226】多选：左键空地拖动=框选；Shift+左键=加入选择（已选中=取消）。
+## sel_ids=选择集合（真源）；sel_id=主选择=集合最后一个（检查器显示它）——
+## 兼容属性：外部写 sel_id="" 即清选、写 sel_id="x" 即单选（既有代码/探针零改动）。
+var sel_ids: Array = []
+var sel_id := "":
+	get = _get_sel_id,
+	set = _set_sel_id
+var _box_active := false ## 框选进行中（按下点在空白）
+var _box_drag := false   ## 框选已拖出（位移超阈值）——否则松开=单击空白=清选
+var _box_from := Vector2.ZERO
+var _box_to := Vector2.ZERO
+var _box_add := false    ## Shift+框选=追加
+var _drag_snap: Dictionary = {} ## 多选拖动：按下时各选中节点的原位置 {id: Vector2}
+var _last_wizard: Dictionary = {} ## 最近一次向导请求 {"id","pi","kind"}（探针可读）
+## 【m210·作者 20261226】连线样式（设置里可改）：钝角折线（直角拐点切 45°）＋交叉点隧道
+## （后画的线在交叉处跳一个小拱——复杂节点图好读）
+var link_bevel := true  ## 缺省开启（编辑器层按本机偏好覆盖——作者：直角折线阅读难受）
+var link_tunnel := true ## 缺省开启（同上）
+const PORT_HIT := 10.0   ## 端口命中半径——不小于接头字形外接半径（方/日/田/W 四角≈7.1+线宽）
+const BEVEL_R := 14.0    ## 钝角折线的切角长度
+const TUNNEL_R := 5.0    ## 交叉点隧道的拱半径
+var _cross: Array = []   ## 隧道：每条连线（与 _wires() 同序）上的交叉点列表
+
+## 连线样式入口（【m210】存取在编辑器层：本机偏好 editor_prefs.json——没进逻辑页也能在设置里改）
+func set_link_prefs(bevel: bool, tunnel: bool) -> void:
+	link_bevel = bevel
+	link_tunnel = tunnel
+	queue_redraw()
 var error_ids: Dictionary = {} ## 【流程 F1】编译结构错涉及的节点 id（红框）
 var warn_ids: Dictionary = {}  ## 提醒涉及的节点 id（琥珀框）
 var _id_seq := 0
@@ -93,6 +121,8 @@ const TYPE_COLOR := {
 	"tsel": Color("3bff40"), "flow": Color("eeb30b"),
 	"func": Color("f05565"),
 	"blk": Color("f05565"), ## 【流程 F3】语句节点=流程容器（作者理想示例"流程"=红）
+	"q": Color("c887ff"), "cst": Color("e8e8e8"), "op": Color("eeb30b"), ## 【m210】数据节点配色
+	"qury": Color("7dffb0"), "uby": Color("7dffb0"), "lget": Color("3bff40"), "nth": Color("7dffb0"),
 }
 ## —— 端口形状（作者 1130 规范）：流程=圆/命题=三角/数字=方/列表=日/
 ## 字典=田/字符=C/字符串=W/泛型=X；不匹配不能连；X 连接后被目标形状
@@ -102,6 +132,7 @@ const PORT_COLORS := {
 	"flow": Color("3bc5ff"), "prop": Color("c887ff"), "num": Color("eeb30b"),
 	"list": Color("3bff40"), "dict": Color("3bff40"), "char": Color("e8e8e8"),
 	"str": Color("e8e8e8"), "any": Color("ff4d4d"),
+	"ent": Color("7dffb0"), ## 【m210】单实体（单数选择器/检索器/取位的输出——菱形）
 }
 
 ## 【m159 A12 作者批复】函数节点：导入外部函数读取形参自动分配——输入形参=左输入口
@@ -110,6 +141,22 @@ const TYPE_TITLE := {
 	"trig": "触发器的信号", "prop": "命题嵌套",
 	"tsel": "目标选择器", "flow": "流程",
 }
+
+func _get_sel_id() -> String:
+	return str(sel_ids[sel_ids.size() - 1]) if not sel_ids.is_empty() else ""
+
+func _set_sel_id(v: String) -> void:
+	if str(v) == "":
+		sel_ids = []
+	else:
+		sel_ids = [str(v)]
+	queue_redraw()
+	selection_changed.emit(get_node_by_id(str(v)) if str(v) != "" else {})
+
+## 【m210】多选集合变更后的统一通知（主选择=集合最后一个）
+func _sel_notify() -> void:
+	queue_redraw()
+	selection_changed.emit(get_node_by_id(_get_sel_id()) if not sel_ids.is_empty() else {})
 
 func _ready() -> void:
 	## 【m149 #11 连带】min size 保底——节点图自身有真实尺寸（此前=0 高仅靠
@@ -162,6 +209,8 @@ func _port_in(n: Dictionary, pi: int) -> Vector2:
 	return Vector2((n["pos"] as Vector2).x, _port_y(n, pi))
 
 func _port_y(n: Dictionary, pi: int) -> float:
+	if FlowGraph.is_line_node(n): ## 【m210】单行节点：出入口都在行中线
+		return (n["pos"] as Vector2).y + FlowGraph.LINE_H / 2.0
 	if (n.get("params", []) as Array).is_empty():
 		return (n["pos"] as Vector2).y + 22.0
 	return (n["pos"] as Vector2).y + 38.0 + pi * 20.0
@@ -231,6 +280,16 @@ func set_node_block_kind(id: String, kind: String) -> void:
 	selection_changed.emit(n)
 	graph_changed.emit()
 
+## 【m210】增减「否则如果」分支（只动末尾的分支；减掉的分支里成员留在原处、接续断开）。不排版。
+func set_node_eif(id: String, cnt: int) -> void:
+	var n := get_node_by_id(id)
+	if n.is_empty() or not FlowGraph.is_block_node(n):
+		return
+	FlowGraph.set_eif_count(nodes, n, cnt)
+	queue_redraw()
+	selection_changed.emit(n)
+	graph_changed.emit()
+
 ## 接续/外供来源的人读名（槽内文字与检查器共用）：语块起点=「如果·则」；其余=来源节点标题
 func src_text(n: Dictionary, pi: int) -> String:
 	var ps: Array = n.get("params", [])
@@ -245,13 +304,100 @@ func src_text(n: Dictionary, pi: int) -> String:
 		return f
 	var port := str(p.get("from_port", ""))
 	if port != "" and FlowGraph.is_block_node(src):
-		return "%s·%s" % [FlowScript.block_zh(FlowGraph.block_kind_of(src)), str(FlowGraph.PORT_ZH.get(port, port))]
+		return "%s·%s" % [FlowScript.block_zh(FlowGraph.block_kind_of(src)), FlowGraph.port_zh(src, port)]
 	return str(src.get("title", f))
 
 ## —— 连线表与折线几何 ——
 func _link_pts(a: Vector2, b: Vector2) -> PackedVector2Array:
 	var midx := (a.x + b.x) / 2.0
 	return PackedVector2Array([a, Vector2(midx, a.y), Vector2(midx, b.y), b])
+
+## 【m210·作者 20261226】钝角折线：每个直角拐点切成 45° 斜线（切角长≤BEVEL_R 且不超过相邻
+## 两段剩余长度之半——短段自动收窄）；link_bevel=false 时原样返回（直角折线）
+func _style_pts(pts: PackedVector2Array) -> PackedVector2Array:
+	if not link_bevel or pts.size() < 3:
+		return pts
+	var out := PackedVector2Array([pts[0]])
+	for i in range(1, pts.size() - 1):
+		var v := pts[i]
+		var din: Vector2 = v - out[out.size() - 1]
+		var dout: Vector2 = pts[i + 1] - v
+		var li := din.length()
+		var lo := dout.length()
+		if li < 0.01 or lo < 0.01:
+			continue
+		var r := minf(BEVEL_R, minf(li, lo) * 0.5)
+		out.append(v - din / li * r)
+		out.append(v + dout / lo * r)
+	out.append(pts[pts.size() - 1])
+	return out
+
+## 【m210】交叉点隧道：全部连线两两求交（不共线序；交点离任一线段端点<6px 的不算——同出口
+## 分叉/共用端点），记在**线序在后**的那条线上（后画的线跳拱）。返回与连线表同序的交点表。
+func _compute_crossings(ws: Array) -> Array:
+	var out: Array = []
+	for i0 in ws.size():
+		out.append([])
+	var segs: Array = []
+	for i1 in ws.size():
+		var pts := _style_pts(_link_geo(ws[i1]))
+		for s1 in pts.size() - 1:
+			segs.append({"i": i1, "a": pts[s1], "b": pts[s1 + 1]})
+	if segs.size() > 600:
+		return out
+	for x in segs.size():
+		var s2: Dictionary = segs[x]
+		for y in range(x + 1, segs.size()):
+			var s3: Dictionary = segs[y]
+			if int(s2["i"]) == int(s3["i"]):
+				continue
+			var a2: Vector2 = s2["a"]
+			var b2: Vector2 = s2["b"]
+			var a3: Vector2 = s3["a"]
+			var b3: Vector2 = s3["b"]
+			## 包围盒快速排除
+			if maxf(a2.x, b2.x) < minf(a3.x, b3.x) - 1.0 or maxf(a3.x, b3.x) < minf(a2.x, b2.x) - 1.0 \
+					or maxf(a2.y, b2.y) < minf(a3.y, b3.y) - 1.0 or maxf(a3.y, b3.y) < minf(a2.y, b2.y) - 1.0:
+				continue
+			var hit = Geometry2D.segment_intersects_segment(a2, b2, a3, b3)
+			if hit == null:
+				continue
+			var hp: Vector2 = hit
+			if hp.distance_to(a2) < 6.0 or hp.distance_to(b2) < 6.0 or hp.distance_to(a3) < 6.0 or hp.distance_to(b3) < 6.0:
+				continue
+			(out[int(s3["i"])] as Array).append(hp)
+	return out
+
+## 画一条折线；xs=该线上的交叉点（隧道开启时每个交叉点两侧各留 TUNNEL_R 并跳一个小拱）
+func _draw_run(pts: PackedVector2Array, col: Color, width: float, xs: Array) -> void:
+	if xs.is_empty():
+		draw_polyline(pts, col, width, true)
+		return
+	for si in pts.size() - 1:
+		var a := pts[si]
+		var b := pts[si + 1]
+		var ln := a.distance_to(b)
+		if ln < 0.01:
+			continue
+		var dir := (b - a) / ln
+		var ts: Array = []
+		for p0 in xs:
+			var pp: Vector2 = p0
+			var tt := (pp - a).dot(dir)
+			if tt > TUNNEL_R and tt < ln - TUNNEL_R and absf((pp - a).cross(dir)) < 0.5:
+				ts.append(tt)
+		if ts.is_empty():
+			draw_line(a, b, col, width, true)
+			continue
+		ts.sort()
+		var cur := 0.0
+		for t0 in ts:
+			var tt2: float = t0
+			draw_line(a + dir * cur, a + dir * (tt2 - TUNNEL_R), col, width, true)
+			var a0 := dir.angle()
+			draw_arc(a + dir * tt2, TUNNEL_R, a0 + PI, a0 + TAU, 10, col, width, true)
+			cur = tt2 + TUNNEL_R
+		draw_line(a + dir * cur, b, col, width, true)
 
 ## 【m206】全部连线：接续线/数据线={src, port, dst, pi, region:""}；
 ## 语块终点线={src=末位成员, port:"", dst=语句节点, pi:-1, region=语块}
@@ -371,9 +517,42 @@ func _cut_segment(p0: Vector2, p1: Vector2) -> void:
 		graph_changed.emit()
 	queue_redraw()
 
-## 形状兼容：同名可连；任一为 any(X) 可连——X 侧连接后改为目标形状并标红
+## 【m210·作者 20261226】"连接口的交互区太小，光标进入图形却点不到"——根因：出口判定要先过
+## _hit_node，而出口字形中心在节点矩形右缘上（半边在矩形外，右边界不含）→点字形外侧一半=没命中。
+## 改为直接按端口几何找最近端口（不管点在不在节点矩形里），半径 PORT_HIT≥字形外接半径。
+## p 命中的输出口 → 节点（空=没命中）
+func _port_out_at(p: Vector2) -> Dictionary:
+	var best := {}
+	var best_d := PORT_HIT
+	for n0 in nodes:
+		var n: Dictionary = n0
+		var d := p.distance_to(_port_out(n))
+		if d <= best_d:
+			best_d = d
+			best = n
+	return best
+
+## p 命中的输入口 → {"n": 节点, "pi": 槽序}（空=没命中）
+func _port_in_at(p: Vector2) -> Dictionary:
+	var best := {}
+	var best_d := PORT_HIT
+	for n0 in nodes:
+		var n: Dictionary = n0
+		var ps: Array = n.get("params", [])
+		for pi in ps.size():
+			var pd: Dictionary = ps[pi]
+			if str(pd.get("kind", "")) != "conn" and str(pd.get("kind", "")) != "value":
+				continue
+			var d := p.distance_to(_port_in(n, pi))
+			if d <= best_d:
+				best_d = d
+				best = {"n": n, "pi": pi}
+	return best
+
+## 形状兼容：委托内核 FlowGraph.shape_ok（同名/泛型/单实体↔数字/单实体→列表）——
+## X 侧连接后改为目标形状并标红
 func _shape_ok(a: String, b: String) -> bool:
-	return a == b or a == SHAPE_ANY or b == SHAPE_ANY
+	return FlowGraph.shape_ok(a, b)
 
 ## 连接：from_id 的出口 → to_id 第 pi 槽。port=语块起点（body/else）时=该节点成为这个语块的首位
 ## （原首位接在它后面——插入类动作，见头注）；其余来源=清掉旧标记（语句右侧出口=语句后接续）
@@ -389,7 +568,7 @@ func try_connect(from_id: String, to_id: String, pi: int, port := "") -> bool:
 	var fp := ""
 	if port != "" and str(p.get("name", "")) == FlowGraph.SLOT_EXEC and FlowGraph.is_block_node(src) and FlowGraph.block_regions(src).has(port):
 		fp = port
-	var sd: String = str(src.get("out_dtype", "flow"))
+	var sd: String = FlowGraph.out_shape(src, FlowGraph._index(nodes)) ## 【m210】输出形状按节点种类/输入推断（单数选择器=单实体）
 	var dd: String = str(p.get("dtype", "flow"))
 	if not _shape_ok(sd, dd):
 		queue_redraw()
@@ -439,17 +618,18 @@ func insert_on_wire(node_id: String, w: Dictionary) -> bool:
 ## 删去之后自动分配连接"更糟糕且危险"）；删的是语句节点=各语块首成员与语句后接续一并断开，
 ## 成员留在画布上原处
 func delete_selected() -> void:
-	if sel_id == "":
+	if sel_ids.is_empty():
 		return
-	var n := get_node_by_id(sel_id)
-	if not n.is_empty():
-		FlowGraph.disconnect_all(nodes, n)
-	nodes = nodes.filter(func(x): return x["id"] != sel_id)
+	var del_ids := sel_ids.duplicate()
+	for id0 in del_ids: ## 【m210】多选删除：逐个只断不接（规矩不变）
+		var n := get_node_by_id(str(id0))
+		if not n.is_empty():
+			FlowGraph.disconnect_all(nodes, n)
+	nodes = nodes.filter(func(x): return not del_ids.has(str(x["id"])))
 	sel_id = ""
 	_drag_node = ""
 	_drop_target = {}
-	queue_redraw()
-	selection_changed.emit({})
+	_drag_snap = {}
 	graph_changed.emit()
 
 ## —— 序列化（图即文件——FlowScriptStore.nodes_to_plain/from_plain 同一形态）——
@@ -470,8 +650,11 @@ func deserialize(txt: String) -> bool:
 
 func set_nodes(new_nodes: Array) -> void:
 	nodes = new_nodes.duplicate(false)
-	sel_id = ""
+	sel_ids = [] ## 直接清集合（不走 sel_id 的 setter——本函数原本不发选择信号）
 	_drag_node = ""
+	_box_active = false
+	_box_drag = false
+	_drag_snap = {}
 	_drop_target = {}
 	queue_redraw()
 	graph_changed.emit()
@@ -529,19 +712,24 @@ func _draw() -> void:
 	for nb in blks:
 		_draw_block(nb)
 	## 连线——接续线（流程形）与数据线都画；语块终点线=红系（读成右花括号的封口）
-	for w0 in _wires():
-		var w: Dictionary = w0
+	## 【m210】折线样式（直角/钝角）与交叉点隧道见 _style_pts/_compute_crossings
+	var ws := _wires()
+	_cross = _compute_crossings(ws) if link_tunnel else []
+	for wi in ws.size():
+		var w: Dictionary = ws[wi]
+		var pts := _style_pts(_link_geo(w))
+		var xs: Array = _cross[wi] if wi < _cross.size() else []
 		if int(w["pi"]) < 0:
-			var epts := _link_geo(w)
-			draw_polyline(epts, C_BLOCK_TITLE, 1.6, true)
-			draw_circle(epts[2], 4.0, C_BLOCK_TITLE)
+			_draw_run(pts, C_BLOCK_TITLE, 1.6, xs)
+			draw_circle(pts[pts.size() - 1], 4.0, C_BLOCK_TITLE)
 		else:
-			_draw_poly(_link_geo(w))
+			_draw_run(pts, C_INFO, 1.6, xs)
+			draw_circle(pts[pts.size() - 1], 4.0, C_INFO)
 	if _link_from != "":
 		var src2 := get_node_by_id(_link_from)
 		if not src2.is_empty():
 			var a0 := _start_ring(src2, _link_port) if _link_port != "" else _port_out(src2)
-			_draw_poly(_link_pts(a0, _link_pos), true)
+			_draw_poly(_style_pts(_link_pts(a0, _link_pos)), true)
 	if _rewire.size() > 0:
 		var tgt := get_node_by_id(str(_rewire["to_id"]))
 		if not tgt.is_empty():
@@ -554,6 +742,10 @@ func _draw() -> void:
 		if not FlowGraph.is_block_node(n2):
 			_draw_node(n2)
 	_draw_drop_hint()
+	if _box_active and _box_drag: ## 【m210】框选矩形（半透明填充+边线）
+		var br := Rect2(_box_from, _box_to - _box_from).abs()
+		draw_rect(br, Color(C_ACCENT, 0.10), true)
+		draw_rect(br, C_ACCENT, false, 1.2)
 	if _cut_active:
 		draw_line(_cut_from, _cut_last, C_ACCENT, 1.2) ## 切断手势轨迹
 
@@ -568,6 +760,8 @@ func _draw_shape(c: Vector2, dtype: String, red := false) -> void:
 			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -s), c + Vector2(s, s), c + Vector2(-s, s)]), col)
 		"num":
 			draw_rect(Rect2(c - Vector2(s, s), Vector2(s * 2, s * 2)), col, false, 1.5)
+		"ent": ## 【m210】单实体=菱形（一个具体个体；可与数字互通、可当单元素列表）
+			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -s), c + Vector2(s, 0), c + Vector2(0, s), c + Vector2(-s, 0)]), col)
 		"list": ## 日字格
 			draw_rect(Rect2(c - Vector2(s, s), Vector2(s * 2, s * 2)), col, false, 1.4)
 			draw_line(c + Vector2(-s, 0), c + Vector2(s, 0), col, 1.4)
@@ -613,11 +807,12 @@ func _draw_node(n: Dictionary) -> void:
 	var w := _node_w(n)
 	var h := _node_h(n)
 	var rect := Rect2(pos, Vector2(w, h))
-	var sel: bool = n["id"] == sel_id
+	var sel: bool = sel_ids.has(str(n["id"]))
 	var bcol := C_ACCENT if sel else (C_BAD if error_ids.has(str(n["id"])) else (C_ACCENT2 if warn_ids.has(str(n["id"])) else TYPE_COLOR.get(n["type"], C_BORDER)))
-	if str(n["type"]) == "q" or str(n["type"]) == "cst":
-		## 【m208·作者 20261224】向左的楔形（楔头有一个连接口，连接时直接嵌进对应参数口）
-		var k := 18.0
+	if FlowGraph.is_line_node(n):
+		## 【m208·作者 20261224】向左的楔形；【m210·作者 20261226】做成一行：
+		## 标题在左（楔尖=楔头）、选取控件在右、右缘=输出口——方便把它们排在一起
+		var k := 12.0
 		var poly := PackedVector2Array([rect.position, rect.position + Vector2(rect.size.x, 0),
 			rect.position + rect.size, rect.position + Vector2(k, rect.size.y), rect.position + Vector2(0, rect.size.y * 0.5)])
 		draw_colored_polygon(poly, C_PANEL)
@@ -644,20 +839,23 @@ func _draw_node(n: Dictionary) -> void:
 		_draw_open(_open_rect(n), false)
 	## 标题行（右侧=节点等级小标）；【m208】q/cst 楔形节点标题带当前值（查询中文名/常量文本）
 	var ttl := str(n["title"])
-	if str(n["type"]) == "q" and not (n.get("params", []) as Array).is_empty():
-		ttl = "查询 ▸ " + FlowGraph.query_zh(str(((n["params"][0] as Dictionary).get("value", ""))))
-	elif str(n["type"]) == "cst" and not (n.get("params", []) as Array).is_empty():
-		var cv0 := str(((n["params"][0] as Dictionary).get("value", ""))).strip_edges()
-		ttl = "常量 ▸ " + (cv0 if cv0 != "" else "（空）")
+	if FlowGraph.is_line_node(n):
+		## 【m210】单行节点：标题=种类名（当前值显示在右侧选取控件里——见 _draw_slots）
+		ttl = "查询" if str(n["type"]) == "q" else "常量"
+		draw_string(ThemeDB.fallback_font, pos + Vector2(18, 17), ttl,
+			HORIZONTAL_ALIGNMENT_LEFT, w - FlowGraph.LINE_CTRL_W - FlowGraph.LINE_CTRL_R - 20.0, 11, TYPE_COLOR.get(n["type"], C_TEXT))
+		_draw_shape(_port_out(n), FlowGraph.out_shape(n, FlowGraph._index(nodes)), bool(n.get("gen_used", false)))
+		_draw_slots(n, w)
+		return
 	draw_string(ThemeDB.fallback_font, pos + Vector2(26, 18), ttl,
 		HORIZONTAL_ALIGNMENT_LEFT, w - 96.0, 12, TYPE_COLOR.get(n["type"], C_TEXT))
 	var tag := _level_tag(n)
 	if tag != "":
 		draw_string(ThemeDB.fallback_font, pos + Vector2(w - 62.0, 18), tag,
 			HORIZONTAL_ALIGNMENT_RIGHT, 54.0, 10, C_TEXT_DIM)
-	## 右端口（输出形状字形——作者 1130 规范）
+	## 右端口（输出形状字形——作者 1130 规范；【m210】按种类/输入推断——单数选择器=单实体菱形）
 	var gen := bool(n.get("gen_used", false))
-	_draw_shape(_port_out(n), str(n.get("out_dtype", "flow")), gen)
+	_draw_shape(_port_out(n), FlowGraph.out_shape(n, FlowGraph._index(nodes)), gen)
 	_draw_slots(n, w)
 
 ## 【流程 F3/m206】语句节点：外框（包住语块成员的视觉框）+顶部开口+标题行+接续/括号槽+
@@ -668,7 +866,7 @@ func _draw_block(n: Dictionary) -> void:
 	var pos: Vector2 = n["pos"]
 	var w := FlowGraph.BLK_W
 	var nid := str(n["id"])
-	var sel: bool = nid == sel_id
+	var sel: bool = sel_ids.has(nid)
 	var body := StyleBoxFlat.new()
 	body.bg_color = C_BLOCK_BG
 	if sel:
@@ -735,13 +933,29 @@ func _draw_slots(n: Dictionary, w: float) -> void:
 		ib.set_corner_radius_all(3)
 		var pin := _port_in(n, pi)
 		if wedge:
-			## 【m208】楔形：值行=下划线（内容在标题行）；左侧不画输入口（数据源节点）
+			## 【m210·作者 20261226】单行节点：右侧一个选取控件（查询=目录·常量=文本）；
+			## 左侧不画输入口（数据源节点）；接了外供线=控件里显示来源
+			var cr := _param_slot_rect(n, pi)
+			var vb0 := StyleBoxFlat.new()
+			vb0.bg_color = Color(0, 0, 0, 0.5)
+			vb0.border_color = C_BORDER
+			vb0.set_border_width_all(1)
+			vb0.set_corner_radius_all(2)
+			draw_style_box(vb0, cr)
 			var src9: String = src_text(n, pi)
-			draw_line(Vector2(inner.position.x, inner.end.y), Vector2(inner.end.x, inner.end.y),
-				C_TRIG if src9 != "" else C_BORDER, 1.2)
+			var vt9 := ""
 			if src9 != "":
-				draw_string(ThemeDB.fallback_font, inner.position + Vector2(4, 12),
-					"← %s" % src9, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TRIG)
+				vt9 = "← %s" % src9
+			elif str(n["type"]) == "q":
+				vt9 = FlowGraph.query_zh(str(p.get("value", "")))
+			else:
+				vt9 = str(p.get("value", ""))
+				if vt9.strip_edges() == "":
+					vt9 = "（空）"
+			draw_string(ThemeDB.fallback_font, cr.position + Vector2(4, 12), vt9,
+				HORIZONTAL_ALIGNMENT_LEFT, cr.size.x - 16.0, 10, C_TRIG if src9 != "" else (C_TEXT if vt9 != "（空）" else C_TEXT_DIM))
+			draw_string(ThemeDB.fallback_font, Vector2(cr.end.x - 12.0, cr.position.y + 12.0),
+				"…" if str(n["type"]) == "cst" else "▾", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TEXT_DIM)
 			continue
 		if p["kind"] == "conn":
 			draw_style_box(ib, inner) ## 空缺（参数元件安放位）
@@ -776,9 +990,10 @@ func _draw_slots(n: Dictionary, w: float) -> void:
 					vt = "（留空·不触发）▾"
 				draw_string(ThemeDB.fallback_font, box.position + Vector2(4, 11), vt,
 					HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 8.0, 10, C_TEXT if vt != "" else C_TEXT_DIM)
-				## 输入框提示角标（右侧三点——可编辑暗示；预设=下拉箭头）
+				## 输入框提示角标（右侧三点——可编辑暗示；预设/下拉/向导=下拉箭头）
+				var pickable := is_preset or not chs_of(p).is_empty() or str(p.get("wizard", "")) != ""
 				draw_string(ThemeDB.fallback_font, Vector2(inner.end.x - 16.0, inner.end.y - 4.0),
-					"▾" if is_preset else "…", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TEXT_DIM)
+					"▾" if pickable else "…", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_TEXT_DIM)
 
 ## 【m206】拖动落点提示：落在连线上=那条线加粗琥珀（圆环/顶部开口的高亮在 _draw_block 里）
 func _draw_drop_hint() -> void:
@@ -850,15 +1065,56 @@ func _drop_target_at(p: Vector2) -> Dictionary:
 	return w
 
 func _start_drag(hitn: Dictionary, p: Vector2) -> void:
-	sel_id = str(hitn["id"])
-	_drag_node = sel_id
+	## 【m210】按下的节点已在多选集合里=保持集合并整体拖动；不在=改为只选它
+	if not sel_ids.has(str(hitn["id"])):
+		sel_id = str(hitn["id"])
+	_drag_node = str(hitn["id"])
 	_geo_excl = ""
 	_drag_off = p - (hitn["pos"] as Vector2)
 	_drag_moved = false
 	_drop_at = p
 	_drop_target = {}
+	_drag_snap = {}
+	for id0 in sel_ids: ## 记下各选中节点按下时的位置（整体按同一位移平移）
+		var m := get_node_by_id(str(id0))
+		if not m.is_empty():
+			_drag_snap[str(id0)] = m["pos"]
 	queue_redraw()
-	selection_changed.emit(get_node_by_id(sel_id))
+	selection_changed.emit(get_node_by_id(_drag_node))
+
+## 【m210】多选拖动的一帧位移：以被拖节点为准；选中的语句节点整块平移（其语块成员随块走、
+## 不再单独位移——避免双重移动），其余选中节点直接平移
+func _drag_selected_to(p: Vector2) -> void:
+	var n := get_node_by_id(_drag_node)
+	if n.is_empty():
+		return
+	_move_selection((p - _drag_off) - (_drag_snap.get(_drag_node, n["pos"]) as Vector2))
+	_drop_at = p
+
+## 【m210】选中的节点整体平移 delta：每个节点的位置都从按下时的快照起算（多次移动事件不累积）；
+## 选中的语句节点整块平移（相对位移=目标位−当前位），其语块成员随块走、不再单独位移
+func _move_selection(delta: Vector2) -> void:
+	var blks_sel: Array = []
+	for id0 in sel_ids:
+		var b0 := get_node_by_id(str(id0))
+		if not b0.is_empty() and FlowGraph.is_block_node(b0):
+			blks_sel.append(b0)
+	for id1 in sel_ids:
+		var m := get_node_by_id(str(id1))
+		if m.is_empty():
+			continue
+		var owned := false
+		for b1 in blks_sel:
+			if b1 != m and FlowGraph.block_contains(nodes, b1, m):
+				owned = true ## 成员（含嵌套的语句节点）随外层语句节点一起走——不再单独位移
+				break
+		if owned:
+			continue
+		var base: Vector2 = _drag_snap.get(str(id1), m["pos"])
+		if FlowGraph.is_block_node(m):
+			FlowGraph.block_shift(nodes, m, (base + delta) - (m["pos"] as Vector2))
+		else:
+			m["pos"] = base + delta
 
 ## 【流程 F3/m206】拖动落定：落点在顶部开口/起点圆环=接到该语块最前；终点圆环=接到最后；
 ## 接续连线上=插进那条线；其它位置=只是移动（不改任何线）。只点未拖=不当作落放
@@ -873,10 +1129,8 @@ func _drop_node(p: Vector2) -> void:
 		## 【m207·作者 20261224】空白落点=只是移动，坐标按 40px 网格取值（游戏场地取值档位
 		## 沿用）；接进语块/连线的语义落点保持精确坐标不吸附。整块平移保持成员相对位
 		var np: Vector2 = (p - _drag_off).snapped(Vector2(CANVAS_GRID, CANVAS_GRID))
-		if FlowGraph.is_block_node(n):
-			FlowGraph.block_shift(nodes, n, np - (n["pos"] as Vector2))
-		else:
-			n["pos"] = np
+		## 【m210】多选整体拖动：以被拖节点的吸附落点为准，其余选中节点按同一总位移落定（保持相对位置）
+		_move_selection(np - (_drag_snap.get(_drag_node, n["pos"]) as Vector2))
 		queue_redraw()
 		return
 	var kind := str(tgt.get("kind", ""))
@@ -963,32 +1217,48 @@ func _gui_input(event: InputEvent) -> void:
 				if str(ring["kind"]) == "open":
 					_start_drag(rb, mb.position)
 					return
+			_box_active = false ## 【m210】新按下=作废悬空的框选（只按未松的半截手势不留状态）
+			## 【m210·作者 20261226】"连接口的交互区太小，明明光标已经进入你画的那个图形，但是依然
+			## 很难点到"——端口按几何直接命中（半径 PORT_HIT≥字形外接半径≈8），且不再要求先落在
+			## 节点矩形里：出口字形中心在节点右缘上，点字形外侧一半原先落空。
+			## 次序（m150/m206/m209 既有优先级保留）：圆环→本节点端口→（光标下无节点/是语句节点框时）
+			## 任何端口→普通节点身子（拖动·Shift=多选）→抓线→语句节点框（拖动·Shift=多选）→
+			## 空白=框选起点。下层普通节点的端口不抢上层节点的身子；语句节点框让位给成员端口与框内的线
 			var hitn := _hit_node(mb.position)
-			## 右端口按下=开始拉线（优先）
-			if not hitn.is_empty() and mb.position.distance_to(_port_out(hitn)) <= 8.0:
-				sel_id = str(hitn["id"])
+			var hfree: bool = hitn.is_empty() or FlowGraph.is_block_node(hitn)
+			var po := _port_out_at(mb.position)
+			if not po.is_empty() and (hfree or str(po["id"]) == str(hitn["id"])):
+				sel_id = str(po["id"])
 				_link_from = sel_id
 				_link_port = ""
 				_link_pos = mb.position
 				_drag_node = ""
 				queue_redraw()
-				selection_changed.emit(get_node_by_id(sel_id))
 				return
 			## 【m209·作者】参数槽反向拉线：按住槽位拖出=以它为目标抓线（松在源节点右出口=连接；
-			## 松在空白=取消，不动原线）——命题嵌套左右式"不能引出连接线"的实锤修复
-			if not hitn.is_empty():
-				var ps8: Array = hitn.get("params", [])
-				for pi8 in ps8.size():
-					var p8: Dictionary = ps8[pi8]
-					if str(p8.get("kind", "")) == "conn" or str(p8.get("kind", "")) == "value":
-						if mb.position.distance_to(_port_in(hitn, pi8)) <= 10.0:
-							_rewire = {"to_id": str(hitn["id"]), "pi": pi8, "old_from": str(p8.get("from", "")), "port": ""}
-							_rewire_pos = mb.position
-							_drag_node = ""
-							queue_redraw()
-							selection_changed.emit(get_node_by_id(str(hitn["id"])))
-							return
-			## 【m150】已有线 ±5px 命中=抓线重连（目标端固定拖源端）
+			## 松在空白=取消，不动原线）；【m210】原点松手=单击（行内编辑/向导）
+			## （命题嵌套左右式"不能引出连接线"的实锤修复）
+			var pin := _port_in_at(mb.position)
+			if not pin.is_empty() and (hfree or str((pin["n"] as Dictionary)["id"]) == str(hitn["id"])):
+				var pn: Dictionary = pin["n"]
+				if mb.shift_pressed:
+					_select_toggle(str(pn["id"])) ## Shift+点端口=只改选择
+					return
+				sel_id = str(pn["id"])
+				_rewire = {"to_id": str(pn["id"]), "pi": int(pin["pi"]),
+					"old_from": str(((pn["params"] as Array)[int(pin["pi"])] as Dictionary).get("from", "")), "port": ""}
+				_rewire_pos = mb.position
+				_drag_node = ""
+				queue_redraw()
+				return
+			if not hitn.is_empty() and not hfree:
+				## 普通节点的身子优先于压在它上面的连线（点节点=拖动／Shift=多选；不会误抓线）
+				if mb.shift_pressed:
+					_select_toggle(str(hitn["id"])) ## 【m210·作者】Shift+左键=复数选取；点的已在选择里=取消选中
+					return
+				_start_drag(hitn, mb.position)
+				return
+			## 【m150】已有线 ±5px 命中=抓线重连（目标端固定拖源端）——语句节点框里的线照抓
 			var lw := _wire_at(mb.position)
 			if not lw.is_empty():
 				_rewire = {"to_id": str((lw["dst"] as Dictionary)["id"]), "pi": int(lw["pi"]),
@@ -996,28 +1266,41 @@ func _gui_input(event: InputEvent) -> void:
 				_rewire_pos = mb.position
 				queue_redraw()
 				return
-			## 【m209·作者 20261224】双击呼出式编辑框已删——参数一律单击行内直填
+			## 【m209·作者 20261224】双击呼出式编辑框已删——参数一律单击行内直填/选取
 			## （作者实锤"双击出现放大的输入框且关不掉"＝两个入口并存且点外不关；现在只剩
 			## 行内一路：单击=打开，点元件外=保存并关闭，Esc=放弃并关闭，两者均关闭元件）
-			if hitn.is_empty():
-				sel_id = ""
-				queue_redraw()
-				selection_changed.emit({})
+			if not hitn.is_empty():
+				if mb.shift_pressed:
+					_select_toggle(str(hitn["id"]))
+					return
+				_start_drag(hitn, mb.position)
 				return
-			_start_drag(hitn, mb.position)
+			## 【m210·作者】空白按下=框选起点：拖出=框选节点；原点松开=单击空白=清选；
+			## Shift=追加到现有选择（不先清选——否则 Shift+框选会丢掉已选的）
+			_box_active = true
+			_box_drag = false
+			_box_from = mb.position
+			_box_to = mb.position
+			_box_add = mb.shift_pressed
+			return
 		else:
+			## 【m210】框选落定：拖出过=选中框内节点（语句节点按其头部判）；否则=单击空白=清选
+			if _box_active:
+				_box_active = false
+				if _box_drag:
+					_box_finish()
+				elif not _box_add:
+					sel_id = ""
+				_box_drag = false
+				queue_redraw()
+				return
 			if _link_from != "":
-				## 松开：命中某节点左端口范围=连接（形状校验内含于 try_connect）
+				## 松开：命中某输入端口=连接（形状校验内含于 try_connect；【m210】按端口几何直接命中）
 				## 【流程 F1】conn 槽（接续）与 value 槽（外供）都可作落点
 				var done := false
-				for n in nodes:
-					if n["id"] == _link_from or done:
-						continue
-					for pi in n["params"].size():
-						var p: Dictionary = n["params"][pi]
-						if (p["kind"] == "conn" or p["kind"] == "value") and mb.position.distance_to(_port_in(n, pi)) <= 10.0:
-							done = try_connect(_link_from, str(n["id"]), pi, _link_port)
-							break
+				var pin2 := _port_in_at(mb.position)
+				if not pin2.is_empty() and str((pin2["n"] as Dictionary)["id"]) != _link_from:
+					done = try_connect(_link_from, str((pin2["n"] as Dictionary)["id"]), int(pin2["pi"]), _link_port)
 				if not done and _link_port == "":
 					## 【m206】落在「语块终点」圆环上=它成为该语块末位
 					var er := _end_ring_at(mb.position)
@@ -1029,15 +1312,11 @@ func _gui_input(event: InputEvent) -> void:
 				if int(_rewire["pi"]) < 0:
 					## 【m206】终点线重连：落到某节点右侧出口=它成为末位；落在空白=末位成员离开语块
 					var done3 := false
-					for n3 in nodes:
-						if str(n3["id"]) == str(_rewire["to_id"]):
-							continue
-						if mb.position.distance_to(_port_out(n3)) <= 8.0:
-							var blk3 := get_node_by_id(str(_rewire["to_id"]))
-							var src3: Dictionary = n3
-							if not blk3.is_empty() and FlowGraph.set_end(nodes, blk3, src3, str(_rewire["port"])):
-								done3 = true
-							break
+					var po3 := _port_out_at(mb.position)
+					if not po3.is_empty() and str(po3["id"]) != str(_rewire["to_id"]):
+						var blk3 := get_node_by_id(str(_rewire["to_id"]))
+						if not blk3.is_empty() and FlowGraph.set_end(nodes, blk3, po3, str(_rewire["port"])):
+							done3 = true
 					if not done3:
 						var tail3 := get_node_by_id(str(_rewire["old_from"]))
 						if not tail3.is_empty():
@@ -1047,13 +1326,9 @@ func _gui_input(event: InputEvent) -> void:
 					## 【m150】重连落定：命中右端口=新源（try_connect 形状校验）；命中空白=断开
 					## （作者令：重连/断开两种落定）——只改这一条线，别处不接
 					var done2 := false
-					for n2 in nodes:
-						if str(n2["id"]) == str(_rewire["to_id"]):
-							continue
-						if mb.position.distance_to(_port_out(n2)) <= 8.0:
-							if try_connect(str(n2["id"]), str(_rewire["to_id"]), int(_rewire["pi"]), str(_rewire.get("port", ""))):
-								done2 = true
-							break
+					var po2 := _port_out_at(mb.position)
+					if not po2.is_empty() and str(po2["id"]) != str(_rewire["to_id"]):
+						done2 = try_connect(str(po2["id"]), str(_rewire["to_id"]), int(_rewire["pi"]), str(_rewire.get("port", "")))
 					if not done2 and str(_rewire.get("old_from", "")) != "":
 						unlink(str(_rewire["to_id"]), int(_rewire["pi"]))
 					## 【m209】反向拉线（原无线）松在空白=取消，不误删
@@ -1094,21 +1369,21 @@ func _gui_input(event: InputEvent) -> void:
 			_cut_active = false
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		if _link_from != "":
+		if _box_active: ## 【m210】框选拖动（位移超 4px 才算拖出——否则松开=单击空白）
+			_box_to = mm.position
+			if not _box_drag and _box_to.distance_to(_box_from) > 4.0:
+				_box_drag = true
+			queue_redraw()
+		elif _link_from != "":
 			_link_pos = mm.position
 			queue_redraw()
 		elif _rewire.size() > 0:
 			_rewire_pos = mm.position
 			queue_redraw()
 		elif _drag_node != "":
-			var n := get_node_by_id(_drag_node)
-			if not n.is_empty():
-				_drop_at = mm.position
+			if not get_node_by_id(_drag_node).is_empty():
 				_drag_moved = true
-				if FlowGraph.is_block_node(n):
-					FlowGraph.block_shift(nodes, n, (mm.position - _drag_off) - (n["pos"] as Vector2)) ## 整块平移
-				else:
-					n["pos"] = mm.position - _drag_off
+				_drag_selected_to(mm.position) ## 【m210】选中的节点整体平移（语句节点整块走）
 				_drop_target = _drop_target_at(_drop_at)
 				queue_redraw()
 		elif _cut_active:
@@ -1126,9 +1401,54 @@ func _notification(what: int) -> void:
 
 ## 【m165 A12 v2】节点内形参输入框：双击 value 槽=LineEdit 覆盖槽位，
 ## 提交（回车/失焦）写回参数值并清除外供线（输入框优先）；Esc=取消。
+## 槽的"选取控件"矩形（行内编辑控件与绘制共用）：单行节点=行右侧的控件位；其余=整行内框
 func _param_slot_rect(n: Dictionary, pi: int) -> Rect2:
 	var w := _node_w(n)
+	if FlowGraph.is_line_node(n):
+		var np: Vector2 = n["pos"]
+		return Rect2(np.x + w - FlowGraph.LINE_CTRL_W - FlowGraph.LINE_CTRL_R, np.y + 4.0, FlowGraph.LINE_CTRL_W, FlowGraph.LINE_H - 8.0)
 	return Rect2((n["pos"] as Vector2).x + 12.0, (n["pos"] as Vector2).y + 30.0 + pi * 20.0, w - 24.0, 16.0)
+
+## 行内编辑控件在槽矩形内的落位（普通槽=名称之后的值框；单行节点=整个控件位）
+func _edit_rect(n: Dictionary, sr: Rect2) -> Rect2:
+	if FlowGraph.is_line_node(n):
+		return Rect2(sr.position, sr.size)
+	return Rect2(sr.position + Vector2(82.0, 1.0), Vector2(sr.size.x - 92.0, sr.size.y - 2.0))
+
+func chs_of(p: Dictionary) -> Array:
+	return p.get("choices", []) if typeof(p.get("choices", [])) == TYPE_ARRAY else []
+
+## 【m210】向导回写：长目录的选定值写回槽（手改清线——与行内输入同规矩）
+func apply_param_pick(node_id: String, pi: int, value: String) -> void:
+	var n := get_node_by_id(node_id)
+	if n.is_empty() or pi >= (n["params"] as Array).size():
+		return
+	var p: Dictionary = n["params"][pi]
+	p["value"] = value
+	p["from"] = ""
+	p["from_port"] = ""
+	queue_redraw()
+	graph_changed.emit()
+
+## 【m210】选择器向导回写：选择器节点=种类/条件/类型分写三槽；其它节点的「角色选择器」槽=整段文本
+func apply_selector_pick(node_id: String, pi: int, key: String, cond: String, extra: String) -> void:
+	var n := get_node_by_id(node_id)
+	if n.is_empty() or pi >= (n["params"] as Array).size():
+		return
+	var ps: Array = n["params"]
+	if str(n.get("type", "")) == "tsel":
+		(ps[0] as Dictionary)["value"] = key
+		(ps[0] as Dictionary)["from"] = ""
+		if ps.size() > 1:
+			(ps[1] as Dictionary)["value"] = cond
+		if ps.size() > 2:
+			(ps[2] as Dictionary)["value"] = extra
+	else:
+		(ps[pi] as Dictionary)["value"] = FlowGraph.selector_text(key, cond, extra)
+		(ps[pi] as Dictionary)["from"] = ""
+		(ps[pi] as Dictionary)["from_port"] = ""
+	queue_redraw()
+	graph_changed.emit()
 
 func _open_param_editor(n: Dictionary, pi: int) -> void:
 	if pi >= (n["params"] as Array).size():
@@ -1137,8 +1457,16 @@ func _open_param_editor(n: Dictionary, pi: int) -> void:
 	if str(n["type"]) == "trig" and str(p["name"]) == FlowGraph.SLOT_PRESET:
 		_open_preset_menu(n)
 		return
+	var wz := str(p.get("wizard", ""))
+	if wz != "" and wizard_requested.get_connections().size() > 0:
+		## 【m210·作者 20261226】"下拉选框把太多的选项都放在了一起，有时甚至超出屏幕"——
+		## 长目录（查询/选择器/参数目录）交给编辑器层的向导窗口（分类+介绍+搜索）
+		_close_param_editor(true)
+		_last_wizard = {"id": str(n["id"]), "pi": pi, "kind": wz}
+		wizard_requested.emit(str(n["id"]), pi, wz)
+		return
 	_close_param_editor(true)
-	var chs: Array = p.get("choices", []) if typeof(p.get("choices", [])) == TYPE_ARRAY else []
+	var chs: Array = chs_of(p)
 	if not chs.is_empty():
 		## 【m208·作者 20261224】列式比较/列表选取=下拉选框（板05「输入形参在节点内提供选框」）
 		var ob := OptionButton.new()
@@ -1153,9 +1481,9 @@ func _open_param_editor(n: Dictionary, pi: int) -> void:
 			if ck == cur:
 				sel_i = ci
 		ob.selected = sel_i
-		var sr3 := _param_slot_rect(n, pi)
-		ob.position = _sv(sr3.position + Vector2(82.0, 1.0))
-		ob.size = Vector2((sr3.size.x - 92.0) * view_zoom, 14.0 * view_zoom)
+		var sr3 := _edit_rect(n, _param_slot_rect(n, pi))
+		ob.position = _sv(sr3.position)
+		ob.size = Vector2(sr3.size.x * view_zoom, sr3.size.y * view_zoom)
 		ob.add_theme_font_size_override("font_size", 10)
 		add_child(ob)
 		_param_edit = {"le": ob, "id": str(n["id"]), "pi": pi}
@@ -1165,9 +1493,9 @@ func _open_param_editor(n: Dictionary, pi: int) -> void:
 		return
 	var le := LineEdit.new()
 	le.text = str(p.get("value", ""))
-	var sr := _param_slot_rect(n, pi)
-	le.position = _sv(sr.position + Vector2(82.0, 1.0)) ## 【m208】控件=屏幕坐标（世界点过视图变换）
-	le.size = Vector2((sr.size.x - 92.0) * view_zoom, 14.0 * view_zoom)
+	var sr := _edit_rect(n, _param_slot_rect(n, pi))
+	le.position = _sv(sr.position) ## 【m208】控件=屏幕坐标（世界点过视图变换）
+	le.size = Vector2(sr.size.x * view_zoom, sr.size.y * view_zoom)
 	le.add_theme_font_size_override("font_size", 10)
 	le.tooltip_text = str(p.get("hint", ""))
 	add_child(le)
@@ -1269,3 +1597,28 @@ func _close_param_editor(apply: bool) -> void:
 	else:
 		le.queue_free()
 		queue_redraw()
+
+## 【m210·作者 20261226】Shift+左键：未选=加入选择；已选=取消选中
+func _select_toggle(id: String) -> void:
+	if sel_ids.has(id):
+		sel_ids.erase(id)
+	else:
+		sel_ids.append(id)
+	_sel_notify()
+
+## 【m210】框选落定：选中与框相交的节点（语句节点按其头部判——外框包着成员，整框相交太容易误选）
+func _box_finish() -> void:
+	var br := Rect2(_box_from, _box_to - _box_from).abs()
+	var hit_ids: Array = []
+	for n0 in nodes:
+		var n: Dictionary = n0
+		var rc: Rect2 = (FlowGraph.block_rects(nodes, n)["head"] as Rect2) if FlowGraph.is_block_node(n) else _node_rect(n)
+		if br.intersects(rc):
+			hit_ids.append(str(n["id"]))
+	if _box_add:
+		for id0 in hit_ids:
+			if not sel_ids.has(id0):
+				sel_ids.append(id0)
+	else:
+		sel_ids = hit_ids
+	_sel_notify()

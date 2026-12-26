@@ -42,19 +42,19 @@ const _CHARA_PRESETS := {
 	"faststart": {"level": LV_CHARA, "zh": "角色进入快机时", "params": [], "ctx": ["角色"], "src": "新二 L1373"},
 	"danmaku": {"level": LV_CHARA, "zh": "角色释放弹幕时", "params": [], "ctx": ["角色", "弹幕事件"], "src": "新二 L1375"},
 	"deathrattle": {"level": LV_CHARA, "zh": "角色死亡后", "params": [
-		{"name": "弹幕事件选择器", "type": "event", "hint": "被选中的弹幕", "dflt": "", "dtype": "str"}],
+		{"name": "弹幕事件选择器", "type": "event", "wizard": "dyn:events", "hint": "被选中的弹幕", "dflt": "", "dtype": "str"}],
 		"ctx": ["被选中的弹幕的参数", "发射者"], "src": "新二 L1377"},
 	"dmapproach": {"level": LV_CHARA, "zh": "弹幕进入角色距离后", "params": [
 		{"name": "距离数字", "type": "float", "hint": "像素", "dflt": "", "dtype": "num"},
-		{"name": "弹幕选择器", "type": "danmaku_sel", "hint": "留空=全部弹幕个体", "dflt": "", "opt": true, "dtype": "list"}],
+		{"name": "弹幕选择器", "type": "danmaku_sel", "wizard": "dyn:events", "hint": "留空=全部弹幕个体", "dflt": "", "opt": true, "dtype": "list"}],
 		"ctx": ["被选中的弹幕的参数", "发射者"], "src": "新二 L1381"},
 	"dmif": {"level": LV_CHARA, "zh": "被弹时满足角色条件后", "params": [
 		{"name": "条件", "type": "string", "hint": "角色命题：hp/hpper/allhp/x/y/damage", "dflt": "", "dtype": "prop"},
-		{"name": "弹幕选择器", "type": "danmaku_sel", "hint": "留空=全部弹幕个体", "dflt": "", "opt": true, "dtype": "list"}],
+		{"name": "弹幕选择器", "type": "danmaku_sel", "wizard": "dyn:events", "hint": "留空=全部弹幕个体", "dflt": "", "opt": true, "dtype": "list"}],
 		"ctx": ["被选中的弹幕的参数", "发射者", "条件参数返回结果"], "src": "新二 L1385"},
 	"smif": {"level": LV_CHARA, "zh": "事件帧角色满足条件时", "params": [
 		{"name": "条件", "type": "string", "hint": "角色命题：hp/hpper/allhp/x/y/damage（持续为真每事件帧执行）", "dflt": "", "dtype": "prop"},
-		{"name": "弹幕选择器", "type": "danmaku_sel", "hint": "留空=全部弹幕个体", "dflt": "", "opt": true, "dtype": "list"}],
+		{"name": "弹幕选择器", "type": "danmaku_sel", "wizard": "dyn:events", "hint": "留空=全部弹幕个体", "dflt": "", "opt": true, "dtype": "list"}],
 		"ctx": ["被选中的弹幕的参数", "发射者", "条件参数返回结果"], "src": "新二 L1387"},
 	## —— 符卡触发器（新二 L1391–1397）/ 角色符卡触发器（新二 L1399–1407）——
 	"spelltick": {"level": LV_CHARA, "zh": "符卡释放到解除的每一个事件帧", "params": [], "ctx": ["符卡"], "src": "新二 L1393"},
@@ -82,7 +82,7 @@ const _CHAPTER_PRESETS := {
 		{"name": "条件", "type": "string", "hint": "阈值表达式——变量见行为检测（graze/miss/spell/…/chaptertime/chapterloop）", "dflt": "", "dtype": "prop"}],
 		"fire": "threshold", "src": "新二 L849"},
 	"g_feedback": {"level": LV_LEVEL, "zh": "所有章节期间上个事件帧有某事件发生时（注册才启用）", "params": [
-		{"name": "事件", "type": "string", "hint": "bullseye/hit/privatehit/spell/playerspell/leftless/miss/danmaku/shoot/midboss/dochuhit/clear", "dflt": "", "dtype": "str"}],
+		{"name": "事件", "type": "string", "hint": "反馈触发器检测的事件（下拉选取）", "dflt": "", "dtype": "str", "choices": [["bullseye", "bullseye"], ["hit", "hit"], ["privatehit", "privatehit"], ["spell", "spell"], ["playerspell", "playerspell"], ["leftless", "leftless"], ["miss", "miss"], ["danmaku", "danmaku"], ["shoot", "shoot"], ["midboss", "midboss"], ["dochuhit", "dochuhit"], ["clear", "clear"]]}],
 		"fire": "feedback", "src": "新二 L851"},
 	## —— 独有触发器（章节级：挂章节·本章节）——
 	"l_starter": {"level": LV_CHAPTER, "zh": "本章节开始时（独有起始触发器）", "params": [], "fire": "starter", "src": "新二 L857"},
@@ -93,7 +93,7 @@ const _CHAPTER_PRESETS := {
 		{"name": "条件", "type": "string", "hint": "阈值表达式——变量见行为检测（graze/miss/spell/…/chaptertime/chapterloop）", "dflt": "", "dtype": "prop"}],
 		"fire": "threshold", "src": "新二 L863（原文「所有章节期间」与独有节矛盾，按独有=本章节）"},
 	"l_feedback": {"level": LV_CHAPTER, "zh": "本章节期间上个事件帧有某事件发生时（注册才启用）", "params": [
-		{"name": "事件", "type": "string", "hint": "bullseye/hit/privatehit/spell/playerspell/leftless/miss/danmaku/shoot/midboss/dochuhit/clear", "dflt": "", "dtype": "str"}],
+		{"name": "事件", "type": "string", "hint": "反馈触发器检测的事件（下拉选取）", "dflt": "", "dtype": "str", "choices": [["bullseye", "bullseye"], ["hit", "hit"], ["privatehit", "privatehit"], ["spell", "spell"], ["playerspell", "playerspell"], ["leftless", "leftless"], ["miss", "miss"], ["danmaku", "danmaku"], ["shoot", "shoot"], ["midboss", "midboss"], ["dochuhit", "dochuhit"], ["clear", "clear"]]}],
 		"fire": "feedback", "src": "新二 L865"},
 }
 

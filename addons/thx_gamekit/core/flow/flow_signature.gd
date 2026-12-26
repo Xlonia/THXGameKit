@@ -31,122 +31,122 @@ const SIGNATURES := {
 		{"name": "序号", "type": "int", "hint": "空=默认圆形", "dflt": "0"},
 	],
 	"playclips": [
-		{"name": "片段", "type": "clip", "hint": "片段名", "dflt": ""},
+		{"name": "片段", "type": "clip", "wizard": "dyn:clips", "hint": "片段名", "dflt": ""},
 	],
 	"loopclips": [
-		{"name": "片段", "type": "clip", "hint": "片段名（循环至符卡结束）", "dflt": ""},
+		{"name": "片段", "type": "clip", "wizard": "dyn:clips", "hint": "片段名（循环至符卡结束）", "dflt": ""},
 	],
 	## —— 角色操作：对弹幕的操作（新二 L1323–1339）——
 	"clean": [
 		{"name": "范围", "type": "string", "hint": "inspellrange=注册图形范围；留空=同左", "dflt": "inspellrange"},
 	],
 	"reflex": [
-		{"name": "弹幕选择", "type": "danmaku_sel", "hint": "留空=全场敌对弹；radius(120)=圆内；链式 radius(120).older(30)", "dflt": "", "opt": true},
+		{"name": "弹幕选择", "type": "danmaku_sel", "wizard": "dyn:events", "hint": "留空=全场敌对弹；radius(120)=圆内；链式 radius(120).older(30)", "dflt": "", "opt": true},
 	],
 	"inverse": [
-		{"name": "事件", "type": "event", "hint": "替换目标事件名", "dflt": ""},
-		{"name": "弹幕选择", "type": "danmaku_sel", "hint": "留空=全场敌对弹；radius(120).older(30)=链式", "dflt": "", "opt": true},
+		{"name": "事件", "type": "event", "wizard": "dyn:events", "hint": "替换目标事件名", "dflt": ""},
+		{"name": "弹幕选择", "type": "danmaku_sel", "wizard": "dyn:events", "hint": "留空=全场敌对弹；radius(120).older(30)=链式", "dflt": "", "opt": true},
 	],
 	"inversep": [
-		{"name": "事件", "type": "event", "hint": "重生事件名", "dflt": ""},
-		{"name": "弹幕选择", "type": "danmaku_sel", "hint": "留空=全场敌对弹；radius(120)=圆内", "dflt": "", "opt": true},
+		{"name": "事件", "type": "event", "wizard": "dyn:events", "hint": "重生事件名", "dflt": ""},
+		{"name": "弹幕选择", "type": "danmaku_sel", "wizard": "dyn:events", "hint": "留空=全场敌对弹；radius(120)=圆内", "dflt": "", "opt": true},
 	],
 	"revolt": [
-		{"name": "目标", "type": "entity", "hint": "角色选择器：enemies=触发者的敌对一方（复数·裸名）；closest()/randomp(命题)/iterate(命题)=敌侧遍历；留空=敌侧随机", "dflt": "", "opt": true},
+		{"name": "目标", "type": "entity", "wizard": "selector", "hint": "角色选择器：enemies=触发者的敌对一方（复数·裸名）；closest()/randomp(命题)/iterate(命题)=敌侧遍历；留空=敌侧随机", "dflt": "", "opt": true},
 	],
 	"inheritdamage": [
-		{"name": "事件", "type": "event", "hint": "伤害来源事件名", "dflt": ""},
-		{"name": "弹幕选择", "type": "danmaku_sel", "hint": "留空=全场敌对弹；radius(120)=圆内", "dflt": "", "opt": true},
+		{"name": "事件", "type": "event", "wizard": "dyn:events", "hint": "伤害来源事件名", "dflt": ""},
+		{"name": "弹幕选择", "type": "danmaku_sel", "wizard": "dyn:events", "hint": "留空=全场敌对弹；radius(120)=圆内", "dflt": "", "opt": true},
 	],
 	"danmaku": [
-		{"name": "事件", "type": "event", "hint": "释放的弹幕事件名", "dflt": ""},
-		{"name": "目标", "type": "entity", "hint": "角色选择器：enemies=触发者的敌对一方（复数·裸名）；closest()/iterate(命题)=敌侧遍历；留空=敌侧随机", "dflt": "", "opt": true},
+		{"name": "事件", "type": "event", "wizard": "dyn:events", "hint": "释放的弹幕事件名", "dflt": ""},
+		{"name": "目标", "type": "entity", "wizard": "selector", "hint": "角色选择器：enemies=触发者的敌对一方（复数·裸名）；closest()/iterate(命题)=敌侧遍历；留空=敌侧随机", "dflt": "", "opt": true},
 	],
 	"totarget": [
 		{"name": "条件", "type": "string", "dtype": "prop", "hint": "目标须满足的条件（命题）——可由「命题嵌套」拉线", "dflt": ""},
-		{"name": "角色", "type": "entity", "hint": "候选角色选择器", "dflt": ""},
+		{"name": "角色", "type": "entity", "wizard": "selector", "hint": "候选角色选择器", "dflt": ""},
 	],
 	"setdanmaku": [
-		{"name": "弹幕选择器", "type": "danmaku_sel", "hint": "被改写的弹幕（留空=全部）", "dflt": "", "opt": true},
-		{"name": "弹幕事件", "type": "event", "hint": "改为的事件（目标不变）", "dflt": ""},
+		{"name": "弹幕选择器", "type": "danmaku_sel", "wizard": "dyn:events", "hint": "被改写的弹幕（留空=全部）", "dflt": "", "opt": true},
+		{"name": "弹幕事件", "type": "event", "wizard": "dyn:events", "hint": "改为的事件（目标不变）", "dflt": ""},
 	],
 	## —— 角色操作：实体操作（新二 L1291–1301）——
 	## 选择器留空=self（策划案：留空但逗号要保留——text_of 原样保留空位）
 	"damage": [
-		{"name": "角色选择器", "type": "entity", "hint": "留空=self（裸名，不带括号）；player=自机；enemies=触发者的敌对一方；closest()/iterate(命题)…=函数式", "dflt": "", "opt": true},
-		{"name": "数值", "type": "string", "hint": "伤害值", "dflt": ""},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "留空=self（裸名，不带括号）；player=自机；enemies=触发者的敌对一方；closest()/iterate(命题)…=函数式", "dflt": "", "opt": true},
+		{"name": "数值", "type": "float", "hint": "伤害值（数字；可由查询/运算/常量节点拉线）", "dflt": ""},
 	],
 	"setresource": [
-		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
-		{"name": "资源名称", "type": "string", "hint": "pp/spell", "dflt": ""},
-		{"name": "数量", "type": "string", "hint": "设定值", "dflt": ""},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "留空=self", "dflt": "", "opt": true},
+		{"name": "资源名称", "type": "string", "hint": "pp=技力／spell=符卡", "dflt": "", "choices": ["pp", "spell"]},
+		{"name": "数量", "type": "float", "hint": "设定值（数字；可由查询/运算/常量节点拉线）", "dflt": ""},
 	],
 	"setclip": [
-		{"name": "弹幕片段名称", "type": "clip", "hint": "片段名", "dflt": ""},
+		{"name": "弹幕片段名称", "type": "clip", "wizard": "dyn:clips", "hint": "片段名", "dflt": ""},
 		{"name": "弹幕时间帧序号", "type": "int", "hint": "目标帧（tick）", "dflt": "0"},
 	],
 	"removeclip": [
-		{"name": "弹幕片段名称", "type": "clip", "hint": "片段名", "dflt": ""},
+		{"name": "弹幕片段名称", "type": "clip", "wizard": "dyn:clips", "hint": "片段名", "dflt": ""},
 		{"name": "弹幕时间帧序号", "type": "int", "hint": "特定帧；留空=任意帧一次", "dflt": "", "opt": true},
 	],
 	"setdamage": [
-		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
-		{"name": "数值", "type": "string", "hint": "伤害倍乘", "dflt": ""},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "留空=self", "dflt": "", "opt": true},
+		{"name": "数值", "type": "float", "hint": "伤害倍乘（数字；可由查询/运算/常量节点拉线）", "dflt": ""},
 	],
 	"setspell": [
-		{"name": "符卡名称", "type": "string", "hint": "符卡名", "dflt": ""},
+		{"name": "符卡名称", "type": "string", "wizard": "dyn:spells", "hint": "符卡名", "dflt": ""},
 		{"name": "序号", "type": "int", "hint": "1=能力 n/2=符卡 s/3=主要 m（留空=主要）", "dflt": "", "opt": true},
 	],
 	## —— 角色操作：修饰操作（新二 L1305–1315；解除条件=modifiremove(命题)）——
 	"stop": [
-		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "留空=self", "dflt": "", "opt": true},
 		{"name": "方向轴", "type": "string", "hint": "x/y；留空=完全停滞", "dflt": "", "opt": true, "choices": ["x", "y", ""]},
 		{"name": "解除条件", "type": "string", "dtype": "prop", "hint": "modifiremove(命题)；留空=整个关卡生效", "dflt": "", "opt": true},
 	],
 	## 【m207·新二 L1295–1297】战利品两操作（角色流程物品相关——作者 20261224"语义修改和流程新增"）
 	"setloot": [
-		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "留空=self", "dflt": "", "opt": true},
 		{"name": "战利品表", "type": "string", "hint": "要修改的战利品表名", "dflt": ""},
 		{"name": "资源名称", "type": "string", "hint": "表内资源", "dflt": ""},
 		{"name": "数量", "type": "float", "hint": "新的数量", "dflt": "0"},
 	],
 	"droploot": [
-		{"name": "角色选择器1", "type": "entity", "hint": "掉落者；留空=self", "dflt": "", "opt": true},
+		{"name": "角色选择器1", "type": "entity", "wizard": "selector", "hint": "掉落者；留空=self", "dflt": "", "opt": true},
 		{"name": "战利品表名", "type": "string", "hint": "掉落她挂载的对应战利品表", "dflt": ""},
 		{"name": "次数", "type": "int", "hint": "掉落次数", "dflt": "1"},
-		{"name": "角色选择器2", "type": "entity", "hint": "可拾取者；留空=自机", "dflt": "", "opt": true},
+		{"name": "角色选择器2", "type": "entity", "wizard": "selector", "hint": "可拾取者；留空=自机", "dflt": "", "opt": true},
 	],
 	"itemget": [
-		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
-		{"name": "范围", "type": "string", "hint": "磁吸半径（像素）", "dflt": ""},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "留空=self", "dflt": "", "opt": true},
+		{"name": "范围", "type": "float", "hint": "磁吸半径（像素·数字；可由查询/运算/常量节点拉线）", "dflt": ""},
 		{"name": "解除条件", "type": "string", "dtype": "prop", "hint": "modifiremove(命题)", "dflt": "", "opt": true},
 	],
 	"setspeed": [
-		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "留空=self", "dflt": "", "opt": true},
 		{"name": "方向轴", "type": "string", "hint": "x/y", "dflt": "", "opt": true, "choices": ["x", "y"]},
-		{"name": "数字", "type": "string", "hint": "速度值", "dflt": ""},
+		{"name": "数字", "type": "float", "hint": "速度值（数字；可由查询/运算/常量节点拉线）", "dflt": ""},
 		{"name": "解除条件", "type": "string", "dtype": "prop", "hint": "modifiremove(命题)", "dflt": "", "opt": true},
 	],
 	"banshoot": [
-		{"name": "角色选择器", "type": "entity", "hint": "留空=self", "dflt": "", "opt": true},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "留空=self", "dflt": "", "opt": true},
 		{"name": "解除条件", "type": "string", "dtype": "prop", "hint": "modifiremove(命题)", "dflt": "", "opt": true},
 	],
 	## —— 章节操作（新二 L913–925）——
 	"letenemy": [
-		{"name": "角色选择器", "type": "entity", "hint": "boss()/getenemy(命题)/closest()…（先前章节没被清除的角色）", "dflt": ""},
-		{"name": "角色操作", "type": "string", "hint": "操作;操作…（op(参数) 形）", "dflt": ""},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "boss()/getenemy(命题)/closest()…（先前章节没被清除的角色）", "dflt": ""},
+		{"name": "角色操作", "type": "string", "wizard": "dyn:ops", "hint": "操作;操作…（op(参数) 形）", "dflt": ""},
 	],
 	"letchara": [
-		{"name": "角色选择器", "type": "entity", "hint": "角色定位器", "dflt": ""},
-		{"name": "角色操作", "type": "string", "hint": "操作;操作…（op(参数) 形）", "dflt": ""},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "角色定位器", "dflt": ""},
+		{"name": "角色操作", "type": "string", "wizard": "dyn:ops", "hint": "操作;操作…（op(参数) 形）", "dflt": ""},
 	],
 	"setdanmakurate": [
-		{"name": "数字", "type": "string", "hint": "新的弹幕事件帧率", "dflt": ""},
+		{"name": "数字", "type": "float", "hint": "新的弹幕事件帧率（数字；可由查询/运算/常量节点拉线）", "dflt": ""},
 	],
 	## cancel：实装=简化版（留空=解除所有有解除条件的操作；带参形=登记待接）
 	"cancel": [
-		{"name": "角色选择器", "type": "entity", "hint": "留空=全部", "dflt": "", "opt": true},
-		{"name": "操作方法名", "type": "string", "hint": "留空=全部有解除条件的操作", "dflt": "", "opt": true},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "留空=全部", "dflt": "", "opt": true},
+		{"name": "操作方法名", "type": "string", "wizard": "dyn:ops", "hint": "留空=全部有解除条件的操作", "dflt": "", "opt": true},
 	],
 	"behaviorreset": [],
 	## —— 实现新增（m117 脚本最小操作集；策划案无——待作者写入策划案）——
@@ -179,16 +179,16 @@ const SIGNATURES := {
 		{"name": "数", "type": "int", "hint": "额外奖励分数", "dflt": ""},
 	],
 	"ruleget": [
-		{"name": "角色选择器", "type": "entity", "hint": "boss()/player/enemies（self/player/enemies=裸名变量）/iterate(命题)…", "dflt": ""},
-		{"name": "规则tag", "type": "string", "hint": "场地规则的 tag", "dflt": ""},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "boss()/player/enemies（self/player/enemies=裸名变量）/iterate(命题)…", "dflt": ""},
+		{"name": "规则tag", "type": "string", "wizard": "dyn:rule_tags", "hint": "场地规则的 tag", "dflt": ""},
 	],
 	"ruleset": [
-		{"name": "规则tag", "type": "string", "hint": "场地规则的 tag", "dflt": ""},
+		{"name": "规则tag", "type": "string", "wizard": "dyn:rule_tags", "hint": "场地规则的 tag", "dflt": ""},
 		{"name": "下属参数", "type": "string", "hint": "规则内声明的变量名", "dflt": ""},
-		{"name": "目标值", "type": "string", "hint": "新值（至 rulereset 为止）", "dflt": ""},
+		{"name": "目标值", "type": "string", "dtype": "any", "hint": "新值（至 rulereset 为止；数字或文本，可由节点拉线）", "dflt": ""},
 	],
 	"rulereset": [
-		{"name": "规则tag", "type": "string", "hint": "场地规则的 tag", "dflt": ""},
+		{"name": "规则tag", "type": "string", "wizard": "dyn:rule_tags", "hint": "场地规则的 tag", "dflt": ""},
 		{"name": "下属参数", "type": "string", "hint": "留空=还原整个场地规则", "dflt": "", "opt": true},
 	],
 	## 【m207·新二 L1153】display(位置，字符串，字体，解除条件)：位置="(位置x,位置y,锚点)"
@@ -216,14 +216,14 @@ const SIGNATURES := {
 	],
 	## —— 关卡修饰操作（新二 L1159–1161；解除条件=命题，到成立为止）——
 	"setpause": [
-		{"name": "角色选择器", "type": "entity", "hint": "不暂停的角色；留空=无豁免", "dflt": "", "opt": true},
-		{"name": "弹幕选择器", "type": "danmaku_sel", "hint": "不暂停的弹幕；留空=无豁免", "dflt": "", "opt": true},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "不暂停的角色；留空=无豁免", "dflt": "", "opt": true},
+		{"name": "弹幕选择器", "type": "danmaku_sel", "wizard": "dyn:events", "hint": "不暂停的弹幕；留空=无豁免", "dflt": "", "opt": true},
 		{"name": "解除条件", "type": "string", "dtype": "prop", "hint": "命题；留空=持续到关卡结束", "dflt": "", "opt": true},
 	],
 	"settempo": [
 		{"name": "数字", "type": "float", "hint": "速度倍率（1=原速）", "dflt": "1"},
-		{"name": "角色选择器", "type": "entity", "hint": "不变速的角色；留空=无豁免", "dflt": "", "opt": true},
-		{"name": "弹幕选择器", "type": "danmaku_sel", "hint": "不变速的弹幕；留空=无豁免", "dflt": "", "opt": true},
+		{"name": "角色选择器", "type": "entity", "wizard": "selector", "hint": "不变速的角色；留空=无豁免", "dflt": "", "opt": true},
+		{"name": "弹幕选择器", "type": "danmaku_sel", "wizard": "dyn:events", "hint": "不变速的弹幕；留空=无豁免", "dflt": "", "opt": true},
 		{"name": "解除条件", "type": "string", "dtype": "prop", "hint": "命题；留空=持续到关卡结束", "dflt": "", "opt": true},
 	],
 	## —— 语句节点（节点图流程控制；策划案无——作者批复"有分支或代码块（if/for）→顶部开口"）——
@@ -233,7 +233,7 @@ const SIGNATURES := {
 		{"name": "条件", "type": "string", "dtype": "prop", "hint": "括号内：命题 hp<100 / chaptertime>=60（可由「命题嵌套」拉线）；成立=执行「则」语块，否则执行「否则」语块；留空=恒成立", "dflt": "", "opt": true},
 	],
 	"for": [
-		{"name": "遍历", "type": "string", "hint": "任何角色选择器：enemies/player/self=命题变量（裸名不带括号·enemies=触发者的敌对一方）；closest()/iterate(命题)/geniterate(命题,类型)=命题检测；数字=重复 N 次（循环变量 i）——对每个选中角色执行一次语块；留空=enemies", "dflt": "", "opt": true},
+		{"name": "遍历", "type": "string", "wizard": "selector", "hint": "任何角色选择器：enemies/player/self=命题变量（裸名不带括号·enemies=触发者的敌对一方）；closest()/iterate(命题)/geniterate(命题,类型)=命题检测；数字=重复 N 次（循环变量 i）——对每个选中角色执行一次语块；留空=enemies", "dflt": "", "opt": true},
 	],
 	"while": [
 		{"name": "条件", "type": "string", "dtype": "prop", "hint": "括号内：条件成立就反复执行语块（每次重新判断；单次触发内最多 256 次——性能红线）；留空=恒成立（执行满 256 次后强制停止）", "dflt": "", "opt": true},
